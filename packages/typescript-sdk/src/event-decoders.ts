@@ -29,6 +29,8 @@ export type ForgeEnum = ReadonlyArray<unknown> | number;
 export interface ForgeAbiTypeMap {
   u32: number;
   u64: bigint;
+  /** `Option<u64>`: `None` is encoded as `Void` and decodes to `null`. */
+  "option<u64>": bigint | null;
   i128: bigint;
   bool: boolean;
   address: string;
@@ -207,6 +209,30 @@ export const VESTING_EVENT_SPECS = {
 } as const;
 
 export const MULTISIG_EVENT_SPECS = {
+  GuardiansSet: {
+    topics: 0,
+    fields: { guardian_count: "u32", guardian_threshold: "u32", delay_seconds: "u64" },
+  },
+  RecoveryApproved: {
+    topics: 1,
+    fields: {
+      lost_owner: "address",
+      guardian: "address",
+      approvals_count: "u32",
+      executable_after: "option<u64>",
+    },
+  },
+  RecoveryCancelled: { topics: 1, fields: { lost_owner: "address", canceller: "address" } },
+  RecoveryExecuted: { topics: 1, fields: { lost_owner: "address", new_owner: "address" } },
+  RecoveryProposed: {
+    topics: 1,
+    fields: {
+      lost_owner: "address",
+      new_owner: "address",
+      guardian: "address",
+      executable_after: "option<u64>",
+    },
+  },
   TxCancelled: { topics: 1, fields: { tx_id: "u64", submitter: "address" } },
   TxConfirmed: {
     topics: 1,
@@ -462,6 +488,7 @@ export type ForgeEventDecodeResult = EventDecodeResult<ForgeContractEvent>;
 const SCVAL_KINDS: Record<ForgeAbiType, ReadonlyArray<string>> = {
   u32: ["scvU32"],
   u64: ["scvU64"],
+  "option<u64>": ["scvU64", "scvVoid"],
   i128: ["scvI128"],
   bool: ["scvBool"],
   address: ["scvAddress"],

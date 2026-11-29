@@ -248,6 +248,51 @@ test("multisig: WithdrawalLimitRemoved accepts a void or empty-map value", () =>
   }
 });
 
+test("multisig: RecoveryProposed decodes executable_after as null or a bigint", () => {
+  const body = (executableAfter: xdr.ScVal) =>
+    map([
+      ["executable_after", executableAfter],
+      ["guardian", addr(3)],
+      ["new_owner", addr(2)],
+    ]);
+  const pending = okEvent(
+    decodeMultisigEvent(raw([sym("recovery_proposed"), addr(1)], body(xdr.ScVal.scvVoid()))),
+  );
+  assert.deepEqual(pending, {
+    contract: "multisig",
+    event: "RecoveryProposed",
+    fields: {
+      lost_owner: contractId(1),
+      new_owner: contractId(2),
+      guardian: contractId(3),
+      executable_after: null,
+    },
+  });
+  const started = okEvent(
+    decodeMultisigEvent(raw([sym("recovery_proposed"), addr(1)], body(u64(172_800n)))),
+  );
+  assert.equal(
+    (started.fields as { executable_after: bigint | null }).executable_after,
+    172_800n,
+  );
+});
+
+test("multisig: GuardiansSet has no topic fields", () => {
+  const event = okEvent(
+    decodeMultisigEvent(
+      raw(
+        [sym("guardians_set")],
+        map([["delay_seconds", u64(172_800n)], ["guardian_count", u32(3)], ["guardian_threshold", u32(2)]]),
+      ),
+    ),
+  );
+  assert.deepEqual(event.fields, {
+    guardian_count: 3,
+    guardian_threshold: 2,
+    delay_seconds: 172_800n,
+  });
+});
+
 test("subscription: UsageRecorded decodes a symbol topic field", () => {
   const event = okEvent(
     decodeSubscriptionEvent(
