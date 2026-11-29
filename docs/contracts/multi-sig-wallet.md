@@ -207,3 +207,44 @@ input order. An empty list, duplicate ID or oversized list returns
 Owners can confirm during a pause. Execution is a separate call and checks
 the current threshold, pause, withdrawal limit and available balance. Removing
 an owner clears their pending approvals, including those made in a batch.
+
+## Guardian-based time-locked recovery (issue #717)
+
+If owners of a wallet lose enough keys to drop below the approval threshold,
+the normal flow stops working: there is no way to `add_owner` or
+`remove_owner` without the existing threshold. The recovery flow lets
+pre-registered **guardians** replace a single owner after a delay the current
+owners can veto.
+
+Guardians are external addresses that cannot act on the wallet in any way
+except to propose and approve owner recoveries. They are installed through
+the existing owner-threshold governance:
+
+```
+set_guardians(approvers, guardians, guardian_threshold, delay_seconds)
+```
+
+`approvers` must be a `Vec<Address>` of distinct current owners whose length
+meets the wallet's configured owner threshold. `delay_seconds` is clamped by
+`MIN_RECOVERY_DELAY_SECONDS` (48 h); this is the minimum time any current
+owner has to notice and cancel after a guardian quorum forms.
+
+The lifecycle of a recovery:
+
+1. **Propose.** A guardian calls `propose_recovery(guardian, lost_owner,
+   new_owner)`. This counts as that guardian's first approval. Proposing
+   replaces any prior proposal targeting the same `lost_owner`.
+2. **Approve.** Other guardians call `approve_recovery(guardian, lost_owner)`.
+   The call that first meets the guardian threshold starts the delay and
+   records `executable_after` on the proposal.
+3. **Cancel (optional).** Any current owner can call `cancel_recovery(owner,
+   lost_owner)` before `execute_recovery` succeeds, wiping the proposal.
+4. **Execute.** After `executable_after`, anyone can call
+   `execute_recovery(lost_owner)`. The wallet swaps `lost_owner` for the
+   proposed `new_owner` in the owner set and clears the proposal. The
+   approval threshold is not touched by recovery; see
+   [issue #717](https://github.com/Meet-hybrid/soroban-forge/issues/717)
+   for the rationale.
+
+The flow is refused while the wallet is paused, and cannot add an existing
+owner, remove the last owner, or run when the guardian threshold is unset.

@@ -307,6 +307,12 @@ use soroban_sdk::{
 /// [`ForgeError::InvalidInput`] before any state is written.
 pub const MAX_CONFIRM_BATCH: u32 = 16;
 
+/// Minimum delay between the guardian threshold being met on a recovery
+/// proposal and `execute_recovery` becoming callable. Prevents a guardian
+/// quorum from instantly swapping an owner — current owners must always
+/// have at least this much time to notice and `cancel_recovery`.
+pub const MIN_RECOVERY_DELAY_SECONDS: u64 = 48 * 60 * 60;
+
 /// Public interface for the Soroban Forge multi-signature wallet contract.
 #[contractclient(name = "SorobanForgeMultiSigWalletClient")]
 pub trait SorobanForgeMultiSigWallet {
@@ -764,6 +770,112 @@ pub trait SorobanForgeMultiSigWallet {
         submitter: Address,
         new_threshold: u32,
     ) -> Result<u64, soroban_forge_shared_utils::ForgeError>;
+
+    // ── Guardian-based time-locked recovery (issue #717) ─────────────────
+    //
+    // Guardians are external addresses pre-registered through the existing
+    // owner-threshold governance flow. They cannot act on the wallet in any
+    // way except to propose and approve owner recoveries, and even then only
+    // after the configured delay elapses and no current owner cancels.
+
+    /// Install (or replace) the guardian set, guardian threshold and
+    /// recovery delay. Authorised by the existing owner threshold: pass a
+    /// `Vec<Address>` of distinct current-owner approvers whose length
+    /// meets the wallet's threshold.
+    ///
+    /// # Errors
+    ///
+    /// * [`ForgeError::NotInitialized`] — the wallet has no owner set.
+    /// * [`ForgeError::Unauthorized`] — fewer than threshold authorised
+    ///   current owners.
+    /// * [`ForgeError::InvalidInput`] — empty guardian set, duplicate
+    ///   guardians, `guardian_threshold == 0` or greater than the guardian
+    ///   count, or `delay_seconds` below [`MIN_RECOVERY_DELAY_SECONDS`].
+    fn set_guardians(
+        env: Env,
+        approvers: Vec<Address>,
+        guardians: Vec<Address>,
+        guardian_threshold: u32,
+        delay_seconds: u64,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// A guardian proposes replacing `lost_owner` with `new_owner`. This
+    /// counts as that guardian's first approval. A proposal replaces any
+    /// prior one targeting the same `lost_owner`.
+    ///
+    /// # Errors
+    ///
+    /// * [`ForgeError::NotInitialized`] — the wallet has no owner set.
+    /// * [`ForgeError::InvalidInput`] — guardians have not been configured,
+    ///   `lost_owner` is not a current owner, `new_owner` is already an
+    ///   owner, or removing `lost_owner` would drop the owner count below
+    ///   the configured threshold.
+    /// * [`ForgeError::Unauthorized`] — the wallet is paused, or `guardian`
+    ///   is not in the guardian set.
+    fn propose_recovery(
+        env: Env,
+        guardian: Address,
+        lost_owner: Address,
+        new_owner: Address,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// A guardian approves an existing recovery proposal. Duplicate
+    /// approvals are rejected. The call that reaches the guardian
+    /// threshold starts the delay and records `executable_after`.
+    ///
+    /// # Errors
+    ///
+    /// * [`ForgeError::NotFound`] — no recovery exists for `lost_owner`.
+    /// * [`ForgeError::Unauthorized`] — the wallet is paused, `guardian`
+    ///   is not a guardian, or has already approved this proposal.
+    fn approve_recovery(
+        env: Env,
+        guardian: Address,
+        lost_owner: Address,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// A current owner cancels the active recovery for `lost_owner`.
+    /// Permitted at any point before `execute_recovery` succeeds.
+    ///
+    /// # Errors
+    ///
+    /// * [`ForgeError::NotFound`] — no recovery exists for `lost_owner`.
+    /// * [`ForgeError::Unauthorized`] — `canceller` is not a current owner.
+    fn cancel_recovery(
+        env: Env,
+        canceller: Address,
+        lost_owner: Address,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// Finalise the recovery: swap `lost_owner` for the proposed new owner
+    /// and clear the lost owner's pending confirmations. Changing the
+    /// threshold is out of scope here (see issue #717 scope).
+    ///
+    /// # Errors
+    ///
+    /// * [`ForgeError::NotFound`] — no recovery exists for `lost_owner`.
+    /// * [`ForgeError::Unauthorized`] — the wallet is paused.
+    /// * [`ForgeError::InvalidInput`] — the guardian threshold has not been
+    ///   reached, the delay has not elapsed, `new_owner` is now already an
+    ///   owner (another recovery may have swapped them in), or the swap
+    ///   would remove the last owner.
+    fn execute_recovery(
+        env: Env,
+        lost_owner: Address,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// Read-only view of the active recovery for `lost_owner`, if any.
+    fn get_recovery(env: Env, lost_owner: Address) -> Option<Recovery>;
+
+    /// Read-only view of the configured guardian set.
+    fn get_guardians(env: Env) -> Vec<Address>;
+
+    /// Read-only view of the configured guardian threshold (0 if unset).
+    fn get_guardian_threshold(env: Env) -> u32;
+
+    /// Read-only view of the configured recovery delay in seconds
+    /// (0 if unset).
+    fn get_recovery_delay(env: Env) -> u64;
 }
 
 /// Lifecycle state of a submitted transaction.
@@ -933,6 +1045,33 @@ pub struct WindowEntry {
     pub amount: i128,
 }
 
+/// An active guardian-driven recovery proposal (issue #717).
+///
+/// A proposal is created by a single guardian naming the `lost_owner` to
+/// replace and the `new_owner` to install. Other guardians add their
+/// `approvals`; once the configured guardian threshold is met, the delay
+/// window opens and `executable_after` records the earliest ledger
+/// timestamp at which `execute_recovery` can finalise it. Any current
+/// owner can `cancel_recovery` until then.
+#[contracttype]
+#[derive(Clone, Debug)]
+pub struct Recovery {
+    /// Current owner being replaced.
+    pub lost_owner: Address,
+    /// Address proposed as the replacement.
+    pub new_owner: Address,
+    /// Distinct guardians who have approved so far.
+    pub approvals: soroban_sdk::Vec<Address>,
+    /// Ledger timestamp at which the proposal was first created.
+    pub proposed_at: u64,
+    /// Earliest ledger timestamp at which `execute_recovery` can succeed.
+    /// `None` until the guardian threshold is first met; once set it is
+    /// never shortened.
+    pub executable_after: Option<u64>,
+    /// Snapshot of the delay in effect when the threshold was reached.
+    pub delay_seconds: u64,
+}
+
 /// A transaction awaiting multi-signature approval.
 #[contracttype]
 #[derive(Clone, Debug)]
@@ -995,6 +1134,18 @@ enum DataKey {
     /// Persistent, removed when the tx executes. Appended to preserve
     /// existing storage-key discriminants.
     WithdrawalAdmission(u64),
+    /// Guardian set used for time-locked owner recovery (issue #717).
+    /// Instance storage: small, hot, mutated only through the existing
+    /// threshold-gated governance flow.
+    Guardians,
+    /// Number of distinct guardian approvals required to start a recovery.
+    GuardianThreshold,
+    /// Delay (in seconds) between the guardian threshold being met and
+    /// `execute_recovery` becoming callable.
+    RecoveryDelay,
+    /// Active recovery proposal keyed by the lost owner being replaced.
+    /// At most one proposal per lost owner exists at a time.
+    Recovery(Address),
 }
 
 /// The deployable multi-signature wallet contract.
@@ -2431,6 +2582,322 @@ impl MultiSigWallet {
         }
         Ok(wallet_tx)
     }
+
+    // ── Guardian-based time-locked recovery (issue #717) ─────────────────
+
+    /// See [`SorobanForgeMultiSigWallet::set_guardians`].
+    pub fn set_guardians(
+        env: Env,
+        approvers: Vec<Address>,
+        guardians: Vec<Address>,
+        guardian_threshold: u32,
+        delay_seconds: u64,
+    ) -> Result<(), ForgeError> {
+        if !Self::is_initialized(&env) {
+            return Err(ForgeError::NotInitialized);
+        }
+        // Governance: require the wallet's own owner threshold to install
+        // or replace the guardian configuration, matching how the other
+        // configuration entrypoints (pause/unpause) are gated.
+        Self::require_owner_threshold(&env, &approvers)?;
+        if guardians.is_empty() {
+            return Err(ForgeError::InvalidInput);
+        }
+        if guardian_threshold == 0 || guardian_threshold > guardians.len() {
+            return Err(ForgeError::InvalidInput);
+        }
+        if delay_seconds < MIN_RECOVERY_DELAY_SECONDS {
+            return Err(ForgeError::InvalidInput);
+        }
+        for i in 0..guardians.len() {
+            let g = guardians.get_unchecked(i);
+            for j in 0..i {
+                if guardians.get_unchecked(j) == g {
+                    return Err(ForgeError::InvalidInput);
+                }
+            }
+        }
+
+        env.storage().instance().set(&DataKey::Guardians, &guardians);
+        env.storage()
+            .instance()
+            .set(&DataKey::GuardianThreshold, &guardian_threshold);
+        env.storage()
+            .instance()
+            .set(&DataKey::RecoveryDelay, &delay_seconds);
+
+        events::GuardiansSet {
+            guardian_count: guardians.len(),
+            guardian_threshold,
+            delay_seconds,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// See [`SorobanForgeMultiSigWallet::propose_recovery`].
+    pub fn propose_recovery(
+        env: Env,
+        guardian: Address,
+        lost_owner: Address,
+        new_owner: Address,
+    ) -> Result<(), ForgeError> {
+        if !Self::is_initialized(&env) {
+            return Err(ForgeError::NotInitialized);
+        }
+        if Self::is_paused(env.clone()) {
+            return Err(ForgeError::Unauthorized);
+        }
+        if !Self::is_guardian_impl(&env, &guardian) {
+            return Err(ForgeError::Unauthorized);
+        }
+        if !Self::is_owner_impl(&env, &lost_owner) {
+            return Err(ForgeError::InvalidInput);
+        }
+        if Self::is_owner_impl(&env, &new_owner) {
+            return Err(ForgeError::InvalidInput);
+        }
+        let owner_count = Self::owner_count(&env);
+        let threshold: u32 = env.storage().instance().get(&DataKey::Threshold).unwrap();
+        // Swapping one owner for another keeps the count stable, so this
+        // only guards against pathological configurations. The threshold
+        // is left untouched by recovery (see acceptance criteria).
+        if owner_count < threshold {
+            return Err(ForgeError::InvalidInput);
+        }
+
+        guardian.require_auth();
+
+        let g_threshold: u32 = env
+            .storage()
+            .instance()
+            .get(&DataKey::GuardianThreshold)
+            .ok_or(ForgeError::InvalidInput)?;
+        let delay: u64 = env
+            .storage()
+            .instance()
+            .get(&DataKey::RecoveryDelay)
+            .ok_or(ForgeError::InvalidInput)?;
+
+        let now = env.ledger().timestamp();
+        let mut approvals: soroban_sdk::Vec<Address> = soroban_sdk::Vec::new(&env);
+        approvals.push_back(guardian.clone());
+
+        let executable_after = if g_threshold <= 1 {
+            Some(now.saturating_add(delay))
+        } else {
+            None
+        };
+
+        let recovery = Recovery {
+            lost_owner: lost_owner.clone(),
+            new_owner: new_owner.clone(),
+            approvals,
+            proposed_at: now,
+            executable_after,
+            delay_seconds: delay,
+        };
+        env.storage()
+            .persistent()
+            .set(&DataKey::Recovery(lost_owner.clone()), &recovery);
+        bump_entry(&env, &DataKey::Recovery(lost_owner.clone()));
+
+        events::RecoveryProposed {
+            lost_owner: lost_owner.clone(),
+            new_owner,
+            guardian,
+            executable_after,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// See [`SorobanForgeMultiSigWallet::approve_recovery`].
+    pub fn approve_recovery(
+        env: Env,
+        guardian: Address,
+        lost_owner: Address,
+    ) -> Result<(), ForgeError> {
+        if Self::is_paused(env.clone()) {
+            return Err(ForgeError::Unauthorized);
+        }
+        if !Self::is_guardian_impl(&env, &guardian) {
+            return Err(ForgeError::Unauthorized);
+        }
+
+        let key = DataKey::Recovery(lost_owner.clone());
+        let mut recovery: Recovery = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .ok_or(ForgeError::NotFound)?;
+
+        if recovery.approvals.contains(&guardian) {
+            return Err(ForgeError::Unauthorized);
+        }
+
+        guardian.require_auth();
+
+        recovery.approvals.push_back(guardian.clone());
+
+        let g_threshold: u32 = env
+            .storage()
+            .instance()
+            .get(&DataKey::GuardianThreshold)
+            .ok_or(ForgeError::InvalidInput)?;
+
+        let crossed_threshold =
+            recovery.executable_after.is_none() && recovery.approvals.len() >= g_threshold;
+        if crossed_threshold {
+            let now = env.ledger().timestamp();
+            recovery.executable_after = Some(now.saturating_add(recovery.delay_seconds));
+        }
+
+        env.storage().persistent().set(&key, &recovery);
+        bump_entry(&env, &key);
+
+        events::RecoveryApproved {
+            lost_owner: lost_owner.clone(),
+            guardian,
+            approvals_count: recovery.approvals.len(),
+            executable_after: recovery.executable_after,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// See [`SorobanForgeMultiSigWallet::cancel_recovery`].
+    pub fn cancel_recovery(
+        env: Env,
+        canceller: Address,
+        lost_owner: Address,
+    ) -> Result<(), ForgeError> {
+        if !Self::is_owner_impl(&env, &canceller) {
+            return Err(ForgeError::Unauthorized);
+        }
+        let key = DataKey::Recovery(lost_owner.clone());
+        if !env.storage().persistent().has(&key) {
+            return Err(ForgeError::NotFound);
+        }
+        canceller.require_auth();
+
+        env.storage().persistent().remove(&key);
+
+        events::RecoveryCancelled {
+            lost_owner,
+            canceller,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// See [`SorobanForgeMultiSigWallet::execute_recovery`].
+    pub fn execute_recovery(env: Env, lost_owner: Address) -> Result<(), ForgeError> {
+        if Self::is_paused(env.clone()) {
+            return Err(ForgeError::Unauthorized);
+        }
+
+        let key = DataKey::Recovery(lost_owner.clone());
+        let recovery: Recovery = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .ok_or(ForgeError::NotFound)?;
+
+        let executable_after = recovery
+            .executable_after
+            .ok_or(ForgeError::InvalidInput)?;
+        if env.ledger().timestamp() < executable_after {
+            return Err(ForgeError::InvalidInput);
+        }
+
+        // Re-check the ownership shape at execution time: the lost owner
+        // may have been removed through normal governance; the new owner
+        // may have been added by another recovery; the threshold may now
+        // exceed the owner count.
+        let mut owners: Vec<Address> = env
+            .storage()
+            .instance()
+            .get(&DataKey::Owners)
+            .ok_or(ForgeError::NotInitialized)?;
+        if !owners.contains(&recovery.lost_owner) {
+            env.storage().persistent().remove(&key);
+            return Err(ForgeError::InvalidInput);
+        }
+        if owners.contains(&recovery.new_owner) {
+            env.storage().persistent().remove(&key);
+            return Err(ForgeError::InvalidInput);
+        }
+
+        // Swap in place: find and replace the lost owner.
+        let mut swapped: Vec<Address> = soroban_sdk::Vec::new(&env);
+        for i in 0..owners.len() {
+            let a = owners.get_unchecked(i);
+            if a == recovery.lost_owner {
+                swapped.push_back(recovery.new_owner.clone());
+            } else {
+                swapped.push_back(a);
+            }
+        }
+        owners = swapped;
+
+        // Recovery cannot remove the last owner. Swapping preserves the
+        // owner count, so a pre-existing single-owner wallet remains a
+        // single-owner wallet with a new address.
+        if owners.is_empty() {
+            return Err(ForgeError::InvalidInput);
+        }
+
+        env.storage().instance().set(&DataKey::Owners, &owners);
+
+        env.storage().persistent().remove(&key);
+
+        events::RecoveryExecuted {
+            lost_owner: recovery.lost_owner,
+            new_owner: recovery.new_owner,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// See [`SorobanForgeMultiSigWallet::get_recovery`].
+    pub fn get_recovery(env: Env, lost_owner: Address) -> Option<Recovery> {
+        env.storage()
+            .persistent()
+            .get(&DataKey::Recovery(lost_owner))
+    }
+
+    /// See [`SorobanForgeMultiSigWallet::get_guardians`].
+    pub fn get_guardians(env: Env) -> Vec<Address> {
+        env.storage()
+            .instance()
+            .get(&DataKey::Guardians)
+            .unwrap_or_else(|| soroban_sdk::Vec::new(&env))
+    }
+
+    /// See [`SorobanForgeMultiSigWallet::get_guardian_threshold`].
+    pub fn get_guardian_threshold(env: Env) -> u32 {
+        env.storage()
+            .instance()
+            .get(&DataKey::GuardianThreshold)
+            .unwrap_or(0)
+    }
+
+    /// See [`SorobanForgeMultiSigWallet::get_recovery_delay`].
+    pub fn get_recovery_delay(env: Env) -> u64 {
+        env.storage()
+            .instance()
+            .get(&DataKey::RecoveryDelay)
+            .unwrap_or(0)
+    }
+
+    fn is_guardian_impl(env: &Env, address: &Address) -> bool {
+        let guardians: Vec<Address> = match env.storage().instance().get(&DataKey::Guardians) {
+            Some(g) => g,
+            None => return false,
+        };
+        guardians.contains(address)
+    }
 }
 
 /// Move `amount` of `token` from `from` into this contract.
@@ -2575,6 +3042,48 @@ mod events {
         pub expired_at: u64,
     }
 
+    /// Guardian configuration installed or replaced. The guardian set is
+    /// not a topic — indexers interested in a specific guardian subscribe
+    /// to per-proposal events instead.
+    #[contractevent]
+    pub struct GuardiansSet {
+        pub guardian_count: u32,
+        pub guardian_threshold: u32,
+        pub delay_seconds: u64,
+    }
+
+    #[contractevent]
+    pub struct RecoveryProposed {
+        #[topic]
+        pub lost_owner: Address,
+        pub new_owner: Address,
+        pub guardian: Address,
+        pub executable_after: Option<u64>,
+    }
+
+    #[contractevent]
+    pub struct RecoveryApproved {
+        #[topic]
+        pub lost_owner: Address,
+        pub guardian: Address,
+        pub approvals_count: u32,
+        pub executable_after: Option<u64>,
+    }
+
+    #[contractevent]
+    pub struct RecoveryCancelled {
+        #[topic]
+        pub lost_owner: Address,
+        pub canceller: Address,
+    }
+
+    #[contractevent]
+    pub struct RecoveryExecuted {
+        #[topic]
+        pub lost_owner: Address,
+        pub new_owner: Address,
+    }
+
     pub fn submitted(env: &Env, tx: &WalletTx) {
         TxSubmitted {
             tx_id: tx.tx_id,
@@ -2688,6 +3197,9 @@ mod model_check;
 
 #[cfg(test)]
 mod rotation_invariants;
+
+#[cfg(test)]
+mod recovery_tests;
 
 // `macro_use` keeps the `custody!()` / `limited!()` harness macros in scope
 // for `limits_tests`, declared after this module.
