@@ -19,6 +19,22 @@
       ]
     },
     {
+      "name": "approve_recovery",
+      "inputs": [
+        {
+          "name": "guardian",
+          "type": "address"
+        },
+        {
+          "name": "lost_owner",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "balance",
       "inputs": [
         {
@@ -28,6 +44,22 @@
       ],
       "outputs": [
         "i128"
+      ]
+    },
+    {
+      "name": "cancel_recovery",
+      "inputs": [
+        {
+          "name": "canceller",
+          "type": "address"
+        },
+        {
+          "name": "lost_owner",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
       ]
     },
     {
@@ -127,6 +159,18 @@
       ]
     },
     {
+      "name": "execute_recovery",
+      "inputs": [
+        {
+          "name": "lost_owner",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "expire_tx",
       "inputs": [
         {
@@ -151,10 +195,43 @@
       ]
     },
     {
+      "name": "get_guardian_threshold",
+      "inputs": [],
+      "outputs": [
+        "u32"
+      ]
+    },
+    {
+      "name": "get_guardians",
+      "inputs": [],
+      "outputs": [
+        "vec<address>"
+      ]
+    },
+    {
       "name": "get_owners",
       "inputs": [],
       "outputs": [
         "result<vec<address>,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "get_recovery",
+      "inputs": [
+        {
+          "name": "lost_owner",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "option<udt:Recovery>"
+      ]
+    },
+    {
+      "name": "get_recovery_delay",
+      "inputs": [],
+      "outputs": [
+        "u64"
       ]
     },
     {
@@ -363,6 +440,26 @@
       ]
     },
     {
+      "name": "propose_recovery",
+      "inputs": [
+        {
+          "name": "guardian",
+          "type": "address"
+        },
+        {
+          "name": "lost_owner",
+          "type": "address"
+        },
+        {
+          "name": "new_owner",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "reject",
       "inputs": [
         {
@@ -416,6 +513,30 @@
         {
           "name": "approvers",
           "type": "vec<address>"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "set_guardians",
+      "inputs": [
+        {
+          "name": "approvers",
+          "type": "vec<address>"
+        },
+        {
+          "name": "guardians",
+          "type": "vec<address>"
+        },
+        {
+          "name": "guardian_threshold",
+          "type": "u32"
+        },
+        {
+          "name": "delay_seconds",
+          "type": "u64"
         }
       ],
       "outputs": [
@@ -564,6 +685,96 @@
     }
   ],
   "events": [
+    {
+      "name": "GuardiansSet",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "guardian_count",
+          "type": "u32"
+        },
+        {
+          "name": "guardian_threshold",
+          "type": "u32"
+        },
+        {
+          "name": "delay_seconds",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "RecoveryApproved",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "lost_owner",
+          "type": "address"
+        },
+        {
+          "name": "guardian",
+          "type": "address"
+        },
+        {
+          "name": "approvals_count",
+          "type": "u32"
+        },
+        {
+          "name": "executable_after",
+          "type": "option<u64>"
+        }
+      ]
+    },
+    {
+      "name": "RecoveryCancelled",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "lost_owner",
+          "type": "address"
+        },
+        {
+          "name": "canceller",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "name": "RecoveryExecuted",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "lost_owner",
+          "type": "address"
+        },
+        {
+          "name": "new_owner",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "name": "RecoveryProposed",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "lost_owner",
+          "type": "address"
+        },
+        {
+          "name": "new_owner",
+          "type": "address"
+        },
+        {
+          "name": "guardian",
+          "type": "address"
+        },
+        {
+          "name": "executable_after",
+          "type": "option<u64>"
+        }
+      ]
+    },
     {
       "name": "TxCancelled",
       "dataFormat": "scSpecEventDataFormatMap",
@@ -841,6 +1052,36 @@
           "types": [
             "address"
           ]
+        }
+      ]
+    },
+    {
+      "kind": "struct",
+      "name": "Recovery",
+      "fields": [
+        {
+          "name": "approvals",
+          "type": "vec<address>"
+        },
+        {
+          "name": "delay_seconds",
+          "type": "u64"
+        },
+        {
+          "name": "executable_after",
+          "type": "option<u64>"
+        },
+        {
+          "name": "lost_owner",
+          "type": "address"
+        },
+        {
+          "name": "new_owner",
+          "type": "address"
+        },
+        {
+          "name": "proposed_at",
+          "type": "u64"
         }
       ]
     },

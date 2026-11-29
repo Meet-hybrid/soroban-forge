@@ -167,6 +167,11 @@ current threshold of distinct owners has approved and with no rejection.
 | `set_threshold` | submitter (an owner) | `NotInitialized`; `Unauthorized`; `InvalidInput` (zero or above owner count); `ArithmeticOverflow` | none; change happens at execution under the old threshold |
 | `touch_ttl` | none (keeper) | `NotFound` (no balance entry for the token) | none; extends the balance entry TTL only |
 | `touch_tx_ttl` | none (keeper) | `NotFound` (no tx record or it expired) | none; extends the transaction entry TTL only |
+| `set_guardians` | threshold of distinct owners in `approvers` | `NotInitialized`; `Unauthorized` (threshold not met); `InvalidInput` (empty or duplicate guardians, guardian threshold zero or above guardian count, delay below 48 h) | none |
+| `propose_recovery` | `guardian` (a configured guardian) | `NotInitialized`; `Unauthorized` (paused, not a guardian); `InvalidInput` (guardians not configured, `lost_owner` not an owner, `new_owner` already an owner, a recovery for `lost_owner` already active) | none |
+| `approve_recovery` | `guardian` (a configured guardian who has not approved) | `Unauthorized` (paused, not a guardian, already approved); `NotFound` (no active recovery) | none; the approval that meets the guardian threshold starts the delay |
+| `cancel_recovery` | `canceller` (any current owner) | `Unauthorized` (not an owner); `NotFound` (no active recovery) | none |
+| `execute_recovery` | none (permissionless once the delay has elapsed, while unpaused) | `Unauthorized` (paused); `NotFound`; `InvalidInput` (threshold never met, delay not elapsed, too few approvals from the current guardian set for the current guardian threshold, `lost_owner` no longer an owner or `new_owner` already one) | none; swaps the owner and scrubs the replaced owner's confirmations from pending txs |
 
 ### Read-only queries
 
@@ -191,6 +196,10 @@ current threshold of distinct owners has approved and with no rejection.
 | `get_confirmations` | none | `NotFound` for an unknown transaction |
 | `get_rejections` | none | `NotFound` for an unknown transaction |
 | `get_tx_count` | none | No errors |
+| `get_recovery` | none | `None` when no recovery is active for the owner |
+| `get_guardians` | none | Empty when guardians were never configured |
+| `get_guardian_threshold` | none | `0` when guardians were never configured |
+| `get_recovery_delay` | none | `0` when guardians were never configured |
 
 ## DAO Governance
 

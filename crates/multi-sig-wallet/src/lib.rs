@@ -800,16 +800,19 @@ pub trait SorobanForgeMultiSigWallet {
     ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
 
     /// A guardian proposes replacing `lost_owner` with `new_owner`. This
-    /// counts as that guardian's first approval. A proposal replaces any
-    /// prior one targeting the same `lost_owner`.
+    /// counts as that guardian's first approval. At most one proposal per
+    /// `lost_owner` exists: an active one must be cancelled by an owner (or
+    /// executed) before another can be made, so a single guardian cannot
+    /// reset a proposal that other guardians have approved.
     ///
     /// # Errors
     ///
     /// * [`ForgeError::NotInitialized`] — the wallet has no owner set.
     /// * [`ForgeError::InvalidInput`] — guardians have not been configured,
     ///   `lost_owner` is not a current owner, `new_owner` is already an
-    ///   owner, or removing `lost_owner` would drop the owner count below
-    ///   the configured threshold.
+    ///   owner, a recovery for `lost_owner` is already active, or removing
+    ///   `lost_owner` would drop the owner count below the configured
+    ///   threshold.
     /// * [`ForgeError::Unauthorized`] — the wallet is paused, or `guardian`
     ///   is not in the guardian set.
     fn propose_recovery(
@@ -856,9 +859,11 @@ pub trait SorobanForgeMultiSigWallet {
     /// * [`ForgeError::NotFound`] — no recovery exists for `lost_owner`.
     /// * [`ForgeError::Unauthorized`] — the wallet is paused.
     /// * [`ForgeError::InvalidInput`] — the guardian threshold has not been
-    ///   reached, the delay has not elapsed, `new_owner` is now already an
-    ///   owner (another recovery may have swapped them in), or the swap
-    ///   would remove the last owner.
+    ///   reached, the delay has not elapsed, fewer approvals than the
+    ///   current guardian threshold come from current guardians (the
+    ///   guardian set or threshold changed since approval), `new_owner` is
+    ///   now already an owner (another recovery may have swapped them in),
+    ///   or the swap would remove the last owner.
     fn execute_recovery(
         env: Env,
         lost_owner: Address,
@@ -2618,7 +2623,9 @@ impl MultiSigWallet {
             }
         }
 
-        env.storage().instance().set(&DataKey::Guardians, &guardians);
+        env.storage()
+            .instance()
+            .set(&DataKey::Guardians, &guardians);
         env.storage()
             .instance()
             .set(&DataKey::GuardianThreshold, &guardian_threshold);
@@ -2655,6 +2662,13 @@ impl MultiSigWallet {
             return Err(ForgeError::InvalidInput);
         }
         if Self::is_owner_impl(&env, &new_owner) {
+            return Err(ForgeError::InvalidInput);
+        }
+        if env
+            .storage()
+            .persistent()
+            .has(&DataKey::Recovery(lost_owner.clone()))
+        {
             return Err(ForgeError::InvalidInput);
         }
         let owner_count = Self::owner_count(&env);
@@ -2804,10 +2818,32 @@ impl MultiSigWallet {
             .get(&key)
             .ok_or(ForgeError::NotFound)?;
 
-        let executable_after = recovery
-            .executable_after
-            .ok_or(ForgeError::InvalidInput)?;
+        let executable_after = recovery.executable_after.ok_or(ForgeError::InvalidInput)?;
         if env.ledger().timestamp() < executable_after {
+            return Err(ForgeError::InvalidInput);
+        }
+
+        // Approvals are re-checked against the guardian configuration in
+        // force now: if the owners removed a guardian or raised the
+        // threshold after approvals were given, those approvals no longer
+        // carry the recovery.
+        let guardians: Vec<Address> = env
+            .storage()
+            .instance()
+            .get(&DataKey::Guardians)
+            .ok_or(ForgeError::InvalidInput)?;
+        let g_threshold: u32 = env
+            .storage()
+            .instance()
+            .get(&DataKey::GuardianThreshold)
+            .ok_or(ForgeError::InvalidInput)?;
+        let mut valid_approvals: u32 = 0;
+        for i in 0..recovery.approvals.len() {
+            if guardians.contains(recovery.approvals.get_unchecked(i)) {
+                valid_approvals += 1;
+            }
+        }
+        if valid_approvals < g_threshold {
             return Err(ForgeError::InvalidInput);
         }
 
@@ -2849,6 +2885,10 @@ impl MultiSigWallet {
         }
 
         env.storage().instance().set(&DataKey::Owners, &owners);
+        // As with a governance owner removal, the replaced owner's
+        // confirmations must not keep counting towards pending
+        // transactions: the recovered key may be in someone else's hands.
+        Self::clear_confirmations_of(&env, &recovery.lost_owner);
 
         env.storage().persistent().remove(&key);
 

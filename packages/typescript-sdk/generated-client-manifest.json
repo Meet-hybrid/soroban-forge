@@ -1,7 +1,7 @@
 {
   "schema": "soroban-forge-generated-clients-v1",
-  "generatedAt": "2026-11-26T10:56:01.625Z",
-  "generationCommit": "2cc3755f3e16729eb1f8170a18ce3a7e5d9cf35d",
+  "generatedAt": "2026-11-29T14:43:16.943Z",
+  "generationCommit": "1210045fb0d82ccf5993168b8270f2acf2db5adb",
   "contracts": [
     {
       "crateName": "soroban-forge-escrow",
@@ -25,7 +25,7 @@
       "clientModule": "multisig",
       "contractVersion": "0.2.0",
       "generatedFiles": {
-        "src/clients/multisig.ts": "22587a21f74c5909d019436b5f0656eef296ee10f576fc5f08ea6e66f19aad90"
+        "src/clients/multisig.ts": "5cdbc57e6e965e88ed0a0b8eb2a8b1b5ef3e465bee66441723eae374cf87a0a8"
       },
       "standalonePackage": "multi-sig-wallet-client"
     },

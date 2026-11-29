@@ -232,17 +232,23 @@ owner has to notice and cancel after a guardian quorum forms.
 The lifecycle of a recovery:
 
 1. **Propose.** A guardian calls `propose_recovery(guardian, lost_owner,
-   new_owner)`. This counts as that guardian's first approval. Proposing
-   replaces any prior proposal targeting the same `lost_owner`.
+   new_owner)`. This counts as that guardian's first approval. Only one
+   proposal per `lost_owner` can be active: another guardian can't replace
+   it, so no single guardian can reset approvals others have given. An
+   owner cancels it first if a different proposal is needed.
 2. **Approve.** Other guardians call `approve_recovery(guardian, lost_owner)`.
    The call that first meets the guardian threshold starts the delay and
    records `executable_after` on the proposal.
 3. **Cancel (optional).** Any current owner can call `cancel_recovery(owner,
    lost_owner)` before `execute_recovery` succeeds, wiping the proposal.
 4. **Execute.** After `executable_after`, anyone can call
-   `execute_recovery(lost_owner)`. The wallet swaps `lost_owner` for the
-   proposed `new_owner` in the owner set and clears the proposal. The
-   approval threshold is not touched by recovery; see
+   `execute_recovery(lost_owner)`. Approvals are checked again against the
+   guardian set and threshold in force at that moment, so approvals from a
+   guardian the owners have since removed no longer count. The wallet swaps
+   `lost_owner` for the proposed `new_owner` in the owner set, removes
+   `lost_owner`'s confirmations from every pending transaction (as a
+   governance `remove_owner` does), and clears the proposal. The approval
+   threshold is not touched by recovery; see
    [issue #717](https://github.com/Meet-hybrid/soroban-forge/issues/717)
    for the rationale.
 
