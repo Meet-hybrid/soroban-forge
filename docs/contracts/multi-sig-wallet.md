@@ -16,6 +16,7 @@ fn confirm(tx_id: u64, signer: Address) -> Result<(), ForgeError>
 fn reject(tx_id: u64, signer: Address) -> Result<(), ForgeError>
 fn execute(tx_id: u64) -> Result<(), ForgeError>
 fn get_tx(tx_id: u64) -> Result<WalletTx, ForgeError>
+fn get_tx_preview(tx_id: u64) -> Result<TxPreview, ForgeError>
 fn is_live(tx_id: u64) -> bool
 fn is_tx_live(tx_id: u64) -> bool
 fn add_owner(proposer: Address, new_owner: Address) -> Result<u64, ForgeError>
@@ -67,6 +68,7 @@ fn get_transactions_by_status(
     offset: u32,
     limit: u32,
 ) -> Result<Vec<WalletTx>, ForgeError>
+fn get_tx_preview(tx_id: u64) -> Result<TxPreview, ForgeError>
 ```
 
 Both return transactions in ascending `tx_id` order. For
@@ -78,6 +80,12 @@ past the end return an empty vector or the remaining records. A `limit` of
 zero returns `ForgeError::InvalidInput`. An uninitialized or empty wallet
 returns an empty vector for a positive limit. These views do not require
 authorization and do not modify contract state.
+
+`get_tx_preview` returns a `TxPreview` with the transaction `status`, current
+wallet `threshold`, number of recorded distinct `approvals`, and
+`approvals_remaining` (zero once the threshold is met). Its status follows the
+same lazy expiry evaluation as `get_tx`; an unknown transaction ID returns
+`ForgeError::NotFound`. This view is read-only and requires no authorization.
 
 Additional views: `get_threshold`, `get_owners`, `is_owner`,
 `get_confirmations`, `get_rejections`, `get_tx_count`, `get_tx`, and the
@@ -111,8 +119,8 @@ still used if a limit is configured again.
 positive amount, the same rolling-limit arithmetic as submission, then the
 wallet's recorded custody balance. This is a snapshot at the current ledger
 timestamp, not a promise about later execution: submission reserves window
-capacity, while custody funding is rechecked when the approved transaction
-executes. The generated TypeScript client has not been regenerated for these
+capacity, and both the rolling limit and custody funding are rechecked when
+the approved transaction executes (see below). The generated TypeScript client has not been regenerated for these
 new views; future client regeneration will include them.
 
 Example: with a 1,000-unit limit per 600 seconds, a 700-unit withdrawal
@@ -121,6 +129,27 @@ and `reset_at = 10,600`. A check for 400 at 10,599 returns
 `CheckResult::LimitExceeded`, matching submission enforcement. At 10,600 the
 700-unit entry is expired; the same check is allowed if the wallet has enough
 recorded balance.
+
+### Execution-time limit re-check
+
+`execute` re-checks a withdrawal against the token's limit **in force at
+execution**, before custody funding, so a proposal approved under an older,
+higher limit cannot settle past a lowered one. A withdrawal is never counted
+twice:
+
+- Admitted at submission and still inside the current window — it is
+  already in the window total, so execution requires `total <= limit`.
+- Not counted — submitted while the token had no limit, or more than one
+  window ago — it is checked like a new submission (`total + amount <=
+  limit`) and recorded in the window when it executes.
+- No limit configured at execution — no limit check.
+
+A failed re-check returns `WithdrawalLimitExceeded` and leaves the
+transaction `Pending` with nothing moved; owners can raise the limit, wait
+for the window to clear, or `reject` it. Which withdrawals were admitted is
+tracked per transaction under the persistent `WithdrawalAdmission(tx_id)` key
+(removed on execution), so the `WalletTx` and `WindowEntry` shapes are
+unchanged.
 
 ## States
 
@@ -165,3 +194,63 @@ an unknown `tx_id` returns `ForgeError::NotFound`. A separate
 `touch_ttl(token)` keeper extends the persistent balance entries' TTL.
 
 <div id="task-247"></div>
+
+### Confirm several transactions
+
+Call `confirm_batch(tx_ids, signer)` with 1–16 distinct transaction IDs. One
+current owner authorizes the entire list. The wallet validates every ID before
+recording approvals, then emits one ordinary `TxConfirmed` per transaction in
+input order. An empty list, duplicate ID or oversized list returns
+`InvalidInput`. For each entry the same eligibility rules apply as for
+`confirm`. An invalid entry leaves every approval and event untouched.
+
+Owners can confirm during a pause. Execution is a separate call and checks
+the current threshold, pause, withdrawal limit and available balance. Removing
+an owner clears their pending approvals, including those made in a batch.
+
+## Guardian-based time-locked recovery (issue #717)
+
+If owners of a wallet lose enough keys to drop below the approval threshold,
+the normal flow stops working: there is no way to `add_owner` or
+`remove_owner` without the existing threshold. The recovery flow lets
+pre-registered **guardians** replace a single owner after a delay the current
+owners can veto.
+
+Guardians are external addresses that cannot act on the wallet in any way
+except to propose and approve owner recoveries. They are installed through
+the existing owner-threshold governance:
+
+```
+set_guardians(approvers, guardians, guardian_threshold, delay_seconds)
+```
+
+`approvers` must be a `Vec<Address>` of distinct current owners whose length
+meets the wallet's configured owner threshold. `delay_seconds` is clamped by
+`MIN_RECOVERY_DELAY_SECONDS` (48 h); this is the minimum time any current
+owner has to notice and cancel after a guardian quorum forms.
+
+The lifecycle of a recovery:
+
+1. **Propose.** A guardian calls `propose_recovery(guardian, lost_owner,
+   new_owner)`. This counts as that guardian's first approval. Only one
+   proposal per `lost_owner` can be active: another guardian can't replace
+   it, so no single guardian can reset approvals others have given. An
+   owner cancels it first if a different proposal is needed.
+2. **Approve.** Other guardians call `approve_recovery(guardian, lost_owner)`.
+   The call that first meets the guardian threshold starts the delay and
+   records `executable_after` on the proposal.
+3. **Cancel (optional).** Any current owner can call `cancel_recovery(owner,
+   lost_owner)` before `execute_recovery` succeeds, wiping the proposal.
+4. **Execute.** After `executable_after`, anyone can call
+   `execute_recovery(lost_owner)`. Approvals are checked again against the
+   guardian set and threshold in force at that moment, so approvals from a
+   guardian the owners have since removed no longer count. The wallet swaps
+   `lost_owner` for the proposed `new_owner` in the owner set, removes
+   `lost_owner`'s confirmations from every pending transaction (as a
+   governance `remove_owner` does), and clears the proposal. The approval
+   threshold is not touched by recovery; see
+   [issue #717](https://github.com/Meet-hybrid/soroban-forge/issues/717)
+   for the rationale.
+
+The flow is refused while the wallet is paused, and cannot add an existing
+owner, remove the last owner, or run when the guardian threshold is unset.

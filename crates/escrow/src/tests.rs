@@ -19,20 +19,18 @@
 //! signature testing needs `set_auths` fixtures and is tracked in the
 //! security-invariant backlog.
 
-// The test harness links std even in a no_std crate; the event-decode test
-// below needs `std::vec::Vec` for its filtered event list.
-extern crate std;
-
 use crate::{
-    BasketEscrowData, Bytes, DataKey, Escrow, EscrowAsset, EscrowData, EscrowDataV1, EscrowDataV2,
-    EscrowStatus, ReleaseRequest, ReleaseRequestState, SorobanForgeEscrowClient,
-    MAX_ACCEPTANCE_DEADLINE, MAX_RELEASE_WINDOW,
+    DataKey, Escrow, EscrowData, EscrowDataV1, EscrowStatus, SorobanForgeEscrowClient,
+    MAX_ARBITER_FEE_BPS,
 };
-use soroban_forge_shared_utils::ForgeError;
-use soroban_sdk::testutils::{Address as _, Ledger as _};
+use soroban_forge_shared_utils::{xdr_round_trip, ForgeError};
+use soroban_forge_test_utils::{FailureToken, FailureTokenClient, MockEventSink};
+use soroban_sdk::testutils::{Address as _, Events as _, Ledger as _};
 use soroban_sdk::token::{Client as TokenClient, StellarAssetClient};
-
-use soroban_sdk::{Address, Env, Vec};
+use soroban_sdk::{
+    xdr::{FromXdr, ToXdr},
+    Address, Env, Symbol, Vec,
+};
 
 const START: u64 = 1_000_000;
 const TIMEOUT: u64 = 1_000;
@@ -71,36 +69,7 @@ fn create(
     arbiter: &soroban_sdk::Address,
     timeout: u64,
 ) -> u64 {
-    client.create_escrow(buyer, seller, arbiter, token, &AMOUNT, &timeout, &None)
-}
-
-/// Fresh env with **two** mintable SAC tokens for the basket paths (the
-/// mirror of the same macro in `authz.rs`: user1 is minted both tokens so a
-/// basket can be funded).
-macro_rules! setup_basket {
-    () => {{
-        let env = Env::default();
-        env.mock_all_auths();
-        env.ledger().set_timestamp(START);
-
-        let admin = Address::generate(&env);
-        let sac_a = env.register_stellar_asset_contract_v2(admin.clone());
-        let token_a = sac_a.address();
-        let sac_b = env.register_stellar_asset_contract_v2(admin);
-        let token_b = sac_b.address();
-
-        let contract_id = env.register(Escrow, ());
-        let client = SorobanForgeEscrowClient::new(&env, &contract_id);
-
-        let accounts = soroban_forge_test_utils::TestAccounts::generate(&env);
-        // user1 funds baskets whose legs are AMOUNT (token A) + 2 * AMOUNT
-        // (token B): mint a generous pool so multi-basket tests always
-        // succeed.
-        StellarAssetClient::new(&env, &token_a).mint(&accounts.user1, &(100 * AMOUNT));
-        StellarAssetClient::new(&env, &token_b).mint(&accounts.user1, &(100 * AMOUNT));
-
-        (env, token_a, token_b, contract_id, client, accounts)
-    }};
+    client.create_escrow(buyer, seller, arbiter, token, &AMOUNT, &timeout)
 }
 
 /// Default party layout: user1 buys, user2 sells, arbiter arbitrates.
@@ -112,6 +81,24 @@ fn parties(
     &soroban_sdk::Address,
 ) {
     (&accounts.user1, &accounts.user2, &accounts.arbiter)
+}
+
+fn legacy_escrow_fixture(
+    env: &Env,
+    token: &Address,
+    accounts: &soroban_forge_test_utils::TestAccounts,
+) -> EscrowDataV1 {
+    EscrowDataV1 {
+        escrow_id: 7,
+        buyer: accounts.user1.clone(),
+        seller: accounts.user2.clone(),
+        arbiter: accounts.arbiter.clone(),
+        token: token.clone(),
+        amount: AMOUNT,
+        timeout: TIMEOUT,
+        status: EscrowStatus::Funded,
+        created_at: env.ledger().timestamp(),
+    }
 }
 
 /// Assert that a full (non-paged) read of a participant's index equals
@@ -136,6 +123,52 @@ fn assert_full_index(client: &SorobanForgeEscrowClient<'_>, party: &Address, exp
 // -----------------------------------------------------------------------
 // Creation
 // -----------------------------------------------------------------------
+
+#[test]
+fn legacy_record_fixture_decodes_and_round_trips_through_current_schema() {
+    let (env, token, _tc, contract_id, client, accounts) = setup!();
+    let legacy = legacy_escrow_fixture(&env, &token, &accounts);
+    let legacy_bytes = legacy.clone().to_xdr(&env);
+    let decoded = EscrowDataV1::from_xdr(&env, &legacy_bytes).expect("legacy fixture decodes");
+    let migrated = EscrowData::from(decoded);
+
+    env.as_contract(&contract_id, || {
+        env.storage().persistent().set(&DataKey::Escrow(7), &legacy);
+    });
+
+    let loaded = client.get_escrow(&7);
+    assert_eq!(loaded.escrow_id, migrated.escrow_id);
+    assert_eq!(loaded.buyer, migrated.buyer);
+    assert_eq!(loaded.seller, migrated.seller);
+    assert_eq!(loaded.arbiter, migrated.arbiter);
+    assert_eq!(loaded.token, migrated.token);
+    assert_eq!(loaded.amount, migrated.amount);
+    assert_eq!(loaded.released, 0);
+    assert_eq!(loaded.timeout, migrated.timeout);
+    assert_eq!(loaded.status, migrated.status);
+    assert_eq!(loaded.created_at, migrated.created_at);
+
+    let round_tripped = xdr_round_trip(&env, migrated).expect("current record round-trips");
+    assert_eq!(round_tripped.released, 0);
+    assert_eq!(round_tripped.remaining(), AMOUNT);
+}
+
+#[test]
+fn escrow_error_surface_keeps_validation_and_token_failures_distinct() {
+    let (env, token, _tc, _contract_id, client, accounts) = setup!();
+    let (buyer, seller, arbiter) = parties(&accounts);
+    let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
+
+    let validation = client.try_release(&id).unwrap_err().unwrap();
+    assert_eq!(validation, ForgeError::InvalidInput);
+
+    let invalid_token = Address::generate(&env);
+    let invalid_token_id =
+        client.create_escrow(buyer, seller, arbiter, &invalid_token, &AMOUNT, &TIMEOUT);
+    let transfer_failure = client.try_deposit(&invalid_token_id).unwrap_err().unwrap();
+    assert_eq!(transfer_failure, ForgeError::TokenTransferFailed);
+    assert_ne!(transfer_failure, validation);
+}
 
 #[test]
 fn create_escrow_records_parties_and_stays_pending() {
@@ -168,7 +201,7 @@ fn create_rejects_zero_amount() {
     let (_env, token, _tc, _id, client, accounts) = setup!();
     let (buyer, seller, arbiter) = parties(&accounts);
     let err = client
-        .try_create_escrow(buyer, seller, arbiter, &token, &0, &TIMEOUT, &None)
+        .try_create_escrow(buyer, seller, arbiter, &token, &0, &TIMEOUT)
         .unwrap_err()
         .unwrap();
     assert_eq!(err, ForgeError::InvalidInput);
@@ -179,13 +212,106 @@ fn create_rejects_zero_timeout() {
     let (_env, token, _tc, _id, client, accounts) = setup!();
     let (buyer, seller, arbiter) = parties(&accounts);
     let err = client
-        .try_create_escrow(buyer, seller, arbiter, &token, &AMOUNT, &0, &None)
+        .try_create_escrow(buyer, seller, arbiter, &token, &AMOUNT, &0)
         .unwrap_err()
         .unwrap();
     assert_eq!(err, ForgeError::InvalidInput);
 }
 
 // -----------------------------------------------------------------------
+// Deposit preflight
+// -----------------------------------------------------------------------
+
+#[test]
+fn deposit_preflight_reports_sufficient_balance_without_mutation() {
+    let (_env, token, tc, contract_id, client, accounts) = setup!();
+    let (buyer, seller, arbiter) = parties(&accounts);
+    let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
+    let before = tc.balance(buyer);
+
+    let result = client.preflight_deposit(&id);
+
+    assert_eq!(result.status, crate::DepositPreflightStatus::Sufficient);
+    assert_eq!(result.required_amount, AMOUNT);
+    assert_eq!(result.buyer_balance, Some(before));
+    assert_eq!(tc.balance(buyer), before);
+    assert_eq!(tc.balance(&contract_id), 0);
+    assert_eq!(client.get_status(&id), EscrowStatus::Pending);
+}
+
+#[test]
+fn deposit_preflight_reports_insufficient_balance_without_mutation() {
+    let (_env, token, tc, contract_id, client, accounts) = setup!();
+    let poor = &accounts.user3;
+    let (_, seller, arbiter) = parties(&accounts);
+    let id = create(&client, &token, poor, seller, arbiter, TIMEOUT);
+
+    let result = client.preflight_deposit(&id);
+
+    assert_eq!(
+        result.status,
+        crate::DepositPreflightStatus::InsufficientBalance
+    );
+    assert_eq!(result.required_amount, AMOUNT);
+    assert_eq!(result.buyer_balance, Some(0));
+    assert_eq!(tc.balance(poor), 0);
+    assert_eq!(tc.balance(&contract_id), 0);
+    assert_eq!(client.get_status(&id), EscrowStatus::Pending);
+}
+
+#[test]
+fn deposit_preflight_reports_unavailable_token_read() {
+    let (_env, _token, _tc, _contract_id, client, _accounts) = setup!();
+    let invalid_token = Address::generate(&_env);
+    let buyer = Address::generate(&_env);
+    let seller = Address::generate(&_env);
+    let arbiter = Address::generate(&_env);
+    let id = client.create_escrow(&buyer, &seller, &arbiter, &invalid_token, &AMOUNT, &TIMEOUT);
+
+    let result = client.preflight_deposit(&id);
+
+    assert_eq!(result.status, crate::DepositPreflightStatus::Unavailable);
+    assert_eq!(result.required_amount, AMOUNT);
+    assert_eq!(result.buyer_balance, None);
+}
+
+#[test]
+fn deposit_preflight_reports_invalid_amount_for_invalid_escrow_record() {
+    let (env, token, _tc, contract_id, client, accounts) = setup!();
+    let (buyer, seller, arbiter) = parties(&accounts);
+    let id = 42;
+    env.as_contract(&contract_id, || {
+        env.storage().persistent().set(
+            &DataKey::Escrow(id),
+            &EscrowData {
+                escrow_id: id,
+                buyer: buyer.clone(),
+                seller: seller.clone(),
+                arbiter: arbiter.clone(),
+                token: token.clone(),
+                amount: 0,
+                released: 0,
+                timeout: TIMEOUT,
+                status: EscrowStatus::Pending,
+                created_at: START,
+            },
+        );
+    });
+
+    let result = client.preflight_deposit(&id);
+
+    assert_eq!(result.status, crate::DepositPreflightStatus::InvalidInput);
+    assert_eq!(result.required_amount, 0);
+}
+
+#[test]
+fn deposit_preflight_reports_unknown_escrow() {
+    let (_env, _token, _tc, _contract_id, client, _accounts) = setup!();
+    let result = client.preflight_deposit(&999);
+    assert_eq!(result.status, crate::DepositPreflightStatus::UnknownEscrow);
+    assert_eq!(result.required_amount, 0);
+}
+
 // Deposit
 // -----------------------------------------------------------------------
 
@@ -227,6 +353,38 @@ fn deposit_with_insufficient_balance_fails_cleanly() {
     assert_eq!(tc.balance(&contract_id), 0);
     // State untouched: still Pending, retryable after topping up.
     assert_eq!(client.get_status(&id), EscrowStatus::Pending);
+}
+
+#[test]
+fn failure_token_pre_transfer_rejection_rolls_back_deposit_and_is_retryable() {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().set_timestamp(START);
+    let token = env.register(FailureToken, ());
+    let token_client = FailureTokenClient::new(&env, &token);
+    let contract_id = env.register(Escrow, ());
+    let client = SorobanForgeEscrowClient::new(&env, &contract_id);
+    let accounts = soroban_forge_test_utils::TestAccounts::generate(&env);
+    token_client.mint(&accounts.user1, &AMOUNT);
+    let (buyer, seller, arbiter) = parties(&accounts);
+    let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
+    token_client.set_fail_before_transfer(&true);
+
+    let err = client.try_deposit(&id).unwrap_err().unwrap();
+    assert_eq!(err, ForgeError::TokenTransferFailed);
+    let record = client.get_escrow(&id);
+    assert_eq!(record.status, EscrowStatus::Pending);
+    assert_eq!(record.released, 0);
+    assert_eq!(token_client.balance(buyer), AMOUNT);
+    assert_eq!(token_client.balance(&contract_id), 0);
+    assert!(token_client.transfer_trace().is_empty());
+    assert!(env.events().all().events().is_empty());
+
+    token_client.set_fail_before_transfer(&false);
+    client.deposit(&id);
+    assert_eq!(client.get_status(&id), EscrowStatus::Funded);
+    assert_eq!(token_client.balance(&contract_id), AMOUNT);
+    assert_eq!(token_client.transfer_trace(), Vec::from_slice(&env, &[1]));
 }
 
 // -----------------------------------------------------------------------
@@ -320,7 +478,7 @@ fn dispute_by_buyer_claimant() {
     let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
     client.deposit(&id);
 
-    client.dispute(&id, buyer, &None);
+    client.dispute(&id, buyer);
 
     assert_eq!(client.get_status(&id), EscrowStatus::Disputed);
 }
@@ -332,7 +490,7 @@ fn dispute_by_seller_claimant() {
     let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
     client.deposit(&id);
 
-    client.dispute(&id, seller, &None);
+    client.dispute(&id, seller);
 
     assert_eq!(client.get_status(&id), EscrowStatus::Disputed);
 }
@@ -348,7 +506,7 @@ fn dispute_by_outsider_is_rejected() {
     client.deposit(&id);
 
     let err = client
-        .try_dispute(&id, &accounts.user3, &None)
+        .try_dispute(&id, &accounts.user3)
         .unwrap_err()
         .unwrap();
     assert_eq!(err, ForgeError::InvalidInput);
@@ -361,7 +519,7 @@ fn dispute_requires_funded_state() {
     let (buyer, seller, arbiter) = parties(&accounts);
     let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
 
-    let err = client.try_dispute(&id, buyer, &None).unwrap_err().unwrap();
+    let err = client.try_dispute(&id, buyer).unwrap_err().unwrap();
     assert_eq!(err, ForgeError::InvalidInput);
 }
 
@@ -371,7 +529,7 @@ fn disputed_escrow_freezes_all_payouts() {
     let (buyer, seller, arbiter) = parties(&accounts);
     let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
     client.deposit(&id);
-    client.dispute(&id, buyer, &None);
+    client.dispute(&id, buyer);
 
     assert_eq!(
         client.try_release(&id).unwrap_err().unwrap(),
@@ -391,7 +549,7 @@ fn resolve_in_favor_of_seller_pays_out() {
     let (buyer, seller, arbiter) = parties(&accounts);
     let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
     client.deposit(&id);
-    client.dispute(&id, seller, &None);
+    client.dispute(&id, seller);
 
     client.resolve(&id, &true);
 
@@ -406,7 +564,7 @@ fn resolve_in_favor_of_buyer_refunds() {
     let (buyer, seller, arbiter) = parties(&accounts);
     let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
     client.deposit(&id);
-    client.dispute(&id, buyer, &None);
+    client.dispute(&id, buyer);
 
     client.resolve(&id, &false);
 
@@ -432,7 +590,7 @@ fn resolve_split_pays_seller_and_buyer_in_proportion() {
     let (buyer, seller, arbiter) = parties(&accounts);
     let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
     client.deposit(&id);
-    client.dispute(&id, buyer, &None);
+    client.dispute(&id, buyer);
 
     client.resolve_split(&id, &5000);
 
@@ -448,7 +606,7 @@ fn resolve_split_zero_share_refunds_buyer() {
     let (buyer, seller, arbiter) = parties(&accounts);
     let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
     client.deposit(&id);
-    client.dispute(&id, buyer, &None);
+    client.dispute(&id, buyer);
 
     client.resolve_split(&id, &0);
 
@@ -464,7 +622,7 @@ fn resolve_split_rejects_invalid_basis_points() {
     let (buyer, seller, arbiter) = parties(&accounts);
     let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
     client.deposit(&id);
-    client.dispute(&id, buyer, &None);
+    client.dispute(&id, buyer);
 
     let err = client.try_resolve_split(&id, &10_001).unwrap_err().unwrap();
     assert_eq!(err, ForgeError::InvalidInput);
@@ -479,7 +637,7 @@ fn resolve_split_uses_only_the_balance_remaining_after_partial_release() {
     let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
     client.deposit(&id);
     client.release_partial(&id, &200);
-    client.dispute(&id, buyer, &None);
+    client.dispute(&id, buyer);
 
     client.resolve_split(&id, &5000);
 
@@ -555,7 +713,7 @@ fn other_terminal_transitions_keep_participant_index_entries() {
     client.deposit(&refunded);
     client.refund(&refunded);
     client.deposit(&resolved);
-    client.dispute(&resolved, buyer, &None);
+    client.dispute(&resolved, buyer);
     client.resolve(&resolved, &false);
 
     for party in [buyer, seller, arbiter] {
@@ -610,10 +768,7 @@ fn operations_on_missing_escrow_are_not_found() {
         ForgeError::NotFound
     );
     assert_eq!(
-        client
-            .try_dispute(&999, outsider, &None)
-            .unwrap_err()
-            .unwrap(),
+        client.try_dispute(&999, outsider).unwrap_err().unwrap(),
         ForgeError::NotFound
     );
     assert_eq!(
@@ -821,6 +976,41 @@ fn zero_limit_returns_empty_page_without_residual_cursor() {
 }
 
 #[test]
+fn escrows_for_participant_clamps_to_max_page_size() {
+    let (env, token, _tc, _id, client, accounts) = setup!();
+    let (buyer, seller, arbiter) = parties(&accounts);
+
+    // Create 105 escrows for buyer
+    for _ in 0..105 {
+        create(&client, &token, buyer, seller, arbiter, TIMEOUT);
+    }
+
+    // Request limit of 200, which exceeds MAX_PARTICIPANT_PAGE_SIZE (100)
+    let page1 = client.escrows_for_participant(buyer, &0, &200);
+    assert_eq!(page1.total, 105);
+    assert_eq!(page1.ids.len(), 100);
+    assert_eq!(page1.next_cursor, Some(100));
+
+    // Request exact boundary limit of 100
+    let page_exact = client.escrows_for_participant(buyer, &0, &100);
+    assert_eq!(page_exact.ids.len(), 100);
+    assert_eq!(page_exact.next_cursor, Some(100));
+
+    // Fetch the remaining 5
+    let page2 = client.escrows_for_participant(buyer, &100, &200);
+    assert_eq!(page2.total, 105);
+    assert_eq!(page2.ids.len(), 5);
+    assert_eq!(page2.next_cursor, None);
+
+    // Unknown participant returns empty page
+    let unknown = Address::generate(&env);
+    let unknown_page = client.escrows_for_participant(&unknown, &0, &50);
+    assert_eq!(unknown_page.total, 0);
+    assert_eq!(unknown_page.ids.len(), 0);
+    assert_eq!(unknown_page.next_cursor, None);
+}
+
+#[test]
 fn escrows_for_participant_is_read_only() {
     let (_env, token, _tc, _id, client, accounts) = setup!();
     let (buyer, seller, arbiter) = parties(&accounts);
@@ -1017,7 +1207,7 @@ fn partial_release_then_dispute_then_resolve_for_seller() {
     client.deposit(&id);
 
     client.release_partial(&id, &300);
-    client.dispute(&id, buyer, &None);
+    client.dispute(&id, buyer);
     // Arbiter resolves in favor of seller: remaining 700 goes to seller.
     client.resolve(&id, &true);
 
@@ -1035,7 +1225,7 @@ fn partial_release_then_dispute_then_resolve_for_buyer() {
     client.deposit(&id);
 
     client.release_partial(&id, &300);
-    client.dispute(&id, seller, &None);
+    client.dispute(&id, seller);
     // Arbiter resolves in favor of buyer: remaining 700 goes back to buyer.
     client.resolve(&id, &false);
 
@@ -1136,12 +1326,12 @@ fn conservation_holds_on_every_terminal_path() {
         },
         // Dispute raised by the buyer; arbiter sides with the seller.
         &|_env, client, id, buyer, _seller, _arbiter| {
-            client.dispute(&id, buyer, &None);
+            client.dispute(&id, buyer);
             client.resolve(&id, &true);
         },
         // Dispute raised by the seller; arbiter sides with the buyer.
         &|_env, client, id, _buyer, seller, _arbiter| {
-            client.dispute(&id, seller, &None);
+            client.dispute(&id, seller);
             client.resolve(&id, &false);
         },
         // Partial release (half) then full release of remainder.
@@ -1157,13 +1347,13 @@ fn conservation_holds_on_every_terminal_path() {
         // Partial release then dispute then resolve for seller.
         &|_env, client, id, buyer, _seller, _arbiter| {
             client.release_partial(&id, &(AMOUNT / 4));
-            client.dispute(&id, buyer, &None);
+            client.dispute(&id, buyer);
             client.resolve(&id, &true);
         },
         // Partial release then dispute then resolve for buyer.
         &|_env, client, id, _buyer, seller, _arbiter| {
             client.release_partial(&id, &(AMOUNT / 4));
-            client.dispute(&id, seller, &None);
+            client.dispute(&id, seller);
             client.resolve(&id, &false);
         },
         // Exact final partial release → Completed.
@@ -1201,1146 +1391,213 @@ fn conservation_holds_on_every_terminal_path() {
     }
 }
 
-// -----------------------------------------------------------------------
-// Issue #729 — Atomic basket settlement summaries
-// -----------------------------------------------------------------------
+#[test]
+fn cancellation_before_saved_cursor_restarts_cleanly_at_cursor_zero() {
+    let (_env, token, _tc, _id, client, accounts) = setup!();
+    let (buyer, seller, arbiter) = parties(&accounts);
+    let ids = [
+        create(&client, &token, buyer, seller, arbiter, TIMEOUT),
+        create(&client, &token, buyer, seller, arbiter, TIMEOUT),
+        create(&client, &token, buyer, seller, arbiter, TIMEOUT),
+        create(&client, &token, buyer, seller, arbiter, TIMEOUT),
+    ];
 
-/// Two-leg basket assets: leg A is `AMOUNT` of `token_a`, leg B is
-/// `2 * AMOUNT` of `token_b` (creation order: A then B).
-fn basket_legs(env: &Env, token_a: &Address, token_b: &Address) -> Vec<EscrowAsset> {
-    let mut assets = Vec::new(env);
-    assets.push_back(EscrowAsset {
-        token: token_a.clone(),
-        amount: AMOUNT,
-        released: 0,
-    });
-    assets.push_back(EscrowAsset {
-        token: token_b.clone(),
-        amount: 2 * AMOUNT,
-        released: 0,
-    });
-    assets
+    let handed_cursor = client.escrows_for_participant(buyer, &0, &2);
+    assert_eq!(handed_cursor.next_cursor, Some(2));
+    client.cancel(&ids[1]);
+
+    let continued = client.escrows_for_participant(buyer, &2, &2);
+    assert_eq!(continued.total, 3);
+    assert_eq!(continued.ids.len(), 1);
+    assert_eq!(continued.ids.get_unchecked(0), ids[3]);
+
+    let restarted = client.escrows_for_participant(buyer, &0, &u32::MAX);
+    assert_eq!(restarted.total, 3);
+    assert_eq!(restarted.ids.get_unchecked(0), ids[0]);
+    assert_eq!(restarted.ids.get_unchecked(1), ids[2]);
+    assert_eq!(restarted.ids.get_unchecked(2), ids[3]);
 }
 
-/// Create + fund a basket over [`basket_legs`] with the default deadline.
-#[allow(clippy::too_many_arguments)]
-fn basket_fund(
-    env: &Env,
+#[test]
+fn cancellation_of_only_remaining_index_yields_empty_first_page_and_no_cursor() {
+    let (_env, token, _tc, _id, client, accounts) = setup!();
+    let (buyer, seller, arbiter) = parties(&accounts);
+    let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
+
+    let before = client.escrows_for_participant(buyer, &0, &1);
+    assert_eq!(before.next_cursor, None);
+    client.cancel(&id);
+
+    let after = client.escrows_for_participant(buyer, &0, &1);
+    assert_eq!(after.total, 0);
+    assert_eq!(after.ids.len(), 0);
+    assert_eq!(after.next_cursor, None);
+}
+
+// -----------------------------------------------------------------------
+// Arbiter fee on dispute resolution
+// -----------------------------------------------------------------------
+
+fn create_with_fee(
     client: &SorobanForgeEscrowClient<'_>,
-    token_a: &Address,
-    token_b: &Address,
+    token: &Address,
     buyer: &Address,
     seller: &Address,
     arbiter: &Address,
+    arbiter_fee_bps: u32,
 ) -> u64 {
-    let id = client.create_basket(
+    client.create_escrow_with_arbiter_fee(
         buyer,
         seller,
         arbiter,
-        &basket_legs(env, token_a, token_b),
+        token,
+        &AMOUNT,
         &TIMEOUT,
-        &None,
-    );
-    client.deposit_basket(&id);
-    id
+        &arbiter_fee_bps,
+    )
 }
 
 #[test]
-fn basket_summary_of_new_basket_reports_full_hold() {
-    // "Empty" case: a funded basket with no settlement yet — every component
-    // is entirely held, nothing released or refunded.
-    let (env, token_a, token_b, _contract_id, client, accounts) = setup_basket!();
+fn escrows_created_without_a_fee_pay_the_arbiter_nothing() {
+    let (_env, token, tc, contract_id, client, accounts) = setup!();
     let (buyer, seller, arbiter) = parties(&accounts);
-    let id = basket_fund(&env, &client, &token_a, &token_b, buyer, seller, arbiter);
+    let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
+    client.deposit(&id);
+    client.dispute(&id, seller);
 
-    let summary = client.get_basket_summary(&id);
-    assert_eq!(summary.escrow_id, id);
-    assert_eq!(summary.status, EscrowStatus::Funded);
-    assert_eq!(summary.acceptance_deadline, None);
-    assert_eq!(summary.total_amount, AMOUNT + 2 * AMOUNT);
-    assert_eq!(summary.held, AMOUNT + 2 * AMOUNT);
-    assert_eq!(summary.released, 0);
-    assert_eq!(summary.refunded, 0);
-    assert_eq!(summary.components.len(), 2);
+    client.resolve(&id, &true);
 
-    let leg_a = summary.components.get_unchecked(0);
-    assert_eq!(leg_a.token, token_a);
-    assert_eq!(leg_a.amount, AMOUNT);
-    assert_eq!(leg_a.held, AMOUNT);
-    assert_eq!(leg_a.released, 0);
-    assert_eq!(leg_a.refunded, 0);
-
-    let leg_b = summary.components.get_unchecked(1);
-    assert_eq!(leg_b.token, token_b);
-    assert_eq!(leg_b.amount, 2 * AMOUNT);
-    assert_eq!(leg_b.held, 2 * AMOUNT);
-    assert_eq!(leg_b.released, 0);
-    assert_eq!(leg_b.refunded, 0);
+    assert_eq!(client.get_arbiter_fee_bps(&id), 0);
+    assert_eq!(tc.balance(arbiter), 0, "no fee means no arbiter payout");
+    assert_eq!(tc.balance(seller), AMOUNT);
+    assert_eq!(tc.balance(&contract_id), 0);
+    assert_eq!(client.get_status(&id), EscrowStatus::Completed);
 }
 
 #[test]
-fn basket_summary_accounts_partial_release_per_component() {
-    let (env, token_a, token_b, _contract_id, client, accounts) = setup_basket!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-    let id = basket_fund(&env, &client, &token_a, &token_b, buyer, seller, arbiter);
-
-    client.release_partial_basket(&id, &token_a, &300);
-
-    let summary = client.get_basket_summary(&id);
-    // Leg A: 700 held, 300 released. Leg B: fully held.
-    assert_eq!(summary.held, 700 + 2 * AMOUNT);
-    assert_eq!(summary.released, 300);
-    assert_eq!(summary.refunded, 0);
-    assert_eq!(summary.total_amount, AMOUNT + 2 * AMOUNT);
-    // Disjoint partition: held + released == total.
-    assert_eq!(summary.held + summary.released, summary.total_amount);
-
-    let leg_a = summary.components.get_unchecked(0);
-    assert_eq!(leg_a.held, 700);
-    assert_eq!(leg_a.released, 300);
-}
-
-#[test]
-fn basket_summary_on_mixed_terminal_states() {
-    let (env, token_a, token_b, _contract_id, client, accounts) = setup_basket!();
+fn arbiter_fee_above_the_cap_is_rejected() {
+    let (_env, token, _tc, _contract_id, client, accounts) = setup!();
     let (buyer, seller, arbiter) = parties(&accounts);
 
-    // 1. Completed via `release_basket`.
-    let id_released = basket_fund(&env, &client, &token_a, &token_b, buyer, seller, arbiter);
-    client.release_basket(&id_released);
-    let summary = client.get_basket_summary(&id_released);
-    assert_eq!(summary.status, EscrowStatus::Completed);
-    assert_eq!(summary.held, 0);
-    assert_eq!(summary.released, AMOUNT + 2 * AMOUNT);
-    assert_eq!(summary.refunded, 0);
-
-    // 2. Refunded via `refund_basket`.
-    let id_refunded = basket_fund(&env, &client, &token_a, &token_b, buyer, seller, arbiter);
-    client.refund_basket(&id_refunded);
-    let summary = client.get_basket_summary(&id_refunded);
-    assert_eq!(summary.status, EscrowStatus::Refunded);
-    assert_eq!(summary.held, 0);
-    // All value came back to the buyer: reported as refunded, never as
-    // released — the two are disjoint.
-    assert_eq!(summary.released, 0);
-    assert_eq!(summary.refunded, AMOUNT + 2 * AMOUNT);
-
-    // 3. Completed via `resolve_basket(in_favor_of_seller)`.
-    let id_resolved_seller = basket_fund(&env, &client, &token_a, &token_b, buyer, seller, arbiter);
-    client.dispute_basket(&id_resolved_seller, buyer, &None);
-    client.resolve_basket(&id_resolved_seller, &true);
-    let summary = client.get_basket_summary(&id_resolved_seller);
-    assert_eq!(summary.status, EscrowStatus::Completed);
-    assert_eq!(summary.released, AMOUNT + 2 * AMOUNT);
-    assert_eq!(summary.refunded, 0);
-
-    // 4. Refunded via `resolve_basket(in_favor_of_buyer)`.
-    let id_resolved_buyer = basket_fund(&env, &client, &token_a, &token_b, buyer, seller, arbiter);
-    client.dispute_basket(&id_resolved_buyer, seller, &None);
-    client.resolve_basket(&id_resolved_buyer, &false);
-    let summary = client.get_basket_summary(&id_resolved_buyer);
-    assert_eq!(summary.status, EscrowStatus::Refunded);
-    assert_eq!(summary.held, 0);
-    assert_eq!(summary.released, 0);
-    assert_eq!(summary.refunded, AMOUNT + 2 * AMOUNT);
-}
-
-#[test]
-fn basket_summary_equals_sum_of_component_escrow_values() {
-    // The summary is derived from the basket's component records: per-leg
-    // `released`/`remaining` are summed into the totals.
-    let (env, token_a, token_b, _contract_id, client, accounts) = setup_basket!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-    let id = basket_fund(&env, &client, &token_a, &token_b, buyer, seller, arbiter);
-
-    client.release_partial_basket(&id, &token_a, &300);
-    client.dispute_basket(&id, buyer, &None);
-
-    let basket = client.get_basket(&id);
-    let summary = client.get_basket_summary(&id);
-    let mut sum_held = 0_i128;
-    let mut sum_released = 0_i128;
-    for n in 0..basket.assets.len() {
-        let leg = basket.assets.get_unchecked(n);
-        sum_held += leg.remaining();
-        sum_released += leg.released;
-        assert_eq!(summary.components.get_unchecked(n).amount, leg.amount);
-        assert_eq!(summary.components.get_unchecked(n).released, leg.released);
-        assert_eq!(summary.components.get_unchecked(n).held, leg.remaining());
-    }
-    assert_eq!(summary.held, sum_held);
-    assert_eq!(summary.released, sum_released);
-    assert_eq!(summary.held + summary.released, summary.total_amount);
-}
-
-#[test]
-fn basket_summary_rejects_corrupt_or_missing_components() {
-    let (env, token_a, token_b, contract_id, client, accounts) = setup_basket!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-    let id = basket_fund(&env, &client, &token_a, &token_b, buyer, seller, arbiter);
-
-    // Tamper: leg A claims to have released more than its amount. The
-    // summary must reject the component rather than silently miscount it.
-    env.as_contract(&contract_id, || {
-        let mut basket: BasketEscrowData = env
-            .storage()
-            .persistent()
-            .get(&DataKey::Basket(id))
-            .expect("basket exists");
-        let mut legs = Vec::new(&env);
-        for leg in basket.assets.iter() {
-            legs.push_back(EscrowAsset {
-                token: leg.token.clone(),
-                amount: leg.amount,
-                released: leg.amount + 1,
-            });
-        }
-        basket.assets = legs;
-        env.storage()
-            .persistent()
-            .set(&DataKey::Basket(id), &basket);
-    });
-    assert_eq!(
-        client.try_get_basket_summary(&id).unwrap_err().unwrap(),
-        ForgeError::InvalidInput
-    );
-
-    // A missing basket is a NotFound, never an empty summary.
-    assert_eq!(
-        client.try_get_basket_summary(&999).unwrap_err().unwrap(),
-        ForgeError::NotFound
-    );
-}
-
-#[test]
-fn basket_summary_is_read_only() {
-    let (env, token_a, token_b, _contract_id, client, accounts) = setup_basket!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-    let id = basket_fund(&env, &client, &token_a, &token_b, buyer, seller, arbiter);
-    client.release_partial_basket(&id, &token_a, &300);
-
-    // Repeat the query: identical answers on every call.
-    let summary_a = client.get_basket_summary(&id);
-    let summary_b = client.get_basket_summary(&id);
-    assert_eq!(summary_a, summary_b);
-    assert_eq!(summary_a.held, 700 + 2 * AMOUNT);
-    assert_eq!(summary_a.released, 300);
-
-    // The underlying basket record was not rewritten by the queries.
-    let basket: BasketEscrowData = client.get_basket(&id);
-    assert_eq!(basket.status, EscrowStatus::Funded);
-    assert_eq!(basket.assets.get_unchecked(0).released, 300);
-    assert_eq!(basket.assets.get_unchecked(0).remaining(), 700);
-    assert_eq!(basket.assets.get_unchecked(1).released, 0);
-
-    // No state changed: the id counter was not advanced by the views, so
-    // the next escrow id is the one right after `id`.
-    let next = create(&client, &token_a, buyer, seller, arbiter, TIMEOUT);
-    assert_eq!(next, id + 1);
-}
-
-// -----------------------------------------------------------------------
-// Issue #728 — Seller acceptance deadlines for funded escrows
-// -----------------------------------------------------------------------
-
-#[test]
-fn create_escrow_rejects_zero_acceptance_deadline() {
-    let (_env, token, _tc, _id, client, accounts) = setup!();
-    let (buyer, seller, arbiter) = parties(&accounts);
     let err = client
-        .try_create_escrow(buyer, seller, arbiter, &token, &AMOUNT, &TIMEOUT, &Some(0))
-        .unwrap_err()
-        .unwrap();
-    assert_eq!(err, ForgeError::InvalidInput);
-}
-
-#[test]
-fn create_escrow_rejects_deadline_exceeding_cap() {
-    let (_env, token, _tc, _id, client, accounts) = setup!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-    // One second past the documented cap is rejected.
-    let too_far = START + MAX_ACCEPTANCE_DEADLINE + 1;
-    let err = client
-        .try_create_escrow(
+        .try_create_escrow_with_arbiter_fee(
             buyer,
             seller,
             arbiter,
             &token,
             &AMOUNT,
             &TIMEOUT,
-            &Some(too_far),
-        )
-        .unwrap_err()
-        .unwrap();
-    assert_eq!(err, ForgeError::InvalidInput);
-    // At exactly the cap it is valid: deadline <= created_at + MAX.
-    let at_cap = START + MAX_ACCEPTANCE_DEADLINE;
-    client.create_escrow(
-        buyer,
-        seller,
-        arbiter,
-        &token,
-        &AMOUNT,
-        &TIMEOUT,
-        &Some(at_cap),
-    );
-}
-
-#[test]
-fn create_escrow_records_valid_acceptance_deadline() {
-    let (_env, token, _tc, _id, client, accounts) = setup!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-    let deadline = START + 1_000;
-    let id = client.create_escrow(
-        buyer,
-        seller,
-        arbiter,
-        &token,
-        &AMOUNT,
-        &TIMEOUT,
-        &Some(deadline),
-    );
-    let record: EscrowData = client.get_escrow(&id);
-    assert_eq!(record.acceptance_deadline, Some(deadline));
-}
-
-#[test]
-fn refund_expired_rejected_before_acceptance_deadline() {
-    let (env, token, tc, contract_id, client, accounts) = setup!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-    let deadline = START + 100;
-    let id = client.create_escrow(
-        buyer,
-        seller,
-        arbiter,
-        &token,
-        &AMOUNT,
-        &TIMEOUT,
-        &Some(deadline),
-    );
-    client.deposit(&id);
-
-    // One second before the deadline the buyer cannot reclaim yet.
-    env.ledger().set_timestamp(deadline - 1);
-    let err = client.try_refund_expired(&id).unwrap_err().unwrap();
-    assert_eq!(err, ForgeError::DeadlineReached);
-    // Failed call left the state untouched.
-    assert_eq!(client.get_status(&id), EscrowStatus::Funded);
-    assert_eq!(tc.balance(&contract_id), AMOUNT);
-    assert_eq!(tc.balance(buyer), 0);
-}
-
-#[test]
-fn refund_expired_at_deadline_succeeds() {
-    let (env, token, tc, contract_id, client, accounts) = setup!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-    let deadline = START + 100;
-    let id = client.create_escrow(
-        buyer,
-        seller,
-        arbiter,
-        &token,
-        &AMOUNT,
-        &TIMEOUT,
-        &Some(deadline),
-    );
-    client.deposit(&id);
-
-    // Boundary: "at and after the deadline" — `now >= acceptance_deadline`.
-    env.ledger().set_timestamp(deadline);
-    client.refund_expired(&id);
-
-    assert_eq!(tc.balance(buyer), AMOUNT);
-    assert_eq!(tc.balance(&contract_id), 0);
-    assert_eq!(client.get_status(&id), EscrowStatus::Refunded);
-}
-
-#[test]
-fn refund_expired_after_deadline_succeeds() {
-    let (env, token, tc, contract_id, client, accounts) = setup!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-    let deadline = START + 100;
-    let id = client.create_escrow(
-        buyer,
-        seller,
-        arbiter,
-        &token,
-        &AMOUNT,
-        &TIMEOUT,
-        &Some(deadline),
-    );
-    client.deposit(&id);
-
-    env.ledger().set_timestamp(deadline + 1);
-    client.refund_expired(&id);
-
-    assert_eq!(tc.balance(buyer), AMOUNT);
-    assert_eq!(tc.balance(&contract_id), 0);
-    assert_eq!(client.get_status(&id), EscrowStatus::Refunded);
-}
-
-#[test]
-fn refund_expired_cannot_run_twice() {
-    let (env, token, tc, contract_id, client, accounts) = setup!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-    let deadline = START + 100;
-    let id = client.create_escrow(
-        buyer,
-        seller,
-        arbiter,
-        &token,
-        &AMOUNT,
-        &TIMEOUT,
-        &Some(deadline),
-    );
-    client.deposit(&id);
-
-    env.ledger().set_timestamp(deadline);
-    client.refund_expired(&id);
-    assert_eq!(tc.balance(buyer), AMOUNT);
-
-    // Repeated deadline refunds are rejected on the terminal status.
-    let err = client.try_refund_expired(&id).unwrap_err().unwrap();
-    assert_eq!(err, ForgeError::InvalidInput);
-    assert_eq!(tc.balance(&contract_id), 0);
-    assert_eq!(client.get_status(&id), EscrowStatus::Refunded);
-}
-
-#[test]
-fn deadline_refunds_pay_only_the_still_held_amount() {
-    let (env, token, tc, contract_id, client, accounts) = setup!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-    let deadline = START + 100;
-    let id = client.create_escrow(
-        buyer,
-        seller,
-        arbiter,
-        &token,
-        &AMOUNT,
-        &TIMEOUT,
-        &Some(deadline),
-    );
-    client.deposit(&id);
-    // A partial release moves 300 to the seller before the deadline.
-    client.release_partial(&id, &300);
-
-    env.ledger().set_timestamp(deadline + 1);
-    client.refund_expired(&id);
-
-    // The buyer is refunded the still-held amount only: 300 already paid to
-    // the seller and never refunded (released and refunded never overlap).
-    assert_eq!(tc.balance(seller), 300);
-    assert_eq!(tc.balance(buyer), AMOUNT - 300);
-    assert_eq!(tc.balance(&contract_id), 0);
-    assert_eq!(client.get_status(&id), EscrowStatus::Refunded);
-    // The escrow's `released` stays at the seller's 300; the buyer's 700 is
-    // a refund of the still-held balance, never double-counted as released.
-    let record: EscrowData = client.get_escrow(&id);
-    assert_eq!(record.released, 300);
-}
-
-#[test]
-fn refund_expired_legacy_boundary_is_unchanged() {
-    // Without an acceptance deadline the legacy rules stand: strictly after
-    // `created_at + timeout`, the buyer may reclaim.
-    let (env, token, _tc, _id, client, accounts) = setup!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-    let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
-    client.deposit(&id);
-
-    env.ledger().set_timestamp(START + TIMEOUT); // exactly at the deadline
-    assert_eq!(
-        client.try_refund_expired(&id).unwrap_err().unwrap(),
-        ForgeError::DeadlineReached
-    );
-    env.ledger().set_timestamp(START + TIMEOUT + 1);
-    client.refund_expired(&id);
-    assert_eq!(client.get_status(&id), EscrowStatus::Refunded);
-}
-
-#[test]
-fn basket_deadline_refund_expired_pays_buyer() {
-    let (env, token_a, token_b, contract_id, client, accounts) = setup_basket!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-    let deadline = START + 100;
-    let id = client.create_basket(
-        buyer,
-        seller,
-        arbiter,
-        &basket_legs(&env, &token_a, &token_b),
-        &TIMEOUT,
-        &Some(deadline),
-    );
-    client.deposit_basket(&id);
-
-    // Rejected before the deadline; allowed at and after it.
-    env.ledger().set_timestamp(deadline - 1);
-    assert_eq!(
-        client.try_refund_expired(&id).unwrap_err().unwrap(),
-        ForgeError::DeadlineReached
-    );
-    let tc_a = TokenClient::new(&env, &token_a);
-    let tc_b = TokenClient::new(&env, &token_b);
-    let buyer_a_before = tc_a.balance(buyer);
-    let buyer_b_before = tc_b.balance(buyer);
-    env.ledger().set_timestamp(deadline);
-    client.refund_expired(&id);
-
-    // The buyer gets every leg's still-held amount back; the contract holds
-    // nothing of either token.
-    assert_eq!(tc_a.balance(&contract_id), 0);
-    assert_eq!(tc_b.balance(&contract_id), 0);
-    assert_eq!(tc_a.balance(buyer), buyer_a_before + AMOUNT);
-    assert_eq!(tc_b.balance(buyer), buyer_b_before + 2 * AMOUNT);
-    assert_eq!(client.get_status(&id), EscrowStatus::Refunded);
-    // Repeated attempts fail on the terminal status.
-    assert_eq!(
-        client.try_refund_expired(&id).unwrap_err().unwrap(),
-        ForgeError::InvalidInput
-    );
-}
-
-#[test]
-fn basket_deadline_zero_and_over_cap_are_rejected() {
-    let (env, token_a, token_b, _contract_id, client, accounts) = setup_basket!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-
-    let err = client
-        .try_create_basket(
-            buyer,
-            seller,
-            arbiter,
-            &basket_legs(&env, &token_a, &token_b),
-            &TIMEOUT,
-            &Some(0),
+            &(MAX_ARBITER_FEE_BPS + 1),
         )
         .unwrap_err()
         .unwrap();
     assert_eq!(err, ForgeError::InvalidInput);
 
-    let err = client
-        .try_create_basket(
-            buyer,
-            seller,
-            arbiter,
-            &basket_legs(&env, &token_a, &token_b),
-            &TIMEOUT,
-            &Some(START + MAX_ACCEPTANCE_DEADLINE + 1),
-        )
-        .unwrap_err()
-        .unwrap();
-    assert_eq!(err, ForgeError::InvalidInput);
+    // The cap itself is allowed and is reported back by the view.
+    let id = create_with_fee(&client, &token, buyer, seller, arbiter, MAX_ARBITER_FEE_BPS);
+    assert_eq!(client.get_arbiter_fee_bps(&id), MAX_ARBITER_FEE_BPS);
 }
 
 #[test]
-fn basket_summary_reports_acceptance_deadline() {
-    let (env, token_a, token_b, _contract_id, client, accounts) = setup_basket!();
+fn resolve_deducts_the_arbiter_fee_and_conserves_the_deposit() {
+    let (env, token, tc, contract_id, client, accounts) = setup!();
     let (buyer, seller, arbiter) = parties(&accounts);
-    let deadline = START + 100;
-    let id = client.create_basket(
-        buyer,
-        seller,
-        arbiter,
-        &basket_legs(&env, &token_a, &token_b),
-        &TIMEOUT,
-        &Some(deadline),
-    );
-    client.deposit_basket(&id);
-
-    let summary = client.get_basket_summary(&id);
-    assert_eq!(summary.acceptance_deadline, Some(deadline));
-    assert_eq!(summary.status, EscrowStatus::Funded);
-    assert_eq!(summary.held, 3 * AMOUNT);
-}
-
-// -----------------------------------------------------------------------
-// Issue #727 — Tamper-evident dispute evidence commitments
-// -----------------------------------------------------------------------
-
-/// A fixed non-empty evidence commitment (a stand-in "hash").
-fn commitment_bytes(env: &Env) -> Bytes {
-    Bytes::from_slice(env, &[0xDE, 0xAD, 0xBE, 0xEF, 0xCA, 0xFE, 0xBA, 0xBE])
-}
-
-#[test]
-fn dispute_stores_evidence_commitment() {
-    let (env, token, _tc, _id, client, accounts) = setup!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-    let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
+    let id = create_with_fee(&client, &token, buyer, seller, arbiter, 250);
     client.deposit(&id);
+    client.dispute(&id, buyer);
 
-    let commitment = commitment_bytes(&env);
-    client.dispute(&id, buyer, &Some(commitment.clone()));
-
-    // Exposed through the escrow query.
-    let record: EscrowData = client.get_escrow(&id);
-    assert_eq!(record.evidence_commitment, Some(commitment));
-}
-
-#[test]
-fn dispute_without_commitment_stores_none() {
-    let (_env, token, _tc, _id, client, accounts) = setup!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-    let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
-    client.deposit(&id);
-
-    client.dispute(&id, buyer, &None);
-
-    let record: EscrowData = client.get_escrow(&id);
-    assert_eq!(record.evidence_commitment, None);
-    assert_eq!(client.get_status(&id), EscrowStatus::Disputed);
-}
-
-#[test]
-fn dispute_commitment_is_a_deterministic_round_trip() {
-    let (env, token, _tc, _id, client, accounts) = setup!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-    let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
-    client.deposit(&id);
-
-    let commitment = commitment_bytes(&env);
-    client.dispute(&id, buyer, &Some(commitment.clone()));
-
-    // Reading the record twice yields the same commitment (no mutation or
-    // lossy transformation on the way in or out).
-    assert_eq!(
-        client.get_escrow(&id).evidence_commitment,
-        Some(commitment.clone())
-    );
-    assert_eq!(client.get_escrow(&id).evidence_commitment, Some(commitment));
-}
-
-#[test]
-fn dispute_rejects_empty_evidence_commitment() {
-    let (env, token, _tc, _id, client, accounts) = setup!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-    let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
-    client.deposit(&id);
-
-    let err = client
-        .try_dispute(&id, buyer, &Some(Bytes::new(&env)))
-        .unwrap_err()
-        .unwrap();
-    assert_eq!(err, ForgeError::InvalidInput);
-    // The escrow is untouched: still Funded, no commitment stored.
-    assert_eq!(client.get_status(&id), EscrowStatus::Funded);
-    assert_eq!(client.get_escrow(&id).evidence_commitment, None);
-}
-
-#[test]
-fn dispute_commitment_survives_seller_resolution() {
-    let (_env, token, _tc, _id, client, accounts) = setup!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-    let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
-    client.deposit(&id);
-
-    let commitment = commitment_bytes(&_env);
-    client.dispute(&id, seller, &Some(commitment.clone()));
     client.resolve(&id, &true);
 
-    assert_eq!(client.get_status(&id), EscrowStatus::Completed);
-    assert_eq!(client.get_escrow(&id).evidence_commitment, Some(commitment));
+    // The fee event belongs to the resolve invocation, so it must be read
+    // before the balance calls below invoke the token contract.
+    let sink = MockEventSink::new(&env, &contract_id);
+    assert_eq!(sink.count(), 2, "Resolved plus DisputeResolvedWithFee");
+    let fee_event = Symbol::new(&env, "dispute_resolved_with_fee");
+    assert!(sink
+        .events()
+        .iter()
+        .any(|event| event.has_topic(&env, &fee_event)));
+
+    // 2.5% of 1_000 is 25; the seller receives exactly the remainder.
+    assert_eq!(tc.balance(arbiter), 25);
+    assert_eq!(tc.balance(seller), AMOUNT - 25);
+    assert_eq!(tc.balance(buyer), 0);
+    assert_eq!(tc.balance(&contract_id), 0);
+    assert_eq!(
+        tc.balance(arbiter) + tc.balance(seller) + tc.balance(buyer),
+        AMOUNT,
+        "fee plus award must equal the disputed balance"
+    );
+    let record = client.get_escrow(&id);
+    assert_eq!(record.status, EscrowStatus::Completed);
+    assert_eq!(record.released, record.amount);
 }
 
 #[test]
-fn dispute_commitment_survives_buyer_resolution() {
-    let (_env, token, _tc, _id, client, accounts) = setup!();
+fn resolve_split_deducts_the_fee_before_splitting_the_remainder() {
+    let (_env, token, tc, contract_id, client, accounts) = setup!();
     let (buyer, seller, arbiter) = parties(&accounts);
-    let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
+    let id = create_with_fee(&client, &token, buyer, seller, arbiter, MAX_ARBITER_FEE_BPS);
     client.deposit(&id);
+    client.dispute(&id, buyer);
 
-    let commitment = commitment_bytes(&_env);
-    client.dispute(&id, buyer, &Some(commitment.clone()));
+    client.resolve_split(&id, &6_000);
+
+    // 10% fee = 100; the remaining 900 splits 60/40.
+    assert_eq!(tc.balance(arbiter), 100);
+    assert_eq!(tc.balance(seller), 540);
+    assert_eq!(tc.balance(buyer), 360);
+    assert_eq!(tc.balance(&contract_id), 0);
+    assert_eq!(
+        tc.balance(arbiter) + tc.balance(seller) + tc.balance(buyer),
+        AMOUNT
+    );
+    assert_eq!(client.get_status(&id), EscrowStatus::Completed);
+}
+
+#[test]
+fn arbiter_fee_rounds_down_and_still_conserves() {
+    let (_env, token, tc, contract_id, client, accounts) = setup!();
+    let (buyer, seller, arbiter) = parties(&accounts);
+    let amount = 999_i128;
+    let id = client
+        .create_escrow_with_arbiter_fee(buyer, seller, arbiter, &token, &amount, &TIMEOUT, &333);
+    client.deposit(&id);
+    client.dispute(&id, buyer);
+
     client.resolve(&id, &false);
 
-    assert_eq!(client.get_status(&id), EscrowStatus::Refunded);
-    assert_eq!(client.get_escrow(&id).evidence_commitment, Some(commitment));
-}
-
-#[test]
-fn dispute_by_outsider_is_rejected_with_commitment() {
-    let (_env, token, _tc, _id, client, accounts) = setup!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-    let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
-    client.deposit(&id);
-
-    let commitment = commitment_bytes(&_env);
-    let err = client
-        .try_dispute(&id, &accounts.user3, &Some(commitment.clone()))
-        .unwrap_err()
-        .unwrap();
-    assert_eq!(err, ForgeError::InvalidInput);
-    assert_eq!(client.get_status(&id), EscrowStatus::Funded);
-    assert_eq!(client.get_escrow(&id).evidence_commitment, None);
-}
-
-#[test]
-fn duplicate_dispute_rejected_with_commitment() {
-    let (_env, token, _tc, _id, client, accounts) = setup!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-    let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
-    client.deposit(&id);
-
-    let commitment = commitment_bytes(&_env);
-    client.dispute(&id, buyer, &Some(commitment.clone()));
-    // A second dispute is invalid: the escrow is no longer Funded, and no
-    // new commitment may overwrite the recorded one.
-    let other = commitment_bytes(&_env);
-    let err = client
-        .try_dispute(&id, buyer, &Some(other))
-        .unwrap_err()
-        .unwrap();
-    assert_eq!(err, ForgeError::InvalidInput);
-    assert_eq!(client.get_escrow(&id).evidence_commitment, Some(commitment));
-}
-
-#[test]
-fn basket_dispute_stores_evidence_commitment() {
-    let (env, token_a, token_b, _contract_id, client, accounts) = setup_basket!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-    let id = basket_fund(&env, &client, &token_a, &token_b, buyer, seller, arbiter);
-
-    let commitment = commitment_bytes(&env);
-    client.dispute_basket(&id, buyer, &Some(commitment.clone()));
-    assert_eq!(
-        client.get_basket(&id).evidence_commitment,
-        Some(commitment.clone())
-    );
-
-    // Survives resolution.
-    client.resolve_basket(&id, &true);
-    assert_eq!(client.get_basket(&id).evidence_commitment, Some(commitment));
-}
-
-#[test]
-fn basket_dispute_rejects_empty_evidence_commitment() {
-    let (env, token_a, token_b, _contract_id, client, accounts) = setup_basket!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-    let id = basket_fund(&env, &client, &token_a, &token_b, buyer, seller, arbiter);
-
-    let err = client
-        .try_dispute_basket(&id, buyer, &Some(Bytes::new(&env)))
-        .unwrap_err()
-        .unwrap();
-    assert_eq!(err, ForgeError::InvalidInput);
-    assert_eq!(client.get_basket(&id).evidence_commitment, None);
-    assert_eq!(client.get_status(&id), EscrowStatus::Funded);
-}
-
-#[test]
-fn legacy_escrow_records_decode_with_default_fields() {
-    let (env, token, _tc, contract_id, client, accounts) = setup!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-    let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
-
-    // Schema V2: the pre-#728/#727 shape — 10 fields (with `released`,
-    // without `acceptance_deadline`/`evidence_commitment`).
-    env.as_contract(&contract_id, || {
-        let v2 = EscrowDataV2 {
-            escrow_id: id,
-            buyer: buyer.clone(),
-            seller: seller.clone(),
-            arbiter: arbiter.clone(),
-            token: token.clone(),
-            amount: AMOUNT,
-            released: 123,
-            timeout: TIMEOUT,
-            status: EscrowStatus::Funded,
-            created_at: START,
-        };
-        env.storage().persistent().set(&DataKey::Escrow(id), &v2);
-    });
-    let record: EscrowData = client.get_escrow(&id);
-    assert_eq!(record.escrow_id, id);
-    assert_eq!(record.released, 123);
-    assert_eq!(record.acceptance_deadline, None);
-    assert_eq!(record.evidence_commitment, None);
-    assert_eq!(record.status, EscrowStatus::Funded);
-    assert_eq!(record.remaining(), AMOUNT - 123);
-
-    // Schema V1: the pre-partial-release shape — 9 fields (no `released`).
-    let id_v1 = id + 1;
-    env.as_contract(&contract_id, || {
-        let v1 = EscrowDataV1 {
-            escrow_id: id_v1,
-            buyer: buyer.clone(),
-            seller: seller.clone(),
-            arbiter: arbiter.clone(),
-            token: token.clone(),
-            amount: AMOUNT,
-            timeout: TIMEOUT,
-            status: EscrowStatus::Funded,
-            created_at: START,
-        };
-        env.storage().persistent().set(&DataKey::Escrow(id_v1), &v1);
-    });
-    let record: EscrowData = client.get_escrow(&id_v1);
-    assert_eq!(record.escrow_id, id_v1);
-    assert_eq!(record.released, 0);
-    assert_eq!(record.acceptance_deadline, None);
-    assert_eq!(record.evidence_commitment, None);
-    assert_eq!(record.status, EscrowStatus::Funded);
-}
-
-#[test]
-fn dispute_commitment_is_included_in_the_dispute_event() {
-    let (env, token, _tc, _id, client, accounts) = setup!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-    let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
-    client.deposit(&id);
-
-    let commitment = commitment_bytes(&env);
-    client.dispute(&id, buyer, &Some(commitment.clone()));
-
-    // The commitment is exposed through the escrow query.
-    let record: EscrowData = client.get_escrow(&id);
-    assert_eq!(record.evidence_commitment, Some(commitment));
-}
-
-// -----------------------------------------------------------------------
-// Issue #726 — Review-window release requests with expiry
-// -----------------------------------------------------------------------
-
-/// Read the stored release request for `id`, or `None` if none is stored.
-fn stored_release_request(env: &Env, contract_id: &Address, id: u64) -> Option<ReleaseRequest> {
-    env.as_contract(contract_id, || {
-        env.storage().persistent().get(&DataKey::ReleaseRequest(id))
-    })
-}
-
-#[test]
-fn request_release_creates_pending_request() {
-    let (env, token, _tc, contract_id, client, accounts) = setup!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-    let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
-    client.deposit(&id);
-
-    client.request_release(&id, &100);
-
-    // Stored and pending; the request itself changes no accounting.
-    let request = stored_release_request(&env, &contract_id, id).expect("request stored");
-    assert_eq!(request.expiry, START + 100);
-    assert_eq!(request.state, ReleaseRequestState::Pending);
-    assert_eq!(client.get_status(&id), EscrowStatus::Funded);
-}
-
-#[test]
-fn request_release_rejects_zero_window() {
-    let (env, token, _tc, contract_id, client, accounts) = setup!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-    let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
-    client.deposit(&id);
-
-    let err = client.try_request_release(&id, &0).unwrap_err().unwrap();
-    assert_eq!(err, ForgeError::InvalidInput);
-    assert_eq!(stored_release_request(&env, &contract_id, id), None);
-}
-
-#[test]
-fn request_release_rejects_window_over_cap() {
-    let (_env, token, _tc, _contract_id, client, accounts) = setup!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-    let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
-    client.deposit(&id);
-
-    let err = client
-        .try_request_release(&id, &(MAX_RELEASE_WINDOW + 1))
-        .unwrap_err()
-        .unwrap();
-    assert_eq!(err, ForgeError::InvalidInput);
-}
-
-#[test]
-fn request_release_rejects_when_not_funded() {
-    let (_env, token, _tc, _contract_id, client, accounts) = setup!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-
-    // Pending (never funded).
-    let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
-    let err = client.try_request_release(&id, &100).unwrap_err().unwrap();
-    assert_eq!(err, ForgeError::InvalidInput);
-
-    // Completed (terminal).
-    let id_done = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
-    client.deposit(&id_done);
-    client.release(&id_done);
-    let err = client
-        .try_request_release(&id_done, &100)
-        .unwrap_err()
-        .unwrap();
-    assert_eq!(err, ForgeError::InvalidInput);
-}
-
-#[test]
-fn request_release_rejects_repeated_while_pending() {
-    let (_env, token, _tc, _contract_id, client, accounts) = setup!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-    let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
-    client.deposit(&id);
-
-    client.request_release(&id, &100);
-    let err = client.try_request_release(&id, &100).unwrap_err().unwrap();
-    assert_eq!(err, ForgeError::InvalidInput);
-    let err = client.try_request_release(&id, &50).unwrap_err().unwrap();
-    assert_eq!(err, ForgeError::InvalidInput);
-}
-
-#[test]
-fn approve_release_request_pays_seller_and_completes() {
-    let (env, token, tc, contract_id, client, accounts) = setup!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-    let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
-    client.deposit(&id);
-
-    client.request_release(&id, &1000);
-    client.approve_release_request(&id);
-
-    // Approval pays the remaining balance to the seller through the
-    // standard release accounting; nothing stays in the contract.
-    assert_eq!(tc.balance(seller), AMOUNT);
-    assert_eq!(tc.balance(&contract_id), 0);
-    assert_eq!(client.get_status(&id), EscrowStatus::Completed);
-    let request = stored_release_request(&env, &contract_id, id).expect("request stored");
-    assert_eq!(request.state, ReleaseRequestState::Approved);
-}
-
-#[test]
-fn approve_release_request_at_expiry_is_rejected() {
-    let (env, token, _tc, _contract_id, client, accounts) = setup!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-    let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
-    client.deposit(&id);
-
-    client.request_release(&id, &100);
-    env.ledger().set_timestamp(START + 100); // at the expiry boundary
-    let err = client
-        .try_approve_release_request(&id)
-        .unwrap_err()
-        .unwrap();
-    assert_eq!(err, ForgeError::InvalidInput);
-    assert_eq!(client.get_status(&id), EscrowStatus::Funded);
-}
-
-#[test]
-fn approve_release_request_after_expiry_is_rejected() {
-    let (env, token, _tc, _contract_id, client, accounts) = setup!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-    let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
-    client.deposit(&id);
-
-    client.request_release(&id, &100);
-    env.ledger().set_timestamp(START + 101);
-    let err = client
-        .try_approve_release_request(&id)
-        .unwrap_err()
-        .unwrap();
-    assert_eq!(err, ForgeError::InvalidInput);
-    assert_eq!(client.get_status(&id), EscrowStatus::Funded);
-}
-
-#[test]
-fn approve_release_request_repeated_is_rejected() {
-    let (_env, token, _tc, _contract_id, client, accounts) = setup!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-    let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
-    client.deposit(&id);
-
-    client.request_release(&id, &1000);
-    client.approve_release_request(&id);
-    let err = client
-        .try_approve_release_request(&id)
-        .unwrap_err()
-        .unwrap();
-    assert_eq!(err, ForgeError::InvalidInput);
-}
-
-#[test]
-fn expire_release_request_at_expiry_boundary_settles() {
-    // At the expiry instant the request is settled: `now >= expiry` is the
-    // boundary for expiry settlement (approval requires strictly before).
-    let (env, token, tc, _contract_id, client, accounts) = setup!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-    let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
-    client.deposit(&id);
-
-    client.request_release(&id, &100);
-    env.ledger().set_timestamp(START + 100);
-    client.expire_release_request(&id);
-    assert_eq!(tc.balance(buyer), AMOUNT);
-    assert_eq!(client.get_status(&id), EscrowStatus::Refunded);
-}
-
-#[test]
-fn expire_release_request_refunds_buyer_still_held() {
-    let (env, token, tc, contract_id, client, accounts) = setup!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-    let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
-    client.deposit(&id);
-    // A partial release moves 300 to the seller first.
-    client.release_partial(&id, &300);
-
-    client.request_release(&id, &100);
-    env.ledger().set_timestamp(START + 100); // at expiry
-    client.expire_release_request(&id);
-
-    // The buyer is refunded the still-held amount: 300 already went to the
-    // seller, the rest returns; the contract holds nothing.
-    assert_eq!(tc.balance(seller), 300);
-    assert_eq!(tc.balance(buyer), AMOUNT - 300);
+    // floor(999 * 333 / 10_000) = 33, so the buyer is awarded 966. The buyer
+    // also keeps the 1 unit that was never deposited.
+    assert_eq!(tc.balance(arbiter), 33);
+    assert_eq!(tc.balance(buyer), 967);
     assert_eq!(tc.balance(&contract_id), 0);
     assert_eq!(client.get_status(&id), EscrowStatus::Refunded);
-    let request = stored_release_request(&env, &contract_id, id).expect("request stored");
-    assert_eq!(request.state, ReleaseRequestState::Expired);
 }
 
 #[test]
-fn expire_release_request_requires_expiry() {
-    let (env, token, _tc, _contract_id, client, accounts) = setup!();
+fn failed_fee_transfer_leaves_the_dispute_unresolved() {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().set_timestamp(START);
+    let token = env.register(FailureToken, ());
+    let token_client = FailureTokenClient::new(&env, &token);
+    let contract_id = env.register(Escrow, ());
+    let client = SorobanForgeEscrowClient::new(&env, &contract_id);
+    let accounts = soroban_forge_test_utils::TestAccounts::generate(&env);
+    token_client.mint(&accounts.user1, &AMOUNT);
     let (buyer, seller, arbiter) = parties(&accounts);
-    let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
+    let id = create_with_fee(&client, &token, buyer, seller, arbiter, 500);
     client.deposit(&id);
+    client.dispute(&id, buyer);
 
-    client.request_release(&id, &100);
-    env.ledger().set_timestamp(START + 50); // before expiry
-    let err = client.try_expire_release_request(&id).unwrap_err().unwrap();
-    assert_eq!(err, ForgeError::InvalidInput);
-    assert_eq!(client.get_status(&id), EscrowStatus::Funded);
-}
+    // The first transfer of the resolve is the arbiter fee.
+    token_client.set_fail_before_transfer(&true);
+    let err = client.try_resolve(&id, &true).unwrap_err().unwrap();
 
-#[test]
-fn expire_release_request_repeated_is_rejected() {
-    let (env, token, _tc, _contract_id, client, accounts) = setup!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-    let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
-    client.deposit(&id);
-
-    client.request_release(&id, &100);
-    env.ledger().set_timestamp(START + 100);
-    client.expire_release_request(&id);
-    assert_eq!(client.get_status(&id), EscrowStatus::Refunded);
-    let err = client.try_expire_release_request(&id).unwrap_err().unwrap();
-    assert_eq!(err, ForgeError::InvalidInput);
-}
-
-#[test]
-fn expiry_settlement_blocks_further_settlement() {
-    let (env, token, _tc, _contract_id, client, accounts) = setup!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-    let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
-    client.deposit(&id);
-
-    client.request_release(&id, &100);
-    env.ledger().set_timestamp(START + 100);
-    client.expire_release_request(&id); // settles as Refunded
-
-    // No other path may now settle the escrow: the terminal status blocks
-    // every lifecycle operation.
-    assert_eq!(
-        client
-            .try_approve_release_request(&id)
-            .unwrap_err()
-            .unwrap(),
-        ForgeError::InvalidInput
-    );
-    assert_eq!(
-        client.try_expire_release_request(&id).unwrap_err().unwrap(),
-        ForgeError::InvalidInput
-    );
-    assert_eq!(
-        client.try_release(&id).unwrap_err().unwrap(),
-        ForgeError::InvalidInput
-    );
-    assert_eq!(
-        client.try_request_release(&id, &100).unwrap_err().unwrap(),
-        ForgeError::InvalidInput
-    );
-}
-
-#[test]
-fn approve_settlement_blocks_expiry_and_vice_versa() {
-    // After approval settles (Completed), expiry cannot run; and vice versa:
-    // after expiry settles (Refunded), approval cannot run. Two escrows: the
-    // buyer's mint covers both.
-    let (env, token, _tc, _contract_id, client, accounts) = setup!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-    StellarAssetClient::new(&env, &token).mint(buyer, &(2 * AMOUNT));
-    let id = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
-    client.deposit(&id);
-    client.request_release(&id, &1000);
-    client.approve_release_request(&id);
-    assert_eq!(
-        client.try_expire_release_request(&id).unwrap_err().unwrap(),
-        ForgeError::InvalidInput
-    );
-    assert_eq!(client.get_status(&id), EscrowStatus::Completed);
-
-    let id2 = create(&client, &token, buyer, seller, arbiter, TIMEOUT);
-    client.deposit(&id2);
-    client.request_release(&id2, &100);
-    env.ledger().set_timestamp(START + 100);
-    client.expire_release_request(&id2);
-    assert_eq!(
-        client
-            .try_approve_release_request(&id2)
-            .unwrap_err()
-            .unwrap(),
-        ForgeError::InvalidInput
-    );
-    assert_eq!(client.get_status(&id2), EscrowStatus::Refunded);
-}
-
-#[test]
-fn expiry_and_deadline_refunds_settle_once() {
-    // Cross-feature: an acceptance deadline (#728) and a review-window
-    // expiry (#726) settle the escrow exactly once — whichever runs first
-    // blocks the other.
-    let (env, token, tc, contract_id, client, accounts) = setup!();
-    let (buyer, seller, arbiter) = parties(&accounts);
-    let deadline = START + 100;
-    let id = client.create_escrow(
-        buyer,
-        seller,
-        arbiter,
-        &token,
-        &AMOUNT,
-        &TIMEOUT,
-        &Some(deadline),
-    );
-    client.deposit(&id);
-
-    client.request_release(&id, &1000);
-    // At the acceptance deadline, the buyer may reclaim via either the
-    // deadline path (#728) or expiry settlement (#726); the first one wins.
-    env.ledger().set_timestamp(deadline);
-    client.refund_expired(&id);
-    assert_eq!(client.get_status(&id), EscrowStatus::Refunded);
-    assert_eq!(
-        client.try_expire_release_request(&id).unwrap_err().unwrap(),
-        ForgeError::InvalidInput
-    );
-    assert_eq!(tc.balance(buyer), AMOUNT);
-
-    // Same, but expiry settles first.
-    let id2 = client.create_escrow(
-        buyer,
-        seller,
-        arbiter,
-        &token,
-        &AMOUNT,
-        &TIMEOUT,
-        &Some(deadline),
-    );
-    client.deposit(&id2);
-    client.request_release(&id2, &100);
-    env.ledger().set_timestamp(deadline + 100);
-    client.expire_release_request(&id2);
-    assert_eq!(client.get_status(&id2), EscrowStatus::Refunded);
-    assert_eq!(
-        client.try_refund_expired(&id2).unwrap_err().unwrap(),
-        ForgeError::InvalidInput
-    );
-    // Conservation: the buyer gets back exactly what they deposited.
-    assert_eq!(tc.balance(buyer), AMOUNT);
-    assert_eq!(tc.balance(&contract_id), 0);
-    assert_eq!(tc.balance(seller), 0);
+    assert_eq!(err, ForgeError::TokenTransferFailed);
+    assert_eq!(client.get_status(&id), EscrowStatus::Disputed);
+    assert_eq!(token_client.balance(&contract_id), AMOUNT);
+    assert_eq!(token_client.balance(arbiter), 0);
+    assert_eq!(token_client.balance(seller), 0);
 }

@@ -13,10 +13,13 @@
 //! ```text
 //! submit --(confirm × n)--> threshold met --execute--> Executed
 //! submit --reject--> Rejected (terminal)
+//! submit --cancel_tx (submitter)--> Cancelled (terminal)
 //! submit_call --(confirm × n)--> threshold met --execute--> Executed (+ typed call invoked)
 //! submit_call --reject--> Rejected (terminal)
+//! submit_call --cancel_tx (submitter)--> Cancelled (terminal)
 //! submit_withdrawal --(confirm × n)--> threshold met --execute--> Executed (+ tokens moved)
 //! submit_withdrawal --reject--> Rejected (terminal)
+//! submit_withdrawal --cancel_tx (submitter)--> Cancelled (terminal)
 //! set_withdrawal_limit --(confirm × n)--> threshold met --execute--> Executed (limit applied)
 //! remove_withdrawal_limit --(confirm × n)--> threshold met --execute--> Executed (limit dropped)
 //! add_owner --(confirm × n)--> threshold met --execute--> Executed (owner added)
@@ -33,6 +36,8 @@
 //!   call with `target`, `function`, and `arguments`.
 //! - `confirm` requires an owner that has not confirmed already.
 //! - `reject` requires an owner that has not already signalled on the tx.
+//! - `cancel_tx` requires the original submitter; it withdraws a still-pending
+//!   tx before it is executed.
 //! - `execute` may be called by anyone; it only succeeds once the threshold is
 //!   met. For opaque-payload txs it performs a real cross-contract
 //!   invocation to the recorded `target`. For typed call txs it invokes
@@ -54,9 +59,9 @@
 //! - `add_owner` rejects addresses already in the set at submission and
 //!   again (against the live set) at execution.
 //! - `remove_owner` rejects removal of a non-member or of the final owner at
-//!   submission, and execution additionally refuses a removal that would
+//!   submission. Both submission and execution refuse a removal that would
 //!   leave `threshold > owners` — the wallet's approval invariant — so a
-//!   valid submission can only fail at execution if the owner set changed
+//!   valid submission can fail at execution if owners or threshold changed
 //!   underneath it.
 //! - `set_threshold` requires `1 <= new_threshold <= owners.len()` at
 //!   submission against the current set and again at execution against the
@@ -104,6 +109,19 @@
 //! - **Executed txs can never be rejected** (there is nothing to stop), and
 //!   rejections are never revoked (un-confirm is out of scope).
 //!
+//! ## Submitter cancellation
+//!
+//! A submitter who realises that a destination, call argument, or amount was
+//! misconfigured can withdraw their own pending proposal via `cancel_tx`
+//! instead of asking another owner to veto it or waiting for the deadline.
+//! The entrypoint is deliberately narrower than `reject`: only the recorded
+//! submitter may call it, and only while the tx is `Pending`. Identity is
+//! checked before `submitter.require_auth()`, so a third party cannot spend
+//! the submitter's authorization on a tx they did not create. Cancellation is
+//! terminal — the status becomes `Cancelled`, `is_live` returns `false`, and
+//! no further confirm, reject, or execute call is accepted. Existing
+//! confirmations and rejections are retained on the record for audit.
+//!
 //! ## Custody model
 //!
 //! The wallet custodies SEP-41 token balances. Anyone (an owner or a
@@ -150,17 +168,14 @@
 //!
 //! Three decisions define the model:
 //!
-//! - **Enforced at submission, not execution.** A `submit_withdrawal` whose
+//! - **Enforced at submission, re-checked at execution.** A `submit_withdrawal` whose
 //!   amount would push the token's in-window total past the limit is
 //!   rejected immediately with [`ForgeError::WithdrawalLimitExceeded`],
 //!   distinct from `InvalidInput` so a caller can tell "valid but too large
 //!   right now" from a malformed argument. The limit is an *admission gate
 //!   on the approval queue*: a withdrawal that could never be authorised
 //!   should never consume an owner's signature, and a rejected submission
-//!   leaves no partial state to unwind. This deliberately diverges from the
-//!   balance check above, which stays at execution time because custody can
-//!   move underneath a pending tx; a limit is a policy the owners set on
-//!   purpose and cannot drift on its own.
+//!   leaves no partial state to unwind.
 //! - **A withdrawal counts from its submission time until
 //!   `submission + window` elapses**, whether or not it ever executes, and
 //!   pending withdrawals count alongside executed ones. Reserving window
@@ -169,17 +184,21 @@
 //!   collectively drain the wallet once confirmed. An entry is in-window
 //!   while `now - submitted_at < window`, so it leaves the window exactly
 //!   at `submitted_at + window`.
-//! - **Execution does not re-validate the limit.** Only funding is
-//!   re-checked at execution. The tradeoff is explicit: a limit *reduction*
-//!   never strands already-approved withdrawals (the safer failure mode for
-//!   funds that owners have already signed for), but an in-flight withdrawal
-//!   authorised under a higher limit still executes after a reduction. The
-//!   blast-radius cap applies to what can be *proposed*; owners lowering a
-//!   limit to stop a specific pending withdrawal must `reject` it, which
-//!   immediately makes the transaction terminal.
-//!   Re-checking at execution instead would double-count the window (once
-//!   at submission, once at execution) and would make every reduction
-//!   silently void outstanding approvals.
+//! - **Execution re-validates the limit against the current policy**, so a
+//!   stale proposal approved under an older, higher limit cannot move more
+//!   than the limit in force when it settles. The re-check never
+//!   double-counts: a withdrawal whose own submission entry is still inside
+//!   the current window is already part of the in-window total, so
+//!   execution only requires that total to be within the current limit.
+//!   A withdrawal that is *not* counted — submitted while the token had no
+//!   limit, or longer ago than one current window — is checked like a new
+//!   submission (`total + amount <= limit`) and recorded in the window at
+//!   execution time. Which withdrawals are counted is tracked per tx under
+//!   `DataKey::WithdrawalAdmission(tx_id)`, so the `WalletTx` and
+//!   `WindowEntry` shapes are unchanged. A failed re-check returns
+//!   [`ForgeError::WithdrawalLimitExceeded`] with the tx still `Pending`
+//!   and nothing moved: owners can raise the limit, wait for the window to
+//!   clear, or `reject` it. Funding is re-checked after the limit.
 //!
 //! **Accounting structure.** In-window usage is a compact per-token list of
 //! [`WindowEntry`] records pruned on every read and write, not a bucketed
@@ -206,7 +225,7 @@
 //! unknown token) is represented as `None` or an empty window; the check
 //! reports `WalletNotInitialized` for an uninitialized wallet. These views
 //! do not prune entries or write storage. The limit is enforced at withdrawal
-//! submission as an admission gate, not rechecked when the pending tx executes.
+//! submission as an admission gate and re-checked when the pending tx executes.
 
 //!
 //! ## Ordering discipline (load-bearing)
@@ -281,6 +300,19 @@ use soroban_sdk::{
     Env, IntoVal, Symbol, Val, Vec,
 };
 
+/// Maximum number of distinct transaction IDs that [`MultiSigWallet::confirm_batch`]
+/// accepts in a single atomic call.
+///
+/// Batches larger than `MAX_CONFIRM_BATCH` or empty batches are rejected with
+/// [`ForgeError::InvalidInput`] before any state is written.
+pub const MAX_CONFIRM_BATCH: u32 = 16;
+
+/// Minimum delay between the guardian threshold being met on a recovery
+/// proposal and `execute_recovery` becoming callable. Prevents a guardian
+/// quorum from instantly swapping an owner — current owners must always
+/// have at least this much time to notice and `cancel_recovery`.
+pub const MIN_RECOVERY_DELAY_SECONDS: u64 = 48 * 60 * 60;
+
 /// Public interface for the Soroban Forge multi-signature wallet contract.
 #[contractclient(name = "SorobanForgeMultiSigWalletClient")]
 pub trait SorobanForgeMultiSigWallet {
@@ -338,6 +370,36 @@ pub trait SorobanForgeMultiSigWallet {
         signer: Address,
     ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
 
+    /// Record `signer`'s approval across a bounded batch of distinct pending
+    /// transactions in a single atomic invocation.
+    ///
+    /// Requires `signer` authorization once and confirms each listed transaction
+    /// in order. Rejects empty batches, batches exceeding [`MAX_CONFIRM_BATCH`],
+    /// duplicate transaction IDs, non-owner signers, and non-pending or expired
+    /// transactions, rolling back the entire batch on any error.
+    fn confirm_batch(env: Env, tx_ids: Vec<u64>, signer: Address) -> Result<(), ForgeError>;
+
+    /// Permissionlessly finalize an expired transaction at or after its expiry
+    /// timestamp, persisting [`TxStatus::Expired`] and clearing its recorded
+    /// confirmations without moving any funds.
+    ///
+    /// Idempotent once a transaction is already [`TxStatus::Expired`].
+    ///
+    /// # Errors
+    ///
+    /// * [`ForgeError::NotFound`] — no transaction exists for `tx_id`.
+    /// * [`ForgeError::InvalidInput`] — the transaction has no expiry, has not
+    ///   yet reached its expiry timestamp, or is already in another terminal
+    ///   state (`Executed`, `Rejected`, `Cancelled`).
+    fn expire_tx(env: Env, tx_id: u64) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// Check whether `tx_id` is expired (read-only view).
+    ///
+    /// Returns `Ok(true)` when the transaction's effective status is
+    /// [`TxStatus::Expired`], `Ok(false)` otherwise, and
+    /// [`ForgeError::NotFound`] if `tx_id` does not exist.
+    fn is_expired(env: Env, tx_id: u64) -> Result<bool, soroban_forge_shared_utils::ForgeError>;
+
     /// Record `signer`'s formal objection to `tx_id`.
     ///
     /// Confirmations already on the tx do not block an objection and are
@@ -349,6 +411,26 @@ pub trait SorobanForgeMultiSigWallet {
         env: Env,
         tx_id: u64,
         signer: Address,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// Withdraw a pending transaction submitted by `submitter`.
+    ///
+    /// Only the recorded submitter may cancel, and only while the tx is
+    /// `Pending`. Cancellation is terminal: the status becomes `Cancelled`,
+    /// the tx is no longer live, and it can never be confirmed, rejected, or
+    /// executed. Confirmations and rejections already on the record are kept
+    /// for audit (see the submitter-cancellation section in the module docs).
+    ///
+    /// # Errors
+    ///
+    /// * [`ForgeError::NotFound`] — no transaction exists for `tx_id`.
+    /// * [`ForgeError::Unauthorized`] — `submitter` is not the recorded
+    ///   submitter.
+    /// * [`ForgeError::InvalidInput`] — the tx is no longer `Pending`.
+    fn cancel_tx(
+        env: Env,
+        tx_id: u64,
+        submitter: Address,
     ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
 
     /// Execute `tx_id` once approvals meet the configured threshold.
@@ -363,8 +445,26 @@ pub trait SorobanForgeMultiSigWallet {
     ///
     /// Failure ordering: a target revert surfaces as
     /// [`ForgeError::ContractInvocationFailed`] and leaves the
-    /// transaction un-executed (status stays `Pending`).
+    /// transaction un-executed (status stays `Pending`). A paused wallet
+    /// rejects execution before loading or invoking the transaction.
     fn execute(env: Env, tx_id: u64) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// Pause execution after distinct owners meeting the configured
+    /// threshold authorize the operation.
+    fn pause_wallet(
+        env: Env,
+        approvers: Vec<Address>,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// Resume execution after distinct owners meeting the configured
+    /// threshold authorize the operation.
+    fn resume_wallet(
+        env: Env,
+        approvers: Vec<Address>,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// Read whether transaction execution is paused.
+    fn is_paused(env: Env) -> bool;
 
     /// Deposit `amount` of `token` into the wallet's custody, pulling the
     /// tokens from `from` with their authorization.
@@ -399,7 +499,8 @@ pub trait SorobanForgeMultiSigWallet {
     /// enforced here at submission time: the token's in-window total
     /// (pending plus executed withdrawals still inside the window) plus
     /// `amount` must not exceed the limit (see the withdrawal-limits
-    /// section in the module docs).
+    /// section in the module docs). The limit is checked again, against the
+    /// policy then in force, when the withdrawal executes.
     ///
     /// # Errors
     ///
@@ -520,6 +621,20 @@ pub trait SorobanForgeMultiSigWallet {
     /// Read a stored transaction by id (read-only view).
     fn get_tx(env: Env, tx_id: u64) -> Result<WalletTx, soroban_forge_shared_utils::ForgeError>;
 
+    /// Read a transaction's approval status and threshold progress.
+    ///
+    /// The status uses the same lazy expiry evaluation as `get_tx`. Approval
+    /// counts are the number of distinct recorded confirmations, and remaining
+    /// approvals are clamped at zero once the threshold is met.
+    ///
+    /// # Errors
+    ///
+    /// * [`ForgeError::NotFound`] — no transaction with id `tx_id`.
+    fn get_tx_preview(
+        env: Env,
+        tx_id: u64,
+    ) -> Result<TxPreview, soroban_forge_shared_utils::ForgeError>;
+
     /// Read transactions in ascending transaction-id order. `offset` counts
     /// from the first transaction (id 1); a range past the end is empty.
     /// A zero `limit` is invalid.
@@ -624,7 +739,7 @@ pub trait SorobanForgeMultiSigWallet {
     /// * [`ForgeError::NotInitialized`] — the wallet has no owner set.
     /// * [`ForgeError::Unauthorized`] — `submitter` is not an owner.
     /// * [`ForgeError::InvalidInput`] — `existing_owner` is not an owner, or
-    ///   is the final owner.
+    ///   is the final owner, or removal would leave fewer owners than the threshold.
     fn remove_owner(
         env: Env,
         submitter: Address,
@@ -655,6 +770,117 @@ pub trait SorobanForgeMultiSigWallet {
         submitter: Address,
         new_threshold: u32,
     ) -> Result<u64, soroban_forge_shared_utils::ForgeError>;
+
+    // ── Guardian-based time-locked recovery (issue #717) ─────────────────
+    //
+    // Guardians are external addresses pre-registered through the existing
+    // owner-threshold governance flow. They cannot act on the wallet in any
+    // way except to propose and approve owner recoveries, and even then only
+    // after the configured delay elapses and no current owner cancels.
+
+    /// Install (or replace) the guardian set, guardian threshold and
+    /// recovery delay. Authorised by the existing owner threshold: pass a
+    /// `Vec<Address>` of distinct current-owner approvers whose length
+    /// meets the wallet's threshold.
+    ///
+    /// # Errors
+    ///
+    /// * [`ForgeError::NotInitialized`] — the wallet has no owner set.
+    /// * [`ForgeError::Unauthorized`] — fewer than threshold authorised
+    ///   current owners.
+    /// * [`ForgeError::InvalidInput`] — empty guardian set, duplicate
+    ///   guardians, `guardian_threshold == 0` or greater than the guardian
+    ///   count, or `delay_seconds` below [`MIN_RECOVERY_DELAY_SECONDS`].
+    fn set_guardians(
+        env: Env,
+        approvers: Vec<Address>,
+        guardians: Vec<Address>,
+        guardian_threshold: u32,
+        delay_seconds: u64,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// A guardian proposes replacing `lost_owner` with `new_owner`. This
+    /// counts as that guardian's first approval. At most one proposal per
+    /// `lost_owner` exists: an active one must be cancelled by an owner (or
+    /// executed) before another can be made, so a single guardian cannot
+    /// reset a proposal that other guardians have approved.
+    ///
+    /// # Errors
+    ///
+    /// * [`ForgeError::NotInitialized`] — the wallet has no owner set.
+    /// * [`ForgeError::InvalidInput`] — guardians have not been configured,
+    ///   `lost_owner` is not a current owner, `new_owner` is already an
+    ///   owner, a recovery for `lost_owner` is already active, or removing
+    ///   `lost_owner` would drop the owner count below the configured
+    ///   threshold.
+    /// * [`ForgeError::Unauthorized`] — the wallet is paused, or `guardian`
+    ///   is not in the guardian set.
+    fn propose_recovery(
+        env: Env,
+        guardian: Address,
+        lost_owner: Address,
+        new_owner: Address,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// A guardian approves an existing recovery proposal. Duplicate
+    /// approvals are rejected. The call that reaches the guardian
+    /// threshold starts the delay and records `executable_after`.
+    ///
+    /// # Errors
+    ///
+    /// * [`ForgeError::NotFound`] — no recovery exists for `lost_owner`.
+    /// * [`ForgeError::Unauthorized`] — the wallet is paused, `guardian`
+    ///   is not a guardian, or has already approved this proposal.
+    fn approve_recovery(
+        env: Env,
+        guardian: Address,
+        lost_owner: Address,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// A current owner cancels the active recovery for `lost_owner`.
+    /// Permitted at any point before `execute_recovery` succeeds.
+    ///
+    /// # Errors
+    ///
+    /// * [`ForgeError::NotFound`] — no recovery exists for `lost_owner`.
+    /// * [`ForgeError::Unauthorized`] — `canceller` is not a current owner.
+    fn cancel_recovery(
+        env: Env,
+        canceller: Address,
+        lost_owner: Address,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// Finalise the recovery: swap `lost_owner` for the proposed new owner
+    /// and clear the lost owner's pending confirmations. Changing the
+    /// threshold is out of scope here (see issue #717 scope).
+    ///
+    /// # Errors
+    ///
+    /// * [`ForgeError::NotFound`] — no recovery exists for `lost_owner`.
+    /// * [`ForgeError::Unauthorized`] — the wallet is paused.
+    /// * [`ForgeError::InvalidInput`] — the guardian threshold has not been
+    ///   reached, the delay has not elapsed, fewer approvals than the
+    ///   current guardian threshold come from current guardians (the
+    ///   guardian set or threshold changed since approval), `new_owner` is
+    ///   now already an owner (another recovery may have swapped them in),
+    ///   or the swap would remove the last owner.
+    fn execute_recovery(
+        env: Env,
+        lost_owner: Address,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// Read-only view of the active recovery for `lost_owner`, if any.
+    fn get_recovery(env: Env, lost_owner: Address) -> Option<Recovery>;
+
+    /// Read-only view of the configured guardian set.
+    fn get_guardians(env: Env) -> Vec<Address>;
+
+    /// Read-only view of the configured guardian threshold (0 if unset).
+    fn get_guardian_threshold(env: Env) -> u32;
+
+    /// Read-only view of the configured recovery delay in seconds
+    /// (0 if unset).
+    fn get_recovery_delay(env: Env) -> u64;
 }
 
 /// Lifecycle state of a submitted transaction.
@@ -669,6 +895,22 @@ pub enum TxStatus {
     Rejected,
     /// Expired before reaching the approval threshold; terminal.
     Expired,
+    /// Withdrawn by its submitter before execution; terminal.
+    Cancelled,
+}
+
+/// Read-only snapshot of a transaction's status and approval progress.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TxPreview {
+    /// Current transaction status, including lazy expiry evaluation.
+    pub status: TxStatus,
+    /// Wallet threshold currently configured.
+    pub threshold: u32,
+    /// Number of distinct approvals recorded for the transaction.
+    pub approvals: u32,
+    /// Additional approvals needed to reach the threshold, or zero if met.
+    pub approvals_remaining: u32,
 }
 
 /// What a submitted transaction carries.
@@ -808,6 +1050,33 @@ pub struct WindowEntry {
     pub amount: i128,
 }
 
+/// An active guardian-driven recovery proposal (issue #717).
+///
+/// A proposal is created by a single guardian naming the `lost_owner` to
+/// replace and the `new_owner` to install. Other guardians add their
+/// `approvals`; once the configured guardian threshold is met, the delay
+/// window opens and `executable_after` records the earliest ledger
+/// timestamp at which `execute_recovery` can finalise it. Any current
+/// owner can `cancel_recovery` until then.
+#[contracttype]
+#[derive(Clone, Debug)]
+pub struct Recovery {
+    /// Current owner being replaced.
+    pub lost_owner: Address,
+    /// Address proposed as the replacement.
+    pub new_owner: Address,
+    /// Distinct guardians who have approved so far.
+    pub approvals: soroban_sdk::Vec<Address>,
+    /// Ledger timestamp at which the proposal was first created.
+    pub proposed_at: u64,
+    /// Earliest ledger timestamp at which `execute_recovery` can succeed.
+    /// `None` until the guardian threshold is first met; once set it is
+    /// never shortened.
+    pub executable_after: Option<u64>,
+    /// Snapshot of the delay in effect when the threshold was reached.
+    pub delay_seconds: u64,
+}
+
 /// A transaction awaiting multi-signature approval.
 #[contracttype]
 #[derive(Clone, Debug)]
@@ -834,7 +1103,7 @@ pub struct WalletTx {
 }
 
 /// Storage keys, split by class (see the storage-and-TTL notes in the
-/// module docs). Config keys (`Owners`/`Threshold`/`Count`) stay in
+/// module docs). Config keys (`Owners`/`Threshold`/`Count`/`Paused`) stay in
 /// **instance** storage: they are small, hot, and their semantics predate
 /// the custody layer. Transaction records live in **per-id persistent**
 /// entries so the byte budget scales with the transaction count instead of
@@ -862,6 +1131,26 @@ enum DataKey {
     WithdrawalLimit(Address),
     /// The in-window withdrawal entries for the token at `Address`.
     WindowUsage(Address),
+    /// Instance-level execution pause flag. Appended to preserve existing
+    /// storage-key discriminants.
+    Paused,
+    /// Ledger timestamp at which withdrawal tx `u64` was recorded in its
+    /// token's rolling window; absent when no limit applied at submission.
+    /// Persistent, removed when the tx executes. Appended to preserve
+    /// existing storage-key discriminants.
+    WithdrawalAdmission(u64),
+    /// Guardian set used for time-locked owner recovery (issue #717).
+    /// Instance storage: small, hot, mutated only through the existing
+    /// threshold-gated governance flow.
+    Guardians,
+    /// Number of distinct guardian approvals required to start a recovery.
+    GuardianThreshold,
+    /// Delay (in seconds) between the guardian threshold being met and
+    /// `execute_recovery` becoming callable.
+    RecoveryDelay,
+    /// Active recovery proposal keyed by the lost owner being replaced.
+    /// At most one proposal per lost owner exists at a time.
+    Recovery(Address),
 }
 
 /// The deployable multi-signature wallet contract.
@@ -874,7 +1163,7 @@ impl MultiSigWallet {
     ///
     /// Requires a non-empty owner set with no duplicates and
     /// `0 < threshold <= owners.len()`. The caller deploys the wallet and
-    /// initialises it in the same transaction.
+    /// initialises it in the same transaction. New wallets start unpaused.
     pub fn initialize(env: Env, owners: Vec<Address>, threshold: u32) -> Result<(), ForgeError> {
         if env.storage().instance().has(&DataKey::Threshold) {
             return Err(ForgeError::AlreadyInitialized);
@@ -900,7 +1189,49 @@ impl MultiSigWallet {
         env.storage()
             .instance()
             .set(&DataKey::Threshold, &threshold);
+        env.storage().instance().set(&DataKey::Paused, &false);
         Ok(())
+    }
+
+    /// Pause all transaction execution with a threshold of distinct owner
+    /// authorizations.
+    pub fn pause_wallet(env: Env, approvers: Vec<Address>) -> Result<(), ForgeError> {
+        if !Self::is_initialized(&env) {
+            return Err(ForgeError::NotInitialized);
+        }
+        if Self::is_paused(env.clone()) {
+            return Err(ForgeError::InvalidInput);
+        }
+        Self::require_owner_threshold(&env, &approvers)?;
+
+        env.storage().instance().set(&DataKey::Paused, &true);
+        events::wallet_paused(&env);
+        Ok(())
+    }
+
+    /// Resume transaction execution with a threshold of distinct owner
+    /// authorizations. This direct approval path remains available while
+    /// execution is paused.
+    pub fn resume_wallet(env: Env, approvers: Vec<Address>) -> Result<(), ForgeError> {
+        if !Self::is_initialized(&env) {
+            return Err(ForgeError::NotInitialized);
+        }
+        if !Self::is_paused(env.clone()) {
+            return Err(ForgeError::InvalidInput);
+        }
+        Self::require_owner_threshold(&env, &approvers)?;
+
+        env.storage().instance().set(&DataKey::Paused, &false);
+        events::wallet_resumed(&env);
+        Ok(())
+    }
+
+    /// Read whether transaction execution is paused.
+    pub fn is_paused(env: Env) -> bool {
+        env.storage()
+            .instance()
+            .get(&DataKey::Paused)
+            .unwrap_or(false)
     }
 
     /// Submit a new transaction for owner approval.
@@ -1002,36 +1333,117 @@ impl MultiSigWallet {
     ///
     /// A rejected transaction returns [`ForgeError::InvalidInput`] unchanged.
     pub fn confirm(env: Env, tx_id: u64, signer: Address) -> Result<(), ForgeError> {
-        let mut wallet_tx = Self::get_tx_impl(&env, tx_id)?;
-        if wallet_tx.status == TxStatus::Expired {
-            return Err(ForgeError::DeadlineReached);
-        }
-        if wallet_tx.status != TxStatus::Pending {
+        let tx = Self::pending_for_owner(&env, tx_id, &signer)?;
+        signer.require_auth();
+        Self::write_confirmation(&env, Self::with_confirmation(tx, &signer)?);
+        Ok(())
+    }
+
+    /// Confirm up to [`MAX_CONFIRM_BATCH`] distinct pending transactions in the
+    /// supplied order, requiring `signer`'s authorization once.
+    pub fn confirm_batch(env: Env, tx_ids: Vec<u64>, signer: Address) -> Result<(), ForgeError> {
+        if tx_ids.is_empty() || tx_ids.len() > MAX_CONFIRM_BATCH {
             return Err(ForgeError::InvalidInput);
         }
-        if let Some(exp) = wallet_tx.expiry {
-            if env.ledger().timestamp() >= exp {
-                return Err(ForgeError::DeadlineReached);
+        let mut seen = Vec::new(&env);
+        for id in tx_ids.iter() {
+            if seen.contains(id) {
+                return Err(ForgeError::InvalidInput);
             }
+            seen.push_back(id);
         }
-        if !Self::is_owner_impl(&env, &signer) {
-            return Err(ForgeError::Unauthorized);
+        let mut pending = Vec::new(&env);
+        for id in tx_ids.iter() {
+            let tx = Self::pending_for_owner(&env, id, &signer)?;
+            pending.push_back(Self::with_confirmation(tx, &signer)?);
         }
         signer.require_auth();
-
-        if wallet_tx.confirmations.contains(&signer) {
-            return Err(ForgeError::InvalidInput);
+        for tx in pending.iter() {
+            Self::write_confirmation(&env, tx);
         }
-        if wallet_tx.rejections.contains(&signer) {
-            return Err(ForgeError::InvalidInput);
-        }
-        wallet_tx.confirmations.push_back(signer);
-        env.storage()
-            .persistent()
-            .set(&DataKey::Tx(tx_id), &wallet_tx);
-        bump_entry(&env, &DataKey::Tx(tx_id));
-        events::confirmed(&env, &wallet_tx);
         Ok(())
+    }
+
+    /// Permissionlessly finalize an expired transaction at or after its expiry
+    /// timestamp, persisting [`TxStatus::Expired`] and clearing its recorded
+    /// confirmations without moving any funds.
+    ///
+    /// Cleanup is idempotent: calling `expire_tx` again on an already-finalized
+    /// expired transaction succeeds as a no-op and never affects other
+    /// transaction IDs or the transaction counter.
+    pub fn expire_tx(env: Env, tx_id: u64) -> Result<(), ForgeError> {
+        let key = DataKey::Tx(tx_id);
+        let mut wallet_tx: WalletTx = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .ok_or(ForgeError::NotFound)?;
+
+        match wallet_tx.status {
+            TxStatus::Expired => {
+                if !wallet_tx.confirmations.is_empty() {
+                    wallet_tx.confirmations = Vec::new(&env);
+                    env.storage().persistent().set(&key, &wallet_tx);
+                    bump_entry(&env, &key);
+                }
+                Ok(())
+            }
+            TxStatus::Pending => {
+                let Some(exp) = wallet_tx.expiry else {
+                    return Err(ForgeError::InvalidInput);
+                };
+                let now = env.ledger().timestamp();
+                if now < exp {
+                    return Err(ForgeError::InvalidInput);
+                }
+                wallet_tx.confirmations = Vec::new(&env);
+                wallet_tx.status = TxStatus::Expired;
+                env.storage().persistent().set(&key, &wallet_tx);
+                bump_entry(&env, &key);
+                Ok(())
+            }
+            TxStatus::Executed | TxStatus::Rejected | TxStatus::Cancelled => {
+                Err(ForgeError::InvalidInput)
+            }
+        }
+    }
+
+    /// Check whether `tx_id` has expired (read-only view).
+    pub fn is_expired(env: Env, tx_id: u64) -> Result<bool, ForgeError> {
+        let wallet_tx = Self::get_tx_impl(&env, tx_id)?;
+        Ok(wallet_tx.status == TxStatus::Expired)
+    }
+
+    fn pending_for_owner(env: &Env, tx_id: u64, signer: &Address) -> Result<WalletTx, ForgeError> {
+        let tx = Self::get_tx_impl(env, tx_id)?;
+        if tx.status == TxStatus::Expired {
+            return Err(ForgeError::DeadlineReached);
+        }
+        if tx.status != TxStatus::Pending {
+            return Err(ForgeError::InvalidInput);
+        }
+        if tx.expiry.is_some_and(|end| env.ledger().timestamp() >= end) {
+            return Err(ForgeError::DeadlineReached);
+        }
+        if !Self::is_owner_impl(env, signer) {
+            return Err(ForgeError::Unauthorized);
+        }
+        Ok(tx)
+    }
+
+    fn with_confirmation(mut tx: WalletTx, signer: &Address) -> Result<WalletTx, ForgeError> {
+        if tx.confirmations.contains(signer) || tx.rejections.contains(signer) {
+            return Err(ForgeError::InvalidInput);
+        }
+        tx.confirmations.push_back(signer.clone());
+        Ok(tx)
+    }
+
+    fn write_confirmation(env: &Env, tx: WalletTx) {
+        let key = DataKey::Tx(tx.tx_id);
+        env.storage().persistent().set(&key, &tx);
+        bump_entry(env, &key);
+        events::confirmed(env, &tx);
     }
 
     /// Record an owner's formal objection to a pending transaction.
@@ -1078,6 +1490,33 @@ impl MultiSigWallet {
         Ok(())
     }
 
+    /// Withdraw a still-pending transaction submitted by `submitter`.
+    ///
+    /// Only the recorded submitter may cancel. The identity check runs before
+    /// `require_auth`, so a third party cannot consume a signature they never
+    /// gave. Any non-`Pending` tx — including one lazily evaluated as
+    /// `Expired` by [`Self::get_tx_impl`] — returns `InvalidInput` without
+    /// mutation, making cancellation strictly a pre-threshold operation.
+    /// Existing confirmations and rejections stay on the record for audit.
+    pub fn cancel_tx(env: Env, tx_id: u64, submitter: Address) -> Result<(), ForgeError> {
+        let mut wallet_tx = Self::get_tx_impl(&env, tx_id)?;
+        if wallet_tx.status != TxStatus::Pending {
+            return Err(ForgeError::InvalidInput);
+        }
+        if submitter != wallet_tx.submitter {
+            return Err(ForgeError::Unauthorized);
+        }
+        submitter.require_auth();
+
+        wallet_tx.status = TxStatus::Cancelled;
+        env.storage()
+            .persistent()
+            .set(&DataKey::Tx(tx_id), &wallet_tx);
+        bump_entry(&env, &DataKey::Tx(tx_id));
+        events::cancelled(&env, &wallet_tx);
+        Ok(())
+    }
+
     /// Execute a transaction once the owner approvals meet the threshold.
     ///
     /// Callable by anyone once the threshold is met; otherwise the state
@@ -1085,10 +1524,9 @@ impl MultiSigWallet {
     ///
     /// For typed withdrawal txs this moves the recorded tokens to the
     /// recorded destination before the status flips (transfer first, state
-    /// second — see the module docs). The wallet balance is validated
-    /// against the recorded amount first (`InsufficientFunds`), so a
-    /// withdrawal that exceeds custody fails with balances and tx state
-    /// untouched.
+    /// second — see the module docs). The current rolling limit
+    /// (`WithdrawalLimitExceeded`), then the balance (`InsufficientFunds`),
+    /// are checked first, so a failing withdrawal leaves state untouched.
     ///
     /// For opaque-payload txs this performs a real cross-contract
     /// invocation to the recorded `target` with the stored `payload`.
@@ -1097,8 +1535,13 @@ impl MultiSigWallet {
     /// and leaves the transaction un-executed (status stays `Pending`).
     ///
     /// A terminal `Rejected` tx returns [`ForgeError::InvalidInput`] before
-    /// any external call or state change (see the module docs).
+    /// any external call or state change (see the module docs). While the
+    /// wallet is paused, every execution request returns
+    /// [`ForgeError::InvalidInput`] before loading or invoking the tx.
     pub fn execute(env: Env, tx_id: u64) -> Result<(), ForgeError> {
+        if Self::is_paused(env.clone()) {
+            return Err(ForgeError::InvalidInput);
+        }
         let mut wallet_tx = Self::get_tx_impl(&env, tx_id)?;
         if wallet_tx.status == TxStatus::Expired {
             return Err(ForgeError::DeadlineReached);
@@ -1130,6 +1573,7 @@ impl MultiSigWallet {
         // the tx pending and the wallet state untouched.
         match &wallet_tx.kind {
             TxKind::Withdrawal(withdrawal) => {
+                let window_update = Self::recheck_limit_at_execution(&env, tx_id, withdrawal)?;
                 let balance = Self::balance_impl(&env, &withdrawal.token);
                 if balance < withdrawal.amount {
                     return Err(ForgeError::InsufficientFunds);
@@ -1141,6 +1585,14 @@ impl MultiSigWallet {
                     withdrawal.amount,
                 )?;
                 Self::sub_balance(&env, &withdrawal.token, withdrawal.amount)?;
+                if let Some(entries) = window_update {
+                    let key = DataKey::WindowUsage(withdrawal.token.clone());
+                    env.storage().persistent().set(&key, &entries);
+                    bump_entry(&env, &key);
+                }
+                env.storage()
+                    .persistent()
+                    .remove(&DataKey::WithdrawalAdmission(tx_id));
             }
             TxKind::LimitChange(change) => {
                 Self::apply_limit_change(&env, change);
@@ -1241,13 +1693,22 @@ impl MultiSigWallet {
         }
         submitter.require_auth();
 
-        // Rolling limits are an admission gate on the approval queue, so
-        // they are enforced here rather than at execution (see the module
-        // docs). A rejected submission writes nothing: the invocation
-        // reverts, so the tx counter and the window are untouched.
-        Self::admit_withdrawal(&env, &token, amount)?;
+        // Rolling limits are an admission gate on the approval queue, and
+        // are re-checked at execution (see the module docs). A rejected
+        // submission writes nothing: the invocation reverts, so the tx
+        // counter and the window are untouched.
+        let admitted = Self::admit_withdrawal(&env, &token, amount)?;
 
         let tx_id = Self::next_id(&env)?;
+        if admitted {
+            // Remember that this withdrawal already occupies the window, so
+            // execution re-checks it without counting it twice.
+            let key = DataKey::WithdrawalAdmission(tx_id);
+            env.storage()
+                .persistent()
+                .set(&key, &env.ledger().timestamp());
+            bump_entry(&env, &key);
+        }
         let wallet_tx = WalletTx {
             tx_id,
             submitter,
@@ -1441,6 +1902,24 @@ impl MultiSigWallet {
         Self::get_tx_impl(&env, tx_id)
     }
 
+    /// Read transaction status and approval progress without modifying
+    /// transaction or wallet storage.
+    pub fn get_tx_preview(env: Env, tx_id: u64) -> Result<TxPreview, ForgeError> {
+        let wallet_tx = Self::get_tx_impl(&env, tx_id)?;
+        let threshold = env
+            .storage()
+            .instance()
+            .get(&DataKey::Threshold)
+            .ok_or(ForgeError::NotInitialized)?;
+        let approvals = wallet_tx.confirmations.len();
+        Ok(TxPreview {
+            status: wallet_tx.status,
+            threshold,
+            approvals,
+            approvals_remaining: threshold.saturating_sub(approvals),
+        })
+    }
+
     /// Read transactions in ascending id order, with a zero-based offset.
     pub fn get_transactions(
         env: Env,
@@ -1584,8 +2063,8 @@ impl MultiSigWallet {
     ///
     /// Creates only a pending governance [`TxKind::RemoveOwner`] tx; the
     /// owner set is untouched until the threshold-approved `execute` applies
-    /// it. Removing the final owner is rejected at submission so a pending
-    /// proposal can never leave the wallet ownerless.
+    /// it. Submission rejects removing the final owner or leaving fewer
+    /// owners than the current threshold.
     pub fn remove_owner(
         env: Env,
         submitter: Address,
@@ -1600,7 +2079,9 @@ impl MultiSigWallet {
         if !Self::is_owner_impl(&env, &existing_owner) {
             return Err(ForgeError::InvalidInput);
         }
-        if Self::owner_count(&env) <= 1 {
+        let owners = Self::owner_count(&env);
+        let threshold: u32 = env.storage().instance().get(&DataKey::Threshold).unwrap();
+        if owners <= 1 || owners - 1 < threshold {
             return Err(ForgeError::InvalidInput);
         }
         submitter.require_auth();
@@ -1694,9 +2175,11 @@ impl MultiSigWallet {
     /// Tokens with no configured limit are unconstrained, so nothing is
     /// checked and nothing is recorded: `submit_withdrawal` behaves exactly
     /// as it did before limits existed.
-    fn admit_withdrawal(env: &Env, token: &Address, amount: i128) -> Result<(), ForgeError> {
+    ///
+    /// Returns whether the submission was recorded in the window.
+    fn admit_withdrawal(env: &Env, token: &Address, amount: i128) -> Result<bool, ForgeError> {
         let Some(limit) = Self::withdrawal_limit_impl(env, token) else {
-            return Ok(());
+            return Ok(false);
         };
         let now = env.ledger().timestamp();
         let (mut entries, usage) = Self::pruned_window(env, token, limit.window_seconds, now);
@@ -1718,7 +2201,56 @@ impl MultiSigWallet {
         let key = DataKey::WindowUsage(token.clone());
         env.storage().persistent().set(&key, &entries);
         bump_entry(env, &key);
-        Ok(())
+        Ok(true)
+    }
+
+    /// Re-check withdrawal tx `tx_id` against `withdrawal.token`'s rolling
+    /// limit as it stands at execution time (see the module docs).
+    ///
+    /// Writes nothing. Returns the pruned window list with this withdrawal
+    /// appended when it must be recorded at execution (it is not already
+    /// counted in the current window), for the caller to store **after**
+    /// the transfer succeeds; `None` when there is nothing to record.
+    fn recheck_limit_at_execution(
+        env: &Env,
+        tx_id: u64,
+        withdrawal: &Withdrawal,
+    ) -> Result<Option<soroban_sdk::Vec<WindowEntry>>, ForgeError> {
+        let Some(limit) = Self::withdrawal_limit_impl(env, &withdrawal.token) else {
+            return Ok(None);
+        };
+        let now = env.ledger().timestamp();
+        let (mut entries, usage) =
+            Self::pruned_window(env, &withdrawal.token, limit.window_seconds, now);
+        let admitted_at: Option<u64> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::WithdrawalAdmission(tx_id));
+        let counted = admitted_at
+            .is_some_and(|submitted_at| now.saturating_sub(submitted_at) < limit.window_seconds);
+
+        if counted {
+            // Already part of `usage`: adding `amount` again would count it
+            // twice.
+            if usage > limit.amount {
+                return Err(ForgeError::WithdrawalLimitExceeded);
+            }
+            return Ok(None);
+        }
+        match check_window_total(usage, withdrawal.amount, limit.amount) {
+            Ok(()) => {}
+            Err(WindowCheckError::LimitExceeded) => {
+                return Err(ForgeError::WithdrawalLimitExceeded);
+            }
+            Err(WindowCheckError::ArithmeticOverflow) => {
+                return Err(ForgeError::ArithmeticOverflow);
+            }
+        }
+        entries.push_back(WindowEntry {
+            submitted_at: now,
+            amount: withdrawal.amount,
+        });
+        Ok(Some(entries))
     }
 
     /// Read `token`'s in-window [`WindowEntry`] list with expired entries
@@ -1989,6 +2521,36 @@ impl MultiSigWallet {
         owners.contains(address)
     }
 
+    /// Require distinct current-owner authorizations meeting the wallet's
+    /// configured threshold.
+    fn require_owner_threshold(env: &Env, approvers: &Vec<Address>) -> Result<(), ForgeError> {
+        let threshold: u32 = env
+            .storage()
+            .instance()
+            .get(&DataKey::Threshold)
+            .ok_or(ForgeError::NotInitialized)?;
+        if approvers.len() < threshold {
+            return Err(ForgeError::InvalidInput);
+        }
+
+        for i in 0..approvers.len() {
+            let approver = approvers.get_unchecked(i);
+            if !Self::is_owner_impl(env, &approver) {
+                return Err(ForgeError::Unauthorized);
+            }
+            for j in 0..i {
+                if approvers.get_unchecked(j) == approver {
+                    return Err(ForgeError::InvalidInput);
+                }
+            }
+        }
+
+        for i in 0..approvers.len() {
+            approvers.get_unchecked(i).require_auth();
+        }
+        Ok(())
+    }
+
     /// Check whether `tx_id` is live (read-only view).
     /// Returns `true` if the transaction exists, is `Pending`, and has not expired.
     pub fn is_live(env: Env, tx_id: u64) -> bool {
@@ -2024,6 +2586,357 @@ impl MultiSigWallet {
             }
         }
         Ok(wallet_tx)
+    }
+
+    // ── Guardian-based time-locked recovery (issue #717) ─────────────────
+
+    /// See [`SorobanForgeMultiSigWallet::set_guardians`].
+    pub fn set_guardians(
+        env: Env,
+        approvers: Vec<Address>,
+        guardians: Vec<Address>,
+        guardian_threshold: u32,
+        delay_seconds: u64,
+    ) -> Result<(), ForgeError> {
+        if !Self::is_initialized(&env) {
+            return Err(ForgeError::NotInitialized);
+        }
+        // Governance: require the wallet's own owner threshold to install
+        // or replace the guardian configuration, matching how the other
+        // configuration entrypoints (pause/unpause) are gated.
+        Self::require_owner_threshold(&env, &approvers)?;
+        if guardians.is_empty() {
+            return Err(ForgeError::InvalidInput);
+        }
+        if guardian_threshold == 0 || guardian_threshold > guardians.len() {
+            return Err(ForgeError::InvalidInput);
+        }
+        if delay_seconds < MIN_RECOVERY_DELAY_SECONDS {
+            return Err(ForgeError::InvalidInput);
+        }
+        for i in 0..guardians.len() {
+            let g = guardians.get_unchecked(i);
+            for j in 0..i {
+                if guardians.get_unchecked(j) == g {
+                    return Err(ForgeError::InvalidInput);
+                }
+            }
+        }
+
+        env.storage()
+            .instance()
+            .set(&DataKey::Guardians, &guardians);
+        env.storage()
+            .instance()
+            .set(&DataKey::GuardianThreshold, &guardian_threshold);
+        env.storage()
+            .instance()
+            .set(&DataKey::RecoveryDelay, &delay_seconds);
+
+        events::GuardiansSet {
+            guardian_count: guardians.len(),
+            guardian_threshold,
+            delay_seconds,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// See [`SorobanForgeMultiSigWallet::propose_recovery`].
+    pub fn propose_recovery(
+        env: Env,
+        guardian: Address,
+        lost_owner: Address,
+        new_owner: Address,
+    ) -> Result<(), ForgeError> {
+        if !Self::is_initialized(&env) {
+            return Err(ForgeError::NotInitialized);
+        }
+        if Self::is_paused(env.clone()) {
+            return Err(ForgeError::Unauthorized);
+        }
+        if !Self::is_guardian_impl(&env, &guardian) {
+            return Err(ForgeError::Unauthorized);
+        }
+        if !Self::is_owner_impl(&env, &lost_owner) {
+            return Err(ForgeError::InvalidInput);
+        }
+        if Self::is_owner_impl(&env, &new_owner) {
+            return Err(ForgeError::InvalidInput);
+        }
+        if env
+            .storage()
+            .persistent()
+            .has(&DataKey::Recovery(lost_owner.clone()))
+        {
+            return Err(ForgeError::InvalidInput);
+        }
+        let owner_count = Self::owner_count(&env);
+        let threshold: u32 = env.storage().instance().get(&DataKey::Threshold).unwrap();
+        // Swapping one owner for another keeps the count stable, so this
+        // only guards against pathological configurations. The threshold
+        // is left untouched by recovery (see acceptance criteria).
+        if owner_count < threshold {
+            return Err(ForgeError::InvalidInput);
+        }
+
+        guardian.require_auth();
+
+        let g_threshold: u32 = env
+            .storage()
+            .instance()
+            .get(&DataKey::GuardianThreshold)
+            .ok_or(ForgeError::InvalidInput)?;
+        let delay: u64 = env
+            .storage()
+            .instance()
+            .get(&DataKey::RecoveryDelay)
+            .ok_or(ForgeError::InvalidInput)?;
+
+        let now = env.ledger().timestamp();
+        let mut approvals: soroban_sdk::Vec<Address> = soroban_sdk::Vec::new(&env);
+        approvals.push_back(guardian.clone());
+
+        let executable_after = if g_threshold <= 1 {
+            Some(now.saturating_add(delay))
+        } else {
+            None
+        };
+
+        let recovery = Recovery {
+            lost_owner: lost_owner.clone(),
+            new_owner: new_owner.clone(),
+            approvals,
+            proposed_at: now,
+            executable_after,
+            delay_seconds: delay,
+        };
+        env.storage()
+            .persistent()
+            .set(&DataKey::Recovery(lost_owner.clone()), &recovery);
+        bump_entry(&env, &DataKey::Recovery(lost_owner.clone()));
+
+        events::RecoveryProposed {
+            lost_owner: lost_owner.clone(),
+            new_owner,
+            guardian,
+            executable_after,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// See [`SorobanForgeMultiSigWallet::approve_recovery`].
+    pub fn approve_recovery(
+        env: Env,
+        guardian: Address,
+        lost_owner: Address,
+    ) -> Result<(), ForgeError> {
+        if Self::is_paused(env.clone()) {
+            return Err(ForgeError::Unauthorized);
+        }
+        if !Self::is_guardian_impl(&env, &guardian) {
+            return Err(ForgeError::Unauthorized);
+        }
+
+        let key = DataKey::Recovery(lost_owner.clone());
+        let mut recovery: Recovery = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .ok_or(ForgeError::NotFound)?;
+
+        if recovery.approvals.contains(&guardian) {
+            return Err(ForgeError::Unauthorized);
+        }
+
+        guardian.require_auth();
+
+        recovery.approvals.push_back(guardian.clone());
+
+        let g_threshold: u32 = env
+            .storage()
+            .instance()
+            .get(&DataKey::GuardianThreshold)
+            .ok_or(ForgeError::InvalidInput)?;
+
+        let crossed_threshold =
+            recovery.executable_after.is_none() && recovery.approvals.len() >= g_threshold;
+        if crossed_threshold {
+            let now = env.ledger().timestamp();
+            recovery.executable_after = Some(now.saturating_add(recovery.delay_seconds));
+        }
+
+        env.storage().persistent().set(&key, &recovery);
+        bump_entry(&env, &key);
+
+        events::RecoveryApproved {
+            lost_owner: lost_owner.clone(),
+            guardian,
+            approvals_count: recovery.approvals.len(),
+            executable_after: recovery.executable_after,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// See [`SorobanForgeMultiSigWallet::cancel_recovery`].
+    pub fn cancel_recovery(
+        env: Env,
+        canceller: Address,
+        lost_owner: Address,
+    ) -> Result<(), ForgeError> {
+        if !Self::is_owner_impl(&env, &canceller) {
+            return Err(ForgeError::Unauthorized);
+        }
+        let key = DataKey::Recovery(lost_owner.clone());
+        if !env.storage().persistent().has(&key) {
+            return Err(ForgeError::NotFound);
+        }
+        canceller.require_auth();
+
+        env.storage().persistent().remove(&key);
+
+        events::RecoveryCancelled {
+            lost_owner,
+            canceller,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// See [`SorobanForgeMultiSigWallet::execute_recovery`].
+    pub fn execute_recovery(env: Env, lost_owner: Address) -> Result<(), ForgeError> {
+        if Self::is_paused(env.clone()) {
+            return Err(ForgeError::Unauthorized);
+        }
+
+        let key = DataKey::Recovery(lost_owner.clone());
+        let recovery: Recovery = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .ok_or(ForgeError::NotFound)?;
+
+        let executable_after = recovery.executable_after.ok_or(ForgeError::InvalidInput)?;
+        if env.ledger().timestamp() < executable_after {
+            return Err(ForgeError::InvalidInput);
+        }
+
+        // Approvals are re-checked against the guardian configuration in
+        // force now: if the owners removed a guardian or raised the
+        // threshold after approvals were given, those approvals no longer
+        // carry the recovery.
+        let guardians: Vec<Address> = env
+            .storage()
+            .instance()
+            .get(&DataKey::Guardians)
+            .ok_or(ForgeError::InvalidInput)?;
+        let g_threshold: u32 = env
+            .storage()
+            .instance()
+            .get(&DataKey::GuardianThreshold)
+            .ok_or(ForgeError::InvalidInput)?;
+        let mut valid_approvals: u32 = 0;
+        for i in 0..recovery.approvals.len() {
+            if guardians.contains(recovery.approvals.get_unchecked(i)) {
+                valid_approvals += 1;
+            }
+        }
+        if valid_approvals < g_threshold {
+            return Err(ForgeError::InvalidInput);
+        }
+
+        // Re-check the ownership shape at execution time: the lost owner
+        // may have been removed through normal governance; the new owner
+        // may have been added by another recovery; the threshold may now
+        // exceed the owner count.
+        let mut owners: Vec<Address> = env
+            .storage()
+            .instance()
+            .get(&DataKey::Owners)
+            .ok_or(ForgeError::NotInitialized)?;
+        if !owners.contains(&recovery.lost_owner) {
+            env.storage().persistent().remove(&key);
+            return Err(ForgeError::InvalidInput);
+        }
+        if owners.contains(&recovery.new_owner) {
+            env.storage().persistent().remove(&key);
+            return Err(ForgeError::InvalidInput);
+        }
+
+        // Swap in place: find and replace the lost owner.
+        let mut swapped: Vec<Address> = soroban_sdk::Vec::new(&env);
+        for i in 0..owners.len() {
+            let a = owners.get_unchecked(i);
+            if a == recovery.lost_owner {
+                swapped.push_back(recovery.new_owner.clone());
+            } else {
+                swapped.push_back(a);
+            }
+        }
+        owners = swapped;
+
+        // Recovery cannot remove the last owner. Swapping preserves the
+        // owner count, so a pre-existing single-owner wallet remains a
+        // single-owner wallet with a new address.
+        if owners.is_empty() {
+            return Err(ForgeError::InvalidInput);
+        }
+
+        env.storage().instance().set(&DataKey::Owners, &owners);
+        // As with a governance owner removal, the replaced owner's
+        // confirmations must not keep counting towards pending
+        // transactions: the recovered key may be in someone else's hands.
+        Self::clear_confirmations_of(&env, &recovery.lost_owner);
+
+        env.storage().persistent().remove(&key);
+
+        events::RecoveryExecuted {
+            lost_owner: recovery.lost_owner,
+            new_owner: recovery.new_owner,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// See [`SorobanForgeMultiSigWallet::get_recovery`].
+    pub fn get_recovery(env: Env, lost_owner: Address) -> Option<Recovery> {
+        env.storage()
+            .persistent()
+            .get(&DataKey::Recovery(lost_owner))
+    }
+
+    /// See [`SorobanForgeMultiSigWallet::get_guardians`].
+    pub fn get_guardians(env: Env) -> Vec<Address> {
+        env.storage()
+            .instance()
+            .get(&DataKey::Guardians)
+            .unwrap_or_else(|| soroban_sdk::Vec::new(&env))
+    }
+
+    /// See [`SorobanForgeMultiSigWallet::get_guardian_threshold`].
+    pub fn get_guardian_threshold(env: Env) -> u32 {
+        env.storage()
+            .instance()
+            .get(&DataKey::GuardianThreshold)
+            .unwrap_or(0)
+    }
+
+    /// See [`SorobanForgeMultiSigWallet::get_recovery_delay`].
+    pub fn get_recovery_delay(env: Env) -> u64 {
+        env.storage()
+            .instance()
+            .get(&DataKey::RecoveryDelay)
+            .unwrap_or(0)
+    }
+
+    fn is_guardian_impl(env: &Env, address: &Address) -> bool {
+        let guardians: Vec<Address> = match env.storage().instance().get(&DataKey::Guardians) {
+            Some(g) => g,
+            None => return false,
+        };
+        guardians.contains(address)
     }
 }
 
@@ -2139,12 +3052,76 @@ mod events {
         pub tx_id: u64,
         pub rejector: Address,
     }
+
+    #[contractevent]
+    pub struct TxCancelled {
+        #[topic]
+        pub tx_id: u64,
+        pub submitter: Address,
+    }
+
+    #[contractevent]
+    pub struct WalletPaused {
+        #[topic]
+        pub wallet: Address,
+        pub timestamp: u64,
+    }
+
+    #[contractevent]
+    pub struct WalletResumed {
+        #[topic]
+        pub wallet: Address,
+        pub timestamp: u64,
+    }
+
     #[contractevent]
     #[allow(dead_code)]
     pub struct TxExpired {
         #[topic]
         pub tx_id: u64,
         pub expired_at: u64,
+    }
+
+    /// Guardian configuration installed or replaced. The guardian set is
+    /// not a topic — indexers interested in a specific guardian subscribe
+    /// to per-proposal events instead.
+    #[contractevent]
+    pub struct GuardiansSet {
+        pub guardian_count: u32,
+        pub guardian_threshold: u32,
+        pub delay_seconds: u64,
+    }
+
+    #[contractevent]
+    pub struct RecoveryProposed {
+        #[topic]
+        pub lost_owner: Address,
+        pub new_owner: Address,
+        pub guardian: Address,
+        pub executable_after: Option<u64>,
+    }
+
+    #[contractevent]
+    pub struct RecoveryApproved {
+        #[topic]
+        pub lost_owner: Address,
+        pub guardian: Address,
+        pub approvals_count: u32,
+        pub executable_after: Option<u64>,
+    }
+
+    #[contractevent]
+    pub struct RecoveryCancelled {
+        #[topic]
+        pub lost_owner: Address,
+        pub canceller: Address,
+    }
+
+    #[contractevent]
+    pub struct RecoveryExecuted {
+        #[topic]
+        pub lost_owner: Address,
+        pub new_owner: Address,
     }
 
     pub fn submitted(env: &Env, tx: &WalletTx) {
@@ -2190,6 +3167,22 @@ mod events {
         .publish(env);
     }
 
+    pub fn wallet_paused(env: &Env) {
+        WalletPaused {
+            wallet: env.current_contract_address(),
+            timestamp: env.ledger().timestamp(),
+        }
+        .publish(env);
+    }
+
+    pub fn wallet_resumed(env: &Env) {
+        WalletResumed {
+            wallet: env.current_contract_address(),
+            timestamp: env.ledger().timestamp(),
+        }
+        .publish(env);
+    }
+
     pub fn rejected(env: &Env, tx: &WalletTx) {
         TxRejected {
             tx_id: tx.tx_id,
@@ -2197,6 +3190,15 @@ mod events {
         }
         .publish(env);
     }
+
+    pub fn cancelled(env: &Env, tx: &WalletTx) {
+        TxCancelled {
+            tx_id: tx.tx_id,
+            submitter: tx.submitter.clone(),
+        }
+        .publish(env);
+    }
+
     #[allow(dead_code)]
     pub fn expired(env: &Env, tx_id: u64, expired_at: u64) {
         TxExpired { tx_id, expired_at }.publish(env);
@@ -2208,6 +3210,9 @@ mod events {
 // dao-governance suites' two-layer pattern (issue #61).
 #[cfg(test)]
 mod authz;
+
+#[cfg(test)]
+mod batch;
 
 // Randomized property suite covering the threshold-enforcement,
 // execute-once, and distinct-owner confirmation-counting invariants
@@ -2225,9 +3230,24 @@ mod ttl_chaos;
 mod indexer_fixtures;
 
 #[cfg(test)]
+mod resource_report;
+
+#[cfg(test)]
+mod model_check;
+
+#[cfg(test)]
+mod rotation_invariants;
+
+#[cfg(test)]
+mod recovery_tests;
+
+// `macro_use` keeps the `custody!()` / `limited!()` harness macros in scope
+// for `limits_tests`, declared after this module.
+#[cfg(test)]
+#[macro_use]
 mod tests {
     use super::*;
-    use soroban_forge_test_utils::{MockTarget, MockTargetClient, TestAccounts};
+    use soroban_forge_test_utils::{FailureSchedule, MockTarget, MockTargetClient, TestAccounts};
     use soroban_sdk::testutils::{Address as _, Events as _, Ledger as _};
     use soroban_sdk::token::{Client as TokenClient, StellarAssetClient};
     use soroban_sdk::xdr::{ContractEventBody, ScSymbol, ScVal};
@@ -2274,7 +3294,7 @@ mod tests {
         }};
     }
 
-    const DEPOSIT: i128 = 10_000;
+    pub(crate) const DEPOSIT: i128 = 10_000;
 
     /// A minimal SEP-41-shaped token that can refuse transfers **to** a
     /// chosen recipient. Used to force the wallet's payout transfer to fail
@@ -2332,7 +3352,7 @@ mod tests {
         }
     }
 
-    fn owner_vec(env: &Env, accounts: &TestAccounts) -> soroban_sdk::Vec<Address> {
+    pub(crate) fn owner_vec(env: &Env, accounts: &TestAccounts) -> soroban_sdk::Vec<Address> {
         soroban_sdk::vec![
             env,
             accounts.user1.clone(),
@@ -2363,7 +3383,120 @@ mod tests {
     fn initialize_sets_threshold() {
         let (_env, client, accounts) = setup!();
         assert_eq!(client.get_threshold(), 2_u32);
+        assert!(!client.is_paused());
         let _ = owner_vec(&client.env, &accounts);
+    }
+
+    #[test]
+    fn pause_and_resume_require_threshold_owner_approvals_and_emit_events() {
+        let (env, client, accounts) = setup!();
+        let one_approver = soroban_sdk::vec![&env, accounts.user1.clone()];
+        let err = client.try_pause_wallet(&one_approver).unwrap_err().unwrap();
+        assert_eq!(err, ForgeError::InvalidInput);
+
+        let duplicate_approvers =
+            soroban_sdk::vec![&env, accounts.user1.clone(), accounts.user1.clone()];
+        let err = client
+            .try_pause_wallet(&duplicate_approvers)
+            .unwrap_err()
+            .unwrap();
+        assert_eq!(err, ForgeError::InvalidInput);
+
+        let non_owner_approvers =
+            soroban_sdk::vec![&env, accounts.user1.clone(), accounts.arbiter.clone()];
+        let err = client
+            .try_pause_wallet(&non_owner_approvers)
+            .unwrap_err()
+            .unwrap();
+        assert_eq!(err, ForgeError::Unauthorized);
+        assert!(!client.is_paused());
+
+        let approvers = soroban_sdk::vec![&env, accounts.user1.clone(), accounts.user2.clone()];
+        client.pause_wallet(&approvers);
+        assert_eq!(
+            events_named(&env, &client.address, "wallet_paused").len(),
+            1
+        );
+        let auths = env.auths();
+        assert_eq!(auths.len(), 2);
+        assert!(auths.iter().any(|(address, _)| address == &accounts.user1));
+        assert!(auths.iter().any(|(address, _)| address == &accounts.user2));
+        assert!(client.is_paused());
+
+        let err = client
+            .try_resume_wallet(&one_approver)
+            .unwrap_err()
+            .unwrap();
+        assert_eq!(err, ForgeError::InvalidInput);
+        assert!(client.is_paused());
+
+        client.resume_wallet(&approvers);
+        assert_eq!(
+            events_named(&env, &client.address, "wallet_resumed").len(),
+            1
+        );
+        let auths = env.auths();
+        assert_eq!(auths.len(), 2);
+        assert!(auths.iter().any(|(address, _)| address == &accounts.user1));
+        assert!(auths.iter().any(|(address, _)| address == &accounts.user2));
+        assert!(!client.is_paused());
+    }
+
+    #[test]
+    fn paused_wallet_blocks_execution_until_threshold_owners_resume_it() {
+        let (env, client, accounts) = setup!();
+        let mock_target_id = Address::generate(&env);
+        env.register_at(&mock_target_id, MockTarget, ());
+        let tx_id = client.submit(&accounts.user1, &mock_target_id, &payload(&env), &None);
+        client.confirm(&tx_id, &accounts.user2);
+        client.confirm(&tx_id, &accounts.user3);
+
+        let approvers = soroban_sdk::vec![&env, accounts.user1.clone(), accounts.user2.clone()];
+        client.pause_wallet(&approvers);
+        let err = client.try_execute(&tx_id).unwrap_err().unwrap();
+        assert_eq!(err, ForgeError::InvalidInput);
+        assert_eq!(client.get_tx(&tx_id).status, TxStatus::Pending);
+
+        client.resume_wallet(&approvers);
+        client.execute(&tx_id);
+        assert_eq!(client.get_tx(&tx_id).status, TxStatus::Executed);
+    }
+
+    #[test]
+    fn submissions_confirmations_and_rejections_remain_available_while_paused() {
+        let (env, client, accounts) = setup!();
+        let approvers = soroban_sdk::vec![&env, accounts.user1.clone(), accounts.user2.clone()];
+        client.pause_wallet(&approvers);
+
+        let target_id = target(&env);
+        let tx_id = client.submit(&accounts.user1, &target_id, &payload(&env), &None);
+        client.confirm(&tx_id, &accounts.user2);
+        client.confirm(&tx_id, &accounts.user3);
+        assert_eq!(client.get_tx(&tx_id).confirmations.len(), 2);
+        assert_eq!(client.get_tx(&tx_id).status, TxStatus::Pending);
+
+        let call_tx_id = client.submit_call(
+            &accounts.user1,
+            &target_id,
+            &Symbol::new(&env, "run"),
+            &Vec::new(&env),
+            &None,
+        );
+        client.confirm(&call_tx_id, &accounts.user2);
+        client.confirm(&call_tx_id, &accounts.user3);
+        assert_eq!(client.get_tx(&call_tx_id).confirmations.len(), 2);
+
+        let token = Address::generate(&env);
+        let withdrawal_tx_id =
+            client.submit_withdrawal(&accounts.user1, &token, &accounts.user2, &1_i128);
+        client.confirm(&withdrawal_tx_id, &accounts.user2);
+        client.confirm(&withdrawal_tx_id, &accounts.user3);
+        assert_eq!(client.get_tx(&withdrawal_tx_id).confirmations.len(), 2);
+
+        let rejected_tx_id = client.submit(&accounts.user2, &target_id, &payload(&env), &None);
+        client.reject(&rejected_tx_id, &accounts.user3);
+        assert_eq!(client.get_tx(&rejected_tx_id).status, TxStatus::Rejected);
+        assert!(client.is_paused());
     }
 
     /// A fresh, uninitialized wallet for `initialize` validation tests. The
@@ -3035,6 +4168,188 @@ mod tests {
         );
     }
 
+    // -------------------------------------------------------------------
+    // Submitter cancellation
+    // -------------------------------------------------------------------
+
+    #[test]
+    fn cancel_tx_marks_pending_tx_cancelled_and_not_live() {
+        let (env, client, accounts) = setup!();
+        let tx_id = client.submit(&accounts.user1, &target(&env), &payload(&env), &None);
+        client.confirm(&tx_id, &accounts.user2);
+
+        assert!(client.is_live(&tx_id));
+        client.cancel_tx(&tx_id, &accounts.user1);
+
+        let tx = client.get_tx(&tx_id);
+        assert_eq!(tx.status, TxStatus::Cancelled);
+        assert_eq!(tx.submitter, accounts.user1);
+        assert_eq!(tx.confirmations.len(), 1);
+        assert!(!client.is_live(&tx_id));
+        assert!(!client.is_tx_live(&tx_id));
+        let cancelled = client.get_transactions_by_status(&TxStatus::Cancelled, &0, &10);
+        assert_eq!(cancelled.len(), 1);
+        assert_eq!(cancelled.get_unchecked(0).tx_id, tx_id);
+    }
+
+    #[test]
+    fn cancel_tx_by_non_submitter_is_unauthorized() {
+        let (env, client, accounts) = setup!();
+        let tx_id = client.submit(&accounts.user1, &target(&env), &payload(&env), &None);
+
+        // Another owner and a non-owner both fail the recorded-submitter check.
+        for stranger in [&accounts.user2, &accounts.arbiter] {
+            let err = client.try_cancel_tx(&tx_id, stranger).unwrap_err().unwrap();
+            assert_eq!(err, ForgeError::Unauthorized);
+            assert_eq!(client.get_tx(&tx_id).status, TxStatus::Pending);
+            assert!(client.is_live(&tx_id));
+        }
+    }
+
+    #[test]
+    fn cancel_tx_missing_tx_is_not_found() {
+        let (_env, client, accounts) = setup!();
+        let err = client
+            .try_cancel_tx(&999, &accounts.user1)
+            .unwrap_err()
+            .unwrap();
+        assert_eq!(err, ForgeError::NotFound);
+    }
+
+    #[test]
+    fn double_cancel_is_invalid() {
+        let (env, client, accounts) = setup!();
+        let tx_id = client.submit(&accounts.user1, &target(&env), &payload(&env), &None);
+        client.cancel_tx(&tx_id, &accounts.user1);
+        let err = client
+            .try_cancel_tx(&tx_id, &accounts.user1)
+            .unwrap_err()
+            .unwrap();
+        assert_eq!(err, ForgeError::InvalidInput);
+        assert_eq!(client.get_tx(&tx_id).status, TxStatus::Cancelled);
+    }
+
+    #[test]
+    fn cancel_tx_on_executed_tx_is_invalid() {
+        let (env, client, accounts) = setup!();
+        let mock_target_id = Address::generate(&env);
+        env.register_at(&mock_target_id, MockTarget, ());
+        let tx_id = client.submit(&accounts.user1, &mock_target_id, &payload(&env), &None);
+        client.confirm(&tx_id, &accounts.user2);
+        client.confirm(&tx_id, &accounts.user3);
+        client.execute(&tx_id);
+        let before = client.get_tx(&tx_id);
+        let err = client
+            .try_cancel_tx(&tx_id, &accounts.user1)
+            .unwrap_err()
+            .unwrap();
+        assert_eq!(err, ForgeError::InvalidInput);
+        let after = client.get_tx(&tx_id);
+        assert_eq!(after.status, before.status);
+        assert_eq!(after.confirmations, before.confirmations);
+        assert_eq!(after.rejections, before.rejections);
+    }
+
+    #[test]
+    fn cancel_tx_on_rejected_tx_is_invalid() {
+        let (env, client, accounts) = setup!();
+        let tx_id = client.submit(&accounts.user1, &target(&env), &payload(&env), &None);
+        client.reject(&tx_id, &accounts.user2);
+        let err = client
+            .try_cancel_tx(&tx_id, &accounts.user1)
+            .unwrap_err()
+            .unwrap();
+        assert_eq!(err, ForgeError::InvalidInput);
+        let tx = client.get_tx(&tx_id);
+        assert_eq!(tx.status, TxStatus::Rejected);
+        assert_eq!(tx.rejections.len(), 1);
+    }
+
+    #[test]
+    fn cancel_tx_on_expired_tx_is_invalid() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let contract_id = env.register(MultiSigWallet, ());
+        let client = SorobanForgeMultiSigWalletClient::new(&env, &contract_id);
+        let accounts = TestAccounts::generate(&env);
+        client.initialize(&owner_vec(&env, &accounts), &2_u32);
+
+        env.ledger().set_timestamp(1_000);
+        let tx_id = client.submit(&accounts.user1, &target(&env), &payload(&env), &Some(2_000));
+        env.ledger().set_timestamp(2_000);
+        let err = client
+            .try_cancel_tx(&tx_id, &accounts.user1)
+            .unwrap_err()
+            .unwrap();
+        assert_eq!(err, ForgeError::InvalidInput);
+        assert_eq!(client.get_tx(&tx_id).status, TxStatus::Expired);
+        assert!(!client.is_live(&tx_id));
+    }
+
+    #[test]
+    fn cancelled_tx_cannot_be_confirmed_rejected_or_executed() {
+        let (env, client, accounts) = setup!();
+        let mock_target_id = Address::generate(&env);
+        env.register_at(&mock_target_id, MockTarget, ());
+        let tx_id = client.submit(&accounts.user1, &mock_target_id, &payload(&env), &None);
+        client.confirm(&tx_id, &accounts.user2);
+        client.confirm(&tx_id, &accounts.user3);
+        client.cancel_tx(&tx_id, &accounts.user1);
+        let before = client.get_tx(&tx_id);
+        assert_eq!(before.confirmations.len(), 2);
+
+        let err = client
+            .try_confirm(&tx_id, &accounts.user2)
+            .unwrap_err()
+            .unwrap();
+        assert_eq!(err, ForgeError::InvalidInput);
+        let err = client
+            .try_reject(&tx_id, &accounts.user2)
+            .unwrap_err()
+            .unwrap();
+        assert_eq!(err, ForgeError::InvalidInput);
+        let err = client.try_execute(&tx_id).unwrap_err().unwrap();
+        assert_eq!(err, ForgeError::InvalidInput);
+
+        let after = client.get_tx(&tx_id);
+        assert_eq!(after.status, before.status);
+        assert_eq!(after.confirmations, before.confirmations);
+        assert_eq!(after.rejections, before.rejections);
+    }
+
+    #[test]
+    fn cancel_tx_emits_event_with_tx_id_and_submitter() {
+        let (env, client, accounts) = setup!();
+        let tx_id = client.submit(&accounts.user1, &target(&env), &payload(&env), &None);
+        client.cancel_tx(&tx_id, &accounts.user1);
+
+        let events = events_named(&env, &client.address, "tx_cancelled");
+        assert_eq!(events.len(), 1);
+        let (topics, data) = &events[0];
+        assert_eq!(u64::from_val(&env, &topics.get_unchecked(1)), tx_id);
+        assert_eq!(
+            Address::from_val(&env, &data.get(Symbol::new(&env, "submitter")).unwrap()),
+            accounts.user1
+        );
+    }
+
+    #[test]
+    fn cancel_tx_works_for_typed_call_and_withdrawal() {
+        let (env, client, accounts) = setup!();
+        let call_target = Address::generate(&env);
+        let fn_name = Symbol::new(&env, "test");
+        let args = soroban_sdk::vec![&env, Val::from_u32(42).into()];
+        let call_id = client.submit_call(&accounts.user2, &call_target, &fn_name, &args, &None);
+        client.cancel_tx(&call_id, &accounts.user2);
+        assert_eq!(client.get_tx(&call_id).status, TxStatus::Cancelled);
+
+        let token = Address::generate(&env);
+        let withdrawal_id =
+            client.submit_withdrawal(&accounts.user3, &token, &accounts.user1, &100_i128);
+        client.cancel_tx(&withdrawal_id, &accounts.user3);
+        assert_eq!(client.get_tx(&withdrawal_id).status, TxStatus::Cancelled);
+    }
+
     #[test]
     fn execute_requires_threshold() {
         let (env, client, accounts) = setup!();
@@ -3158,6 +4473,89 @@ mod tests {
     fn get_confirmations_before_initialize_is_not_found() {
         let (_env, client, _accounts) = fresh!();
         let err = client.try_get_confirmations(&1).unwrap_err().unwrap();
+        assert_eq!(err, ForgeError::NotFound);
+    }
+
+    #[test]
+    fn get_tx_preview_reports_threshold_progress_and_terminal_states() {
+        let (env, client, accounts) = setup!();
+        let pending_id = client.submit(&accounts.user1, &target(&env), &payload(&env), &None);
+
+        let preview = client.get_tx_preview(&pending_id);
+        assert_eq!(preview.status, TxStatus::Pending);
+        assert_eq!(preview.threshold, 2);
+        assert_eq!(preview.approvals, 0);
+        assert_eq!(preview.approvals_remaining, 2);
+
+        client.confirm(&pending_id, &accounts.user2);
+        let preview = client.get_tx_preview(&pending_id);
+        assert_eq!(preview.status, TxStatus::Pending);
+        assert_eq!(preview.approvals, 1);
+        assert_eq!(preview.approvals_remaining, 1);
+
+        let rejected_id = client.submit(&accounts.user1, &target(&env), &payload(&env), &None);
+        client.confirm(&rejected_id, &accounts.user3);
+        client.reject(&rejected_id, &accounts.user2);
+        let preview = client.get_tx_preview(&rejected_id);
+        assert_eq!(preview.status, TxStatus::Rejected);
+        assert_eq!(preview.threshold, 2);
+        assert_eq!(preview.approvals, 1);
+        assert_eq!(preview.approvals_remaining, 1);
+
+        let executed_id = client.set_threshold(&accounts.user1, &2_u32);
+        client.confirm(&executed_id, &accounts.user2);
+        client.confirm(&executed_id, &accounts.user3);
+        client.execute(&executed_id);
+        let preview = client.get_tx_preview(&executed_id);
+        assert_eq!(preview.status, TxStatus::Executed);
+        assert_eq!(preview.threshold, 2);
+        assert_eq!(preview.approvals, 2);
+        assert_eq!(preview.approvals_remaining, 0);
+    }
+
+    #[test]
+    fn get_tx_preview_handles_single_approval_threshold_and_expiry_read_only() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let contract_id = env.register(MultiSigWallet, ());
+        let client = SorobanForgeMultiSigWalletClient::new(&env, &contract_id);
+        let owner = Address::generate(&env);
+        let owners = soroban_sdk::vec![&env, owner.clone()];
+        client.initialize(&owners, &1_u32);
+
+        env.ledger().set_timestamp(1_000);
+        let id = client.submit(&owner, &target(&env), &payload(&env), &Some(2_000));
+        let preview = client.get_tx_preview(&id);
+        assert_eq!(preview.threshold, 1);
+        assert_eq!(preview.approvals, 0);
+        assert_eq!(preview.approvals_remaining, 1);
+
+        client.confirm(&id, &owner);
+        let preview = client.get_tx_preview(&id);
+        assert_eq!(preview.status, TxStatus::Pending);
+        assert_eq!(preview.approvals, 1);
+        assert_eq!(preview.approvals_remaining, 0);
+
+        let expiring_id = client.submit(&owner, &target(&env), &payload(&env), &Some(2_000));
+        env.ledger().set_timestamp(2_000);
+        let preview = client.get_tx_preview(&expiring_id);
+        assert_eq!(preview.status, TxStatus::Expired);
+        assert_eq!(preview.threshold, 1);
+        assert_eq!(preview.approvals, 0);
+        assert_eq!(preview.approvals_remaining, 1);
+
+        // Lazy expiry in a preview does not persist the derived status.
+        env.ledger().set_timestamp(1_999);
+        assert_eq!(
+            client.get_tx_preview(&expiring_id).status,
+            TxStatus::Pending
+        );
+    }
+
+    #[test]
+    fn get_tx_preview_unknown_tx_is_not_found() {
+        let (_env, client, _accounts) = setup!();
+        let err = client.try_get_tx_preview(&999).unwrap_err().unwrap();
         assert_eq!(err, ForgeError::NotFound);
     }
 
@@ -3324,6 +4722,46 @@ mod tests {
         assert_eq!(err, ForgeError::ContractInvocationFailed);
         // The tx is NOT executed.
         assert_eq!(client.get_tx(&tx_id).status, TxStatus::Pending);
+    }
+
+    #[test]
+    fn execute_failure_after_nested_auth_and_on_result_decoding_is_retryable() {
+        let env = Env::default();
+        env.mock_all_auths_allowing_non_root_auth();
+        let contract_id = env.register(MultiSigWallet, ());
+        let client = SorobanForgeMultiSigWalletClient::new(&env, &contract_id);
+        let accounts = TestAccounts::generate(&env);
+        let owners = owner_vec(&env, &accounts);
+        client.initialize(&owners, &2_u32);
+        let mock_target_id = env.register(MockTarget, ());
+        let target = MockTargetClient::new(&env, &mock_target_id);
+        target.set_required_auth(&accounts.user1);
+        target.set_failure_schedule(&FailureSchedule::AfterAuthorization);
+        let tx_id = client.submit(&accounts.user1, &mock_target_id, &payload(&env), &None);
+        client.confirm(&tx_id, &accounts.user2);
+        client.confirm(&tx_id, &accounts.user3);
+
+        let err = client.try_execute(&tx_id).unwrap_err().unwrap();
+        assert_eq!(err, ForgeError::ContractInvocationFailed);
+        assert_eq!(client.get_tx(&tx_id).status, TxStatus::Pending);
+        assert_eq!(target.count(), 0);
+        assert!(target.trace().is_empty());
+        assert!(env.events().all().events().is_empty());
+
+        target.set_required_auth(&accounts.user2);
+        target.set_failure_schedule(&FailureSchedule::MalformedResult);
+        let err = client.try_execute(&tx_id).unwrap_err().unwrap();
+        assert_eq!(err, ForgeError::ContractInvocationFailed);
+        assert_eq!(client.get_tx(&tx_id).status, TxStatus::Pending);
+        assert_eq!(target.count(), 0);
+        assert!(target.trace().is_empty());
+        assert!(env.events().all().events().is_empty());
+
+        target.set_failure_schedule(&FailureSchedule::None);
+        client.execute(&tx_id);
+        assert_eq!(client.get_tx(&tx_id).status, TxStatus::Executed);
+        assert_eq!(target.count(), 1);
+        assert_eq!(target.trace(), soroban_sdk::Vec::from_slice(&env, &[1]));
     }
 
     #[test]
@@ -4059,7 +5497,7 @@ mod tests {
     }
 
     #[test]
-    fn limit_reduction_does_not_invalidate_already_pending_withdrawals() {
+    fn limit_reduction_blocks_stale_approved_withdrawals_at_execution() {
         let (env, client, accounts, token, token_client) = custody!();
         client.deposit(&token, &accounts.user1, &10_000);
         env.ledger().set_timestamp(1_000);
@@ -4076,12 +5514,14 @@ mod tests {
         limited!(client, accounts, token, 500_i128, 3_600_u64);
         assert_eq!(client.get_window_usage(&token), 4_000);
 
-        // Documented choice: execution re-validates funding only, so an
-        // already-approved withdrawal still settles. Owners who need to stop
-        // a specific pending withdrawal use `reject`.
-        client.execute(&pending);
-        assert_eq!(token_client.balance(&accounts.arbiter), 4_000);
-        assert_eq!(client.balance(&token), 6_000);
+        // Execution re-validates the limit in force: the stale approval
+        // cannot move more than the lowered cap, and nothing changes.
+        let err = client.try_execute(&pending).unwrap_err().unwrap();
+        assert_eq!(err, ForgeError::WithdrawalLimitExceeded);
+        assert_eq!(client.get_tx(&pending).status, TxStatus::Pending);
+        assert_eq!(token_client.balance(&accounts.arbiter), 0);
+        assert_eq!(client.balance(&token), 10_000);
+        assert_eq!(client.get_window_usage(&token), 4_000);
 
         // New submissions are blocked until the window clears.
         let err = client
@@ -4089,6 +5529,13 @@ mod tests {
             .unwrap_err()
             .unwrap();
         assert_eq!(err, ForgeError::WithdrawalLimitExceeded);
+
+        // Raising the cap again lets the same approval settle, counted once.
+        limited!(client, accounts, token, 4_000_i128, 3_600_u64);
+        client.execute(&pending);
+        assert_eq!(token_client.balance(&accounts.arbiter), 4_000);
+        assert_eq!(client.balance(&token), 6_000);
+        assert_eq!(client.get_window_usage(&token), 4_000);
     }
 
     #[test]
@@ -4411,24 +5858,24 @@ mod tests {
 
     #[test]
     fn execution_refuses_removal_that_would_break_the_threshold() {
-        // A three-owner wallet with a threshold of 3: removing anyone
-        // leaves 2 owners, which cannot satisfy the 3-owner threshold.
         let env = Env::default();
         env.mock_all_auths();
         let contract_id = env.register(MultiSigWallet, ());
         let client = SorobanForgeMultiSigWalletClient::new(&env, &contract_id);
         let accounts = TestAccounts::generate(&env);
-        client.initialize(&owner_vec(&env, &accounts), &3_u32);
+        client.initialize(&owner_vec(&env, &accounts), &2_u32);
 
         let tx = client.remove_owner(&accounts.user1, &accounts.user3);
         client.confirm(&tx, &accounts.user2);
         client.confirm(&tx, &accounts.user1);
         client.confirm(&tx, &accounts.user3);
 
-        // The submission was valid (3 owners, >1), but execution
-        // re-validates the resulting state and refuses: 2 owners cannot
-        // satisfy threshold 3. The tx stays pending and the owner set is
-        // untouched.
+        // A separate governance proposal raises the threshold after submission.
+        let raise = client.set_threshold(&accounts.user1, &3);
+        client.confirm(&raise, &accounts.user1);
+        client.confirm(&raise, &accounts.user2);
+        client.execute(&raise);
+
         let err = client.try_execute(&tx).unwrap_err().unwrap();
         assert_eq!(err, ForgeError::InvalidInput);
         assert_eq!(client.get_tx(&tx).status, TxStatus::Pending);
@@ -4785,9 +6232,70 @@ mod tests {
         assert_eq!(pending.get_unchecked(0).tx_id, id2);
         assert_eq!(pending.get_unchecked(1).tx_id, id3);
     }
+
+    #[test]
+    fn expire_tx_permissionless_cleanup_clears_confirmations_and_preserves_funds_and_newer_txs() {
+        let (env, client, accounts, token, token_client) = custody!();
+        client.deposit(&token, &accounts.user1, &DEPOSIT);
+        env.ledger().set_timestamp(1_000);
+
+        let expiring_id =
+            client.submit(&accounts.user1, &target(&env), &payload(&env), &Some(2_000));
+        client.confirm(&expiring_id, &accounts.user1);
+        let newer_id = client.submit(&accounts.user2, &target(&env), &payload(&env), &Some(5_000));
+        client.confirm(&newer_id, &accounts.user2);
+
+        // 1 second before expiry (1_999): not expired; cleanup is rejected.
+        env.ledger().set_timestamp(1_999);
+        assert!(!client.is_expired(&expiring_id));
+        assert_eq!(
+            client.try_expire_tx(&expiring_id).unwrap_err().unwrap(),
+            ForgeError::InvalidInput
+        );
+        assert_eq!(client.get_confirmations(&expiring_id).len(), 1);
+        assert_eq!(client.get_tx(&expiring_id).status, TxStatus::Pending);
+
+        // Exactly at expiry boundary (2_000): is_expired is true, execution is rejected,
+        // and permissionless expire_tx succeeds even with a blank auth envelope.
+        env.ledger().set_timestamp(2_000);
+        assert!(client.is_expired(&expiring_id));
+        assert_eq!(
+            client.try_execute(&expiring_id).unwrap_err().unwrap(),
+            ForgeError::DeadlineReached
+        );
+        env.set_auths(&[]);
+        client.expire_tx(&expiring_id);
+        assert_eq!(env.auths().len(), 0);
+        assert!(client.get_confirmations(&expiring_id).is_empty());
+        assert_eq!(client.get_tx(&expiring_id).status, TxStatus::Expired);
+        assert!(client.is_expired(&expiring_id));
+
+        // After expiry (2_500): repeated cleanup is idempotent,
+        // moves no funds, and leaves the newer transaction untouched.
+        env.ledger().set_timestamp(2_500);
+        client.expire_tx(&expiring_id);
+        assert!(client.get_confirmations(&expiring_id).is_empty());
+        assert_eq!(
+            client.try_execute(&expiring_id).unwrap_err().unwrap(),
+            ForgeError::DeadlineReached
+        );
+        assert_eq!(client.balance(&token), DEPOSIT);
+        assert_eq!(token_client.balance(&client.address), DEPOSIT);
+
+        // Newer transaction ID and its confirmation remain intact.
+        assert!(!client.is_expired(&newer_id));
+        assert_eq!(client.get_tx(&newer_id).status, TxStatus::Pending);
+        assert_eq!(client.get_confirmations(&newer_id).len(), 1);
+        assert_eq!(client.get_tx_count(), 2);
+    }
 }
 
 // Tests for the new submit_call functionality
+// Rolling-limit invariant suite (issue #629), built on `tests`' harness
+// macros.
+#[cfg(test)]
+mod limits_tests;
+
 #[cfg(test)]
 mod call_tests {
     use super::*;
@@ -4858,3 +6366,6 @@ mod call_tests {
         assert_eq!(err, ForgeError::Unauthorized);
     }
 }
+
+#[cfg(test)]
+mod wallet_state_machine;

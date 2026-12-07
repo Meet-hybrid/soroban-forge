@@ -8,7 +8,10 @@
 //! custodies the tokens until release, refund, or arbitration:
 //!
 //! ```text
-//! Pending --deposit--> Funded --release--> Completed (seller paid)
+//! Pending --deposit--> Funded --request_release--> (review window) --execute_release--> Completed
+//!                     |        (seller asks)          |  buyer: approve_release (pays now)
+//!                     |                               |  buyer or seller: dispute (blocks it)
+//!                     |        --release--> Completed (buyer pays directly)
 //!                     |        --refund--> Refunded  (buyer back)
 //!                     |        --refund_expired--> Refunded (keeper-triggered after deadline)
 //! Pending --deposit--> Funded --release_partial (×n)--> Funded  (partial)
@@ -19,6 +22,21 @@
 //!                     |        --dispute--> Disputed --resolve--> Completed | Refunded
 //!          --cancel--> Cancelled (before funding only)
 //! ```
+//!
+//! ## Release with a review window
+//!
+//! The seller asks to be paid with `request_release(escrow_id, amount)`; nothing
+//! moves yet. The buyer then has the escrow's review window (set at creation,
+//! [`DEFAULT_REVIEW_PERIOD`] = 3 days unless `create_escrow_with_review` set
+//! another) to `approve_release` (pay now) or `dispute`. When the window ends
+//! with no dispute, anyone may `execute_release` and the seller is paid.
+//!
+//! This protects both sides. The seller cannot take the money before the buyer
+//! can react, and a silent buyer cannot hold it: a request made before the
+//! deadline blocks the buyer's after-deadline refund (`ReleasePending`), so the
+//! buyer must approve or dispute. A request cannot be made after the deadline,
+//! so a seller cannot block a refund that is already due. Any payout, refund or
+//! dispute clears a pending request, so a stale request can never pay later.
 //!
 //! ## Partial releases
 //!
@@ -37,89 +55,28 @@
 //! * The existing `release` entrypoint pays the full remaining balance in
 //!   one shot and is unchanged; it still transitions directly to `Completed`.
 //!
-//! ## Seller acceptance deadlines (issue #728)
+//! ## Milestone schedules
 //!
-//! Funded escrows (single-token and basket) accept an optional absolute
-//! Unix-timestamp deadline at creation: `create_escrow` and
-//! `create_basket` take an `acceptance_deadline: Option<u64>`. Rejections:
+//! `create_milestone_escrow(buyer, seller, arbiter, token, amounts, timeout)`
+//! fixes an ordered payment plan up front. It is an ordinary single-token
+//! escrow funded with `sum(amounts)` plus a [`MilestoneSchedule`] stored at
+//! `DataKey::Milestones(id)`, so deposit, dispute, resolution, refunds, TTL and
+//! every existing event keep working unchanged.
 //!
-//! * `Some(0)` — a zero acceptance deadline is invalid
-//!   ([`ForgeError::InvalidInput`]).
-//! * A deadline more than [`MAX_ACCEPTANCE_DEADLINE`] seconds past
-//!   `created_at` — rejected ([`ForgeError::InvalidInput`]).
-//!
-//! **Time reference:** the deadline is an absolute Unix timestamp in seconds
-//! (the same epoch the token/escrow flows use for `created_at`). It must
-//! satisfy `deadline <= created_at + MAX_ACCEPTANCE_DEADLINE`; the deadline
-//! may equal the legacy timeout deadline.
-//!
-//! **Boundary semantics:** while `now < deadline`, only the existing flows
-//! are available — seller `release` / `release_partial`, and the normal
-//! `refund` path, whose authorizer remains the seller
-//! ([`ForgeError::DeadlineReached`] from [`SorobanForgeEscrow::refund_expired`]
-//! while `now < deadline`). At `now >= deadline` the buyer may recover the
-//! funds through the deadline refund path — the permissionless
-//! [`SorobanForgeEscrow::refund_expired`] (single-token) or the new
-//! [`SorobanForgeEscrow::refund_expired`] (baskets). Deadline refunds are
-//! atomic (transfer before state write) and cannot run twice: a second call
-//! sees the terminal status and fails. The normal `refund` path switches its
-//! authorizer to the buyer once the deadline is reached, matching the
-//! reclaim window.
-//!
-//! ## Dispute evidence commitments (issue #727)
-//!
-//! A dispute may carry a tamper-evident hash commitment:
-//! [`SorobanForgeEscrow::dispute`] / [`SorobanForgeEscrow::dispute_basket`]
-//! accept an optional `evidence_commitment: Option<Bytes>`; a `Some` value
-//! that is empty is rejected with [`ForgeError::InvalidInput`]. The
-//! commitment is stored on the escrow record (`EscrowData::evidence_commitment`
-//! / `BasketEscrowData::evidence_commitment`), is exposed through the escrow
-//! queries ([`SorobanForgeEscrow::get_escrow`] / [`SorobanForgeEscrow::get_basket`]),
-//! is included in the dispute events ([`events::Disputed`] /
-//! [`events::BasketDisputed`] carry the full record), and survives dispute
-//! resolution because resolution changes only `status`. See
-//! [`EscrowData::Storage compatibility`][EscrowData#storage-compatibility]
-//! for the decode chain that keeps pre-existing records readable.
-//!
-//! ## Review-window release requests (issue #726)
-//!
-//! Funded escrows may open a review window during which the buyer can
-//! approve a release:
-//!
-//! * [`SorobanForgeEscrow::request_release`] — buyer authorizes, escrow must
-//!   be `Funded`, `review_window` must satisfy `1 <= review_window <=
-//!   [`MAX_RELEASE_WINDOW`]`; no existing pending/approved request may be
-//!   outstanding. Stores a [`ReleaseRequest`] at
-//!   [`DataKey::ReleaseRequest`] with `state = Pending` and
-//!   `expiry = now + review_window`, then emits `ReleaseRequestCreated`.
-//! * [`SorobanForgeEscrow::approve_release_request`] — buyer authorizes,
-//!   the request must be `Pending` with `now < expiry`; approval pays the
-//!   **remaining** balance to the seller via the standard payout path and
-//!   transitions the escrow to `Completed` (emits `ReleaseRequestApproved`).
-//!   Repeated approvals fail: the request is no longer `Pending`.
-//! * [`SorobanForgeEscrow::expire_release_request`] — caller-permissionless;
-//!   requires a `Pending` request with `now >= expiry` and a `Funded`
-//!   escrow; pays the **still-held** balance back to the buyer via the
-//!   standard payout path, transitions the escrow to `Refunded`, marks the
-//!   request `Expired` (emits `ReleaseRequestExpired`). Repeated expiry
-//!   attempts fail on the terminal status.
-//!
-//! **Interactions (cross-feature):** the expiry refund and the acceptance-
-//! deadline reclaim are separate entrypoints and share only the terminal
-//! status check — whichever runs first settles the escrow, the second fails
-//! on `status != Funded`, so no component escrow settles twice through
-//! different lifecycle operations. The release request does not change
-//! accounting until approval/expiry (both go through [`payout_assets`]), so
-//! [`SorobanForgeEscrow::get_basket_summary`] values are unaffected while a
-//! request is outstanding.
-//!
-//! ## Basket settlement summaries (issue #729)
-//!
-//! [`SorobanForgeEscrow::get_basket_summary`] returns a read-only
-//! [`BasketSettlementSummary`]: per-component entries plus disjoint totals
-//! (`held + released + refunded == total_amount`). It rejects corrupt or
-//! missing component data ([`ForgeError::InvalidInput`]) and never mutates
-//! storage or extends any entry's TTL.
+//! * Each amount must be `> 0`, the count must be between 1 and
+//!   [`MAX_MILESTONES`] (20), and the total must not overflow `i128`.
+//! * `approve_milestone(escrow_id, index)` is **buyer**-authorized and pays
+//!   exactly `amounts[index]` to the seller, but only for the next unpaid
+//!   milestone: approving out of order, twice, or past the end is
+//!   `InvalidInput`. The final approval completes the escrow.
+//! * The seller is paid only by schedule: `release`, `release_partial` and
+//!   `request_release` return `InvalidInput` for a milestone escrow, so no
+//!   ad-hoc amount can skip or split a milestone.
+//! * A dispute freezes the unpaid milestones. `resolve`, `resolve_split`,
+//!   `refund` and `refund_expired` already settle only the remaining balance,
+//!   which for a milestone escrow is exactly the unpaid remainder; milestones
+//!   already paid are never clawed back.
+//! * Conservation: `paid + refunded + held == sum(amounts)` at every step.
 //!
 //! ## Multi-asset baskets
 //!
@@ -215,8 +172,9 @@
 //!
 //! On `deposit`, the token contract moves `amount` from the buyer to this
 //! contract's own address. From that moment the funds are inside the
-//! contract and can only leave via `release` / `release_partial` (to
-//! seller), `refund` (to buyer), or `resolve` (either, by arbiter decision).
+//! contract and can only leave via a release (to seller: `release`,
+//! `release_partial`, `approve_release` or `execute_release`), a refund (to
+//! buyer), or `resolve` (either, by arbiter decision).
 //! There is no admin key and no other exit.
 //!
 //! ## Ordering discipline (load-bearing)
@@ -239,16 +197,21 @@
 //!   on every standard signing path during the testnet demo).
 //! - `deposit` — buyer authorizes; their authorization covers the nested
 //!   token pull.
-//! - `release` — seller authorizes, confirming delivery. The buyer
-//!   authorizing their own payout would make this a confirmation flow,
-//!   not escrow.
-//! - `release_partial` — **seller authorizes**, same rationale as `release`.
-//!   Invalid requests (zero/negative amount, amount > remaining, non-Funded
-//!   status) return `InvalidInput` without modifying storage.
+//! - `request_release` / `request_release_basket` — **seller** authorizes:
+//!   asks to be paid, starting the review window.
+//! - `approve_release` — **buyer** authorizes: pays a pending request now.
+//! - `execute_release` — permissionless once the review window has ended.
+//! - `release` / `release_partial` (and the basket forms) — **buyer**
+//!   authorizes: the paying party pays directly. Until this version these were
+//!   seller-authorized, which let a seller pay themselves before the buyer
+//!   could dispute. Invalid requests (zero/negative amount, amount >
+//!   remaining, non-Funded status) return `InvalidInput` without modifying
+//!   storage.
 //! - `refund` — seller before the deadline; buyer may reclaim after the
-//!   deadline.
+//!   deadline, unless a release request is pending (`ReleasePending`).
 //! - `refund_expired` — permissionless after the deadline; pays the buyer
-//!   and cannot settle a disputed escrow.
+//!   the **remaining** balance, cannot settle a disputed escrow, and is
+//!   blocked by a pending release request.
 //! - `dispute` — the **claimant** (buyer or seller) is passed explicitly
 //!   and must be one of the two parties; their `require_auth` proves the
 //!   claim. Soroban has no "auth by A-or-B" primitive, so an explicit
@@ -256,6 +219,10 @@
 //!   authorization.
 //! - `resolve` — arbiter only; the decision is final.
 //! - `cancel` — buyer, while `Pending`.
+//! - `extend_deadline` / `extend_basket_deadline` — **buyer** authorizes,
+//!   while `Funded`: moves the deadline later (`created_at + new_timeout`),
+//!   even after the current deadline has passed. A pending release request
+//!   is left as it is.
 //!
 //! ## Storage and TTL
 //!
@@ -288,8 +255,8 @@ compile_error!(
 );
 
 use soroban_sdk::{
-    contract, contractclient, contractevent, contractimpl, contracttype, token, Address, Bytes,
-    Env, TryFromVal, Val, Vec,
+    contract, contractclient, contractevent, contractimpl, contracttype, token, Address, Env,
+    TryFromVal, Val, Vec,
 };
 
 use soroban_forge_shared_utils::{bump_entry as shared_bump_entry, ttl::TTLHelper, ForgeError};
@@ -318,20 +285,34 @@ mod ttl {
 /// duplicate-token scan performed at creation.
 const MAX_BASKET_ASSETS: u32 = 8;
 
-/// Maximum acceptance deadline allowed at creation: 10 years, expressed in
-/// Unix seconds. A deadline must be non-zero ([`ForgeError::InvalidInput`]
-/// for `Some(0)`) and, per the documented time reference (an absolute Unix
-/// timestamp), may not exceed `created_at + MAX_ACCEPTANCE_DEADLINE`.
-pub const MAX_ACCEPTANCE_DEADLINE: u64 = 10 * 365 * 24 * 3600;
+/// Maximum number of milestones one milestone escrow may schedule.
+///
+/// Each approval is one transfer and one rewrite of the schedule entry, and
+/// [`SorobanForgeEscrow::get_milestones`] returns the whole list, so the cap
+/// keeps both the stored entry and the view far inside Soroban's limits.
+pub const MAX_MILESTONES: u32 = 20;
 
-/// Maximum review window allowed on a release request: 10 years, expressed
-/// in Unix seconds. The window is a duration; the request's `expiry` is
-/// `now + review_window`.
-pub const MAX_RELEASE_WINDOW: u64 = 10 * 365 * 24 * 3600;
+/// Review window used when an escrow is created without one: 3 days.
+pub const DEFAULT_REVIEW_PERIOD: u64 = 3 * 24 * 60 * 60;
+/// Shortest review window a buyer may set: 1 minute.
+pub const MIN_REVIEW_PERIOD: u64 = 60;
+/// Longest review window a buyer may set: 30 days.
+pub const MAX_REVIEW_PERIOD: u64 = 30 * 24 * 60 * 60;
+
+/// Maximum page size allowed when paginating participant escrows.
+///
+/// Any requested limit exceeding this constant is clamped to `MAX_PARTICIPANT_PAGE_SIZE`.
+pub const MAX_PARTICIPANT_PAGE_SIZE: u32 = 100;
+
+/// Highest arbiter fee an escrow may declare: 1000 basis points (10%).
+///
+/// The fee is deducted from the disputed balance before it is divided, so the
+/// cap bounds what an arbiter can withhold from the buyer and seller while
+/// still allowing a meaningful service fee.
+pub const MAX_ARBITER_FEE_BPS: u32 = 1_000;
 
 /// Public interface for the Soroban Forge escrow contract.
 #[contractclient(name = "SorobanForgeEscrowClient")]
-#[allow(clippy::too_many_arguments)]
 pub trait SorobanForgeEscrow {
     /// Minimum TTL (in ledgers) below which a persistent entry is bumped.
     ///
@@ -346,16 +327,9 @@ pub trait SorobanForgeEscrow {
     /// creation (see the authorization model in the module docs); the
     /// seller takes no risk until funding occurs.
     ///
-    /// `acceptance_deadline` is the seller acceptance deadline for the
-    /// funded escrow (issue #728): an absolute Unix timestamp (see the
-    /// module docs). `None` keeps the legacy behavior — the deadline is the
-    /// `timeout` deadline.
-    ///
     /// # Errors
     ///
-    /// * [`ForgeError::InvalidInput`] — non-positive amount, zero timeout,
-    ///   `Some(0)` acceptance deadline, or a deadline exceeding
-    ///   [`MAX_ACCEPTANCE_DEADLINE`].
+    /// * [`ForgeError::InvalidInput`] — non-positive amount or zero timeout.
     /// * [`ForgeError::ArithmeticOverflow`] — the id counter overflowed.
     fn create_escrow(
         env: Env,
@@ -365,7 +339,6 @@ pub trait SorobanForgeEscrow {
         token: Address,
         amount: i128,
         timeout: u64,
-        acceptance_deadline: Option<u64>,
     ) -> Result<u64, ForgeError>;
 
     /// Fund the escrow, pulling `amount` of the escrow's token from the
@@ -384,8 +357,12 @@ pub trait SorobanForgeEscrow {
     ///   token, or undeployed token contract).
     fn deposit(env: Env, escrow_id: u64) -> Result<(), ForgeError>;
 
-    /// Release the full remaining balance to the seller. Requires the
-    /// seller (confirms delivery); only valid while `Funded`.
+    /// Read-only deposit preflight.
+    fn preflight_deposit(env: Env, escrow_id: u64) -> DepositPreflight;
+
+    /// Release the full remaining balance to the seller now. Requires the
+    /// **buyer**; only valid while `Funded`. A seller who wants to be paid
+    /// calls [`Self::request_release`] instead.
     ///
     /// Equivalent to calling `release_partial` with the full remaining
     /// balance, but in a single call. Backward-compatible with pre-partial-
@@ -400,8 +377,8 @@ pub trait SorobanForgeEscrow {
     ///   the payout.
     fn release(env: Env, escrow_id: u64) -> Result<(), ForgeError>;
 
-    /// Release a partial amount to the seller. Requires the seller;
-    /// only valid while `Funded`.
+    /// Release a partial amount to the seller now. Requires the **buyer**;
+    /// only valid while `Funded`. Clears any pending release request.
     ///
     /// * `amount` must be positive and must not exceed the remaining balance
     ///   (`deposited - released`). Invalid requests return `InvalidInput`
@@ -425,126 +402,53 @@ pub trait SorobanForgeEscrow {
     /// Refund the buyer.
     ///
     /// Before the deadline the seller may refund; after the deadline the
-    /// buyer may reclaim. Only valid while `Funded`. Refunds the
-    /// **remaining** balance only (i.e., `deposited - released`).
+    /// buyer may reclaim, unless the seller has a release request waiting
+    /// (then the buyer approves or disputes). Only valid while `Funded`.
+    /// Refunds the **remaining** balance only (i.e., `deposited - released`).
     ///
     /// # Errors
     ///
     /// * [`ForgeError::NotFound`] — no escrow with this id.
     /// * [`ForgeError::InvalidInput`] — escrow is not `Funded`.
     /// * [`ForgeError::Unauthorized`] — wrong party for the current phase.
+    /// * [`ForgeError::ReleasePending`] — the buyer tried to reclaim while a
+    ///   seller's release request is waiting.
     /// * [`ForgeError::TokenTransferFailed`] — the token contract rejected
     ///   the payout.
     fn refund(env: Env, escrow_id: u64) -> Result<(), ForgeError>;
 
-    /// Permissionlessly refund the escrow's remaining balance to the buyer
-    /// once the deadline has passed. Only valid while `Funded`; a disputed
-    /// escrow stays frozen. The existing party-authorized `refund` path is
-    /// unchanged.
-    ///
-    /// **Boundary semantics:** while the escrow has an acceptance deadline
-    /// (issue #728), the buyer may reclaim at or after that deadline
-    /// (`now >= acceptance_deadline`); while the deadline is in the future,
-    /// this returns [`ForgeError::DeadlineReached`]. Without an acceptance
-    /// deadline the legacy rule applies: refund is allowed only when
-    /// `now > created_at + timeout`.
-    ///
-    /// Refunds the **remaining** balance (`amount - released`); the transfer
-    /// precedes the state write, so a failed payout leaves the escrow
-    /// `Funded`. Cannot run twice: after it, the escrow is `Refunded` and a
-    /// second call fails with [`ForgeError::InvalidInput`].
+    /// Permissionlessly refund the remaining balance to the buyer strictly
+    /// after its deadline. Only valid while `Funded`; a disputed escrow stays
+    /// frozen, and a pending release request blocks it (`ReleasePending`).
     ///
     /// # Errors
     ///
-    /// * [`ForgeError::NotFound`] — no escrow of either kind with this id.
-    /// * [`ForgeError::InvalidInput`] — the escrow is not `Funded`.
-    /// * [`ForgeError::DeadlineReached`] — the deadline has not passed yet.
+    /// * [`ForgeError::NotFound`] — no escrow with this id.
+    /// * [`ForgeError::InvalidInput`] — escrow is not `Funded`.
+    /// * [`ForgeError::DeadlineReached`] — the deadline has not passed yet,
+    ///   including the exact deadline timestamp.
     /// * [`ForgeError::ArithmeticOverflow`] — computing the deadline overflowed.
     /// * [`ForgeError::TokenTransferFailed`] — the token contract rejected
     ///   the payout.
     fn refund_expired(env: Env, escrow_id: u64) -> Result<(), ForgeError>;
-
-    /// Open a review window on a funded escrow: the buyer requests that the
-    /// escrow be released to the seller within [`MAX_RELEASE_WINDOW`] seconds
-    /// (issue #726). Only valid while `Funded`; the buyer authorizes.
-    ///
-    /// Creates a [`ReleaseRequest`] at [`DataKey::ReleaseRequest`] with
-    /// `state = Pending`, `expiry = now + review_window`, and emits
-    /// `ReleaseRequestCreated`. A request that already exists with a
-    /// `Pending`/`Approved` state is rejected — repeated requests cannot
-    /// create competing settlements.
-    ///
-    /// # Errors
-    ///
-    /// * [`ForgeError::NotFound`] — no escrow with this id.
-    /// * [`ForgeError::InvalidInput`] — escrow is not `Funded`, or
-    ///   `review_window == 0` or `review_window > MAX_RELEASE_WINDOW`, or a
-    ///   non-expired request already exists.
-    fn request_release(env: Env, escrow_id: u64, review_window: u64) -> Result<(), ForgeError>;
-
-    /// Approve a pending release request: the buyer confirms the release of
-    /// the **remaining** balance to the seller (issue #726). Only the buyer
-    /// may approve; the escrow must be `Funded`, the request `Pending`, and
-    /// `now < expiry` — approval of an expired request is rejected. The
-    /// payout goes through the standard release accounting, so the escrow
-    /// transitions to `Completed`; emits `ReleaseRequestApproved` and marks
-    /// the request `Approved`. Repeated approvals fail: the request is no
-    /// longer `Pending`.
-    ///
-    /// Transfer-before-state: the seller payout precedes every state write.
-    ///
-    /// # Errors
-    ///
-    /// * [`ForgeError::NotFound`] — no escrow with this id.
-    /// * [`ForgeError::InvalidInput`] — no pending request, the request is
-    ///   expired, the escrow is not `Funded`, or the caller is not the buyer.
-    /// * [`ForgeError::TokenTransferFailed`] — the token contract rejected
-    ///   the payout.
-    fn approve_release_request(env: Env, escrow_id: u64) -> Result<(), ForgeError>;
-
-    /// Settle an expired, still-pending release request: the buyer is
-    /// refunded the **still-held** balance (the amount not yet released to
-    /// the seller) and the escrow transitions to `Refunded` (issue #726).
-    /// The transfer precedes the state write, so a failed payout leaves
-    /// everything intact. Emits `ReleaseRequestExpired` and marks the
-    /// request `Expired`. Repeated attempts fail on the terminal status.
-    ///
-    /// # Errors
-    ///
-    /// * [`ForgeError::NotFound`] — no escrow with this id.
-    /// * [`ForgeError::InvalidInput`] — no pending request, the request has
-    ///   not expired yet (`now < expiry`), or the escrow is not `Funded`.
-    /// * [`ForgeError::TokenTransferFailed`] — the token contract rejected
-    ///   the payout.
-    fn expire_release_request(env: Env, escrow_id: u64) -> Result<(), ForgeError>;
 
     /// Raise a dispute. `claimant` must be the buyer or the seller and
     /// must authorize the call; only valid while `Funded`. Freezes the
     /// escrow until the arbiter resolves it. Only the **remaining** balance
     /// is at stake.
     ///
-    /// `evidence_commitment` is an optional hash commitment over the
-    /// dispute evidence (issue #727): `Some(v)` stores `v` on the escrow
-    /// record and in the dispute event; `None` stores nothing. A `Some`
-    /// value that is empty is rejected. The commitment is preserved through
-    /// resolution.
-    ///
     /// # Errors
     ///
     /// * [`ForgeError::NotFound`] — no escrow with this id.
-    /// * [`ForgeError::InvalidInput`] — escrow is not `Funded`, the claimant
-    ///   is neither buyer nor seller, or the evidence commitment is empty.
+    /// * [`ForgeError::InvalidInput`] — escrow is not `Funded`, or the
+    ///   claimant is neither buyer nor seller.
     /// * [`ForgeError::Unauthorized`] — the claimant did not authorize.
-    fn dispute(
-        env: Env,
-        escrow_id: u64,
-        claimant: Address,
-        evidence_commitment: Option<Bytes>,
-    ) -> Result<(), ForgeError>;
+    fn dispute(env: Env, escrow_id: u64, claimant: Address) -> Result<(), ForgeError>;
 
     /// Resolve a dispute. Requires the arbiter; only valid while
-    /// `Disputed`. Pays the **remaining** balance to the seller (`true`)
-    /// or back to the buyer (`false`). The decision is final.
+    /// `Disputed`. Deducts the escrow's arbiter fee from the **remaining**
+    /// balance and pays the rest to the seller (`true`) or back to the buyer
+    /// (`false`). The decision is final.
     ///
     /// # Errors
     ///
@@ -559,11 +463,110 @@ pub trait SorobanForgeEscrow {
     ///
     /// Requires the arbiter; only valid while `Disputed` and only for
     /// `seller_bps <= 10_000`. The seller share is computed as
-    /// `amount * seller_bps / 10_000`, with the remainder retained by the
-    /// buyer. The split is final and settles both transfers atomically.
+    /// `distributable * seller_bps / 10_000`, where `distributable` is the
+    /// remaining balance minus the arbiter fee, with the remainder retained by
+    /// the buyer. The split is final and settles all transfers atomically.
     fn resolve_split(env: Env, escrow_id: u64, seller_bps: u32) -> Result<(), ForgeError>;
 
-    /// Cancel a `Pending` escrow before it is funded. Requires the buyer.
+    /// Create an escrow with its own review window (seconds the buyer has to
+    /// dispute after the seller requests release). [`Self::create_escrow`]
+    /// uses [`DEFAULT_REVIEW_PERIOD`].
+    ///
+    /// # Errors
+    ///
+    /// * [`ForgeError::InvalidInput`] — as [`Self::create_escrow`], or
+    ///   `review_period` outside [`MIN_REVIEW_PERIOD`]..=[`MAX_REVIEW_PERIOD`].
+    #[allow(clippy::too_many_arguments)]
+    fn create_escrow_with_review(
+        env: Env,
+        buyer: Address,
+        seller: Address,
+        arbiter: Address,
+        token: Address,
+        amount: i128,
+        timeout: u64,
+        review_period: u64,
+    ) -> Result<u64, ForgeError>;
+
+    /// Create an escrow with an arbiter service fee, in basis points of the
+    /// disputed remaining balance. Capped at [`MAX_ARBITER_FEE_BPS`]; `0` is
+    /// equivalent to [`Self::create_escrow`].
+    ///
+    /// The fee is deducted on [`Self::resolve`] / [`Self::resolve_split`] and
+    /// paid to the arbiter; the awardee receives exactly the remainder.
+    ///
+    /// # Errors
+    ///
+    /// * [`ForgeError::InvalidInput`] — as [`Self::create_escrow`], or
+    ///   `arbiter_fee_bps` above [`MAX_ARBITER_FEE_BPS`].
+    #[allow(clippy::too_many_arguments)]
+    fn create_escrow_with_arbiter_fee(
+        env: Env,
+        buyer: Address,
+        seller: Address,
+        arbiter: Address,
+        token: Address,
+        amount: i128,
+        timeout: u64,
+        arbiter_fee_bps: u32,
+    ) -> Result<u64, ForgeError>;
+
+    /// Seller asks to be paid `amount` (all or part of the remaining
+    /// balance). Starts the review window and returns when it ends. Nothing
+    /// is paid yet.
+    ///
+    /// # Errors
+    ///
+    /// * [`ForgeError::NotFound`] — no single-token escrow with this id.
+    /// * [`ForgeError::InvalidInput`] — not `Funded`, or `amount` is not
+    ///   positive or exceeds the remaining balance.
+    /// * [`ForgeError::ReleasePending`] — a request is already waiting.
+    /// * [`ForgeError::DeadlineReached`] — the escrow's deadline has passed.
+    fn request_release(env: Env, escrow_id: u64, amount: i128) -> Result<u64, ForgeError>;
+
+    /// Seller asks to be paid every leg of a basket. Same rules as
+    /// [`Self::request_release`].
+    fn request_release_basket(env: Env, escrow_id: u64) -> Result<u64, ForgeError>;
+
+    /// Buyer approves the pending request; the seller is paid immediately.
+    ///
+    /// # Errors
+    ///
+    /// * [`ForgeError::NotFound`] — no pending request.
+    /// * [`ForgeError::TokenTransferFailed`] — the token rejected the payout.
+    fn approve_release(env: Env, escrow_id: u64) -> Result<(), ForgeError>;
+
+    /// Pay a request whose review window ended without a dispute. Anyone may
+    /// call it.
+    ///
+    /// # Errors
+    ///
+    /// * [`ForgeError::NotFound`] — no pending request (none was made, or a
+    ///   dispute, refund or direct release cleared it).
+    /// * [`ForgeError::DeadlineReached`] — the review window has not ended.
+    /// * [`ForgeError::TokenTransferFailed`] — the token rejected the payout.
+    fn execute_release(env: Env, escrow_id: u64) -> Result<(), ForgeError>;
+
+    /// The pending release request, if any.
+    fn get_release_request(env: Env, escrow_id: u64) -> Option<ReleaseRequest>;
+
+    /// The escrow's review window in seconds.
+    fn review_period(env: Env, escrow_id: u64) -> u64;
+
+    /// The arbiter fee of a single-token escrow, in basis points. `0` when the
+    /// escrow was created without a fee.
+    fn get_arbiter_fee_bps(env: Env, escrow_id: u64) -> u32;
+
+    /// Read-only summary of every caller-facing action on a single-token escrow.
+    ///
+    /// The summary is keyed by the supplied caller and never authorizes or
+    /// mutates storage. Unknown ids return [`ForgeError::NotFound`].
+    fn get_action_summary(
+        env: Env,
+        escrow_id: u64,
+        caller: Address,
+    ) -> Result<EscrowActionSummary, ForgeError>;
+
     /// Cancel a `Pending` escrow before it is funded. Requires the buyer and
     /// removes its id from each distinct party's participant index.
     ///
@@ -572,6 +575,53 @@ pub trait SorobanForgeEscrow {
     /// * [`ForgeError::NotFound`] — no escrow with this id.
     /// * [`ForgeError::InvalidInput`] — escrow is not `Pending`.
     fn cancel(env: Env, escrow_id: u64) -> Result<(), ForgeError>;
+
+    // -------------------------------------------------------------------
+    // Milestone schedules
+    // -------------------------------------------------------------------
+
+    /// Create a single-token escrow whose seller is paid by a fixed, ordered
+    /// milestone schedule, and return its stable id.
+    ///
+    /// The escrow amount is the sum of `amounts`. Buyer-authorized only, like
+    /// [`Self::create_escrow`]; validation runs before authorization.
+    ///
+    /// # Errors
+    ///
+    /// * [`ForgeError::InvalidInput`] — zero timeout, no milestones, more than
+    ///   [`MAX_MILESTONES`], or a non-positive milestone amount.
+    /// * [`ForgeError::ArithmeticOverflow`] — the milestone total overflows
+    ///   `i128`, or the id counter overflowed.
+    fn create_milestone_escrow(
+        env: Env,
+        buyer: Address,
+        seller: Address,
+        arbiter: Address,
+        token: Address,
+        amounts: Vec<i128>,
+        timeout: u64,
+    ) -> Result<u64, ForgeError>;
+
+    /// Buyer approves milestone `index` and the seller is paid exactly that
+    /// milestone's amount. Only the next unpaid milestone may be approved, and
+    /// only while the escrow is `Funded`; the last approval completes it.
+    /// Emits `MilestoneReleased`.
+    ///
+    /// # Errors
+    ///
+    /// * [`ForgeError::NotFound`] — no milestone escrow with this id.
+    /// * [`ForgeError::InvalidInput`] — not `Funded` (pending, disputed or
+    ///   settled), or `index` is not the next unpaid milestone.
+    /// * [`ForgeError::TokenTransferFailed`] — the token rejected the payout.
+    fn approve_milestone(env: Env, escrow_id: u64, index: u32) -> Result<(), ForgeError>;
+
+    /// Every milestone of a milestone escrow, in order, with its amount and
+    /// status.
+    ///
+    /// # Errors
+    ///
+    /// * [`ForgeError::NotFound`] — no milestone escrow with this id.
+    fn get_milestones(env: Env, escrow_id: u64) -> Result<Vec<Milestone>, ForgeError>;
 
     // -------------------------------------------------------------------
     // Multi-asset baskets
@@ -592,18 +642,10 @@ pub trait SorobanForgeEscrow {
     /// (duplicates are rejected, not merged — see the module docs). Validation
     /// runs before authorization.
     ///
-    /// `acceptance_deadline` carries the same meaning as
-    /// [`Self::create_escrow`]'s: the seller acceptance deadline of the
-    /// funded basket (issue #728). It is surfaced in
-    /// [`Self::get_basket_summary`] and enforced on the basket's deadline
-    /// refund path.
-    ///
     /// # Errors
     ///
     /// * [`ForgeError::InvalidInput`] — zero timeout, an empty or oversized
-    ///   basket, a non-positive leg amount, a repeated token, a `Some(0)`
-    ///   acceptance deadline, or a deadline exceeding
-    ///   [`MAX_ACCEPTANCE_DEADLINE`].
+    ///   basket, a non-positive leg amount, or a repeated token.
     /// * [`ForgeError::ArithmeticOverflow`] — the id counter overflowed.
     fn create_basket(
         env: Env,
@@ -612,7 +654,6 @@ pub trait SorobanForgeEscrow {
         arbiter: Address,
         assets: Vec<EscrowAsset>,
         timeout: u64,
-        acceptance_deadline: Option<u64>,
     ) -> Result<u64, ForgeError>;
 
     /// Fund the basket, pulling **every** leg from the buyer into this
@@ -631,8 +672,9 @@ pub trait SorobanForgeEscrow {
     ///   was pulled.
     fn deposit_basket(env: Env, escrow_id: u64) -> Result<(), ForgeError>;
 
-    /// Release every leg's remaining balance to the seller. Requires the
-    /// seller; only valid while `Funded`.
+    /// Release every leg's remaining balance to the seller now. Requires the
+    /// **buyer**; only valid while `Funded`. Sellers use
+    /// [`Self::request_release_basket`].
     ///
     /// # Errors
     ///
@@ -642,8 +684,8 @@ pub trait SorobanForgeEscrow {
     ///   paid.
     fn release_basket(env: Env, escrow_id: u64) -> Result<(), ForgeError>;
 
-    /// Release `amount` of a single leg to the seller. Requires the seller;
-    /// only valid while `Funded`.
+    /// Release `amount` of a single leg to the seller now. Requires the
+    /// **buyer**; only valid while `Funded`.
     ///
     /// The per-leg generalization of [`Self::release_partial`]: the same
     /// accounting, applied to one named leg. The basket transitions to
@@ -681,24 +723,13 @@ pub trait SorobanForgeEscrow {
     /// and must authorize the call; only valid while `Funded`. Freezes **all**
     /// legs until the arbiter resolves.
     ///
-    /// `evidence_commitment` is the basket-side form of the issue #727
-    /// tamper-evident evidence commitment: a `Some` value is stored on the
-    /// basket record and emitted in the basket dispute event; a `Some`
-    /// value that is empty is rejected; `None` stores nothing.
-    ///
     /// # Errors
     ///
     /// * [`ForgeError::NotFound`] — no basket with this id.
-    /// * [`ForgeError::InvalidInput`] — the basket is not `Funded`, the
-    ///   claimant is neither buyer nor seller, or the evidence commitment is
-    ///   empty.
+    /// * [`ForgeError::InvalidInput`] — the basket is not `Funded`, or the
+    ///   claimant is neither buyer nor seller.
     /// * [`ForgeError::Unauthorized`] — the claimant did not authorize.
-    fn dispute_basket(
-        env: Env,
-        escrow_id: u64,
-        claimant: Address,
-        evidence_commitment: Option<Bytes>,
-    ) -> Result<(), ForgeError>;
+    fn dispute_basket(env: Env, escrow_id: u64, claimant: Address) -> Result<(), ForgeError>;
 
     /// Resolve a basket dispute. Requires the arbiter; only valid while
     /// `Disputed`. Pays every leg's remaining balance to the seller (`true`)
@@ -723,6 +754,42 @@ pub trait SorobanForgeEscrow {
     /// * [`ForgeError::InvalidInput`] — the basket is not `Pending`.
     fn cancel_basket(env: Env, escrow_id: u64) -> Result<(), ForgeError>;
 
+    // -------------------------------------------------------------------
+    // Deadline extension
+    // -------------------------------------------------------------------
+
+    /// Replace the arbiter in Pending or Funded with buyer and seller authorization.
+    fn replace_arbiter(env: Env, escrow_id: u64, new_arbiter: Address) -> Result<(), ForgeError>;
+
+    /// Replace the arbiter in Pending or Funded with buyer and seller authorization.
+    fn replace_basket_arbiter(
+        env: Env,
+        escrow_id: u64,
+        new_arbiter: Address,
+    ) -> Result<(), ForgeError>;
+
+    /// Move a funded single-token escrow's deadline later by replacing its
+    /// `timeout`: the deadline becomes `created_at + new_timeout`. Requires
+    /// the **buyer**; only valid while `Funded`.
+    ///
+    /// Allowed after the current deadline has passed, so a buyer can re-open
+    /// a late delivery as long as they have not refunded. A pending release
+    /// request is left untouched. Emits `DeadlineExtended`.
+    ///
+    /// # Errors
+    ///
+    /// * [`ForgeError::NotFound`] — no single-token escrow with this id.
+    /// * [`ForgeError::InvalidInput`] — not `Funded`, or `new_timeout` does
+    ///   not exceed the current `timeout`.
+    /// * [`ForgeError::ArithmeticOverflow`] — `created_at + new_timeout`
+    ///   overflows.
+    fn extend_deadline(env: Env, escrow_id: u64, new_timeout: u64) -> Result<(), ForgeError>;
+
+    /// Basket form of [`Self::extend_deadline`]. Same rules and errors;
+    /// `NotFound` when no basket has this id.
+    fn extend_basket_deadline(env: Env, escrow_id: u64, new_timeout: u64)
+        -> Result<(), ForgeError>;
+
     /// Read the full basket record, including per-leg `released` accounting.
     ///
     /// # Errors
@@ -733,25 +800,16 @@ pub trait SorobanForgeEscrow {
     ///   single-token one. [`Self::get_status`] covers either kind.
     fn get_basket(env: Env, escrow_id: u64) -> Result<BasketEscrowData, ForgeError>;
 
-    /// Read the read-only settlement summary of a basket (issue #729):
-    /// per-component entries plus the totals for every basket component.
+    /// Read-only summary of every caller-facing action on a basket escrow.
     ///
-    /// The totals are disjoint — `held + released + refunded == total_amount`
-    /// — and are derived directly from the basket's component state, so a
-    /// released value is never also counted as refunded. A `Refunded`
-    /// basket reports `refunded = total_amount` (its legs' `released` fields
-    /// are the payout loop's artifacts) rather than double-counting it as
-    /// released.
-    ///
-    /// Read-only: no storage is written and no entry's TTL is extended.
-    ///
-    /// # Errors
-    ///
-    /// * [`ForgeError::NotFound`] — no basket with this id.
-    /// * [`ForgeError::InvalidInput`] — a component leg is corrupt or
-    ///   missing (negative amount, negative `released`, or `released >
-    ///   amount`).
-    fn get_basket_summary(env: Env, escrow_id: u64) -> Result<BasketSettlementSummary, ForgeError>;
+    /// Basket action names are the basket counterparts of the single-token
+    /// actions in [`Self::get_action_summary`]. Unknown ids return
+    /// [`ForgeError::NotFound`].
+    fn get_basket_action_summary(
+        env: Env,
+        escrow_id: u64,
+        caller: Address,
+    ) -> Result<EscrowActionSummary, ForgeError>;
 
     /// Read the current lifecycle status of **either** record kind.
     ///
@@ -783,7 +841,8 @@ pub trait SorobanForgeEscrow {
     /// escrows" views without an off-chain indexer.
     ///
     /// Pagination is a live offset/limit scheme. `cursor` is the offset in
-    /// the current index when this call runs and `limit` caps the page size.
+    /// the current index when this call runs and `limit` caps the page size
+    /// (clamped to [`MAX_PARTICIPANT_PAGE_SIZE`]).
     /// The returned [`ParticipantEscrowsPage::next_cursor`] continues from
     /// that offset; `None` means the current list is exhausted. A `limit` of
     /// `0` returns an empty page with no next cursor. If cancellation removes
@@ -855,14 +914,10 @@ pub enum EscrowStatus {
 ///
 /// ## Storage compatibility
 ///
-/// Records written by contract versions prior to the acceptance-deadline
-/// and evidence-commitment features (#728/#727) do not contain
-/// `acceptance_deadline` or `evidence_commitment` — not even in their older
-/// `released`-only (schema V2) shape. They are loaded via a backward-compat
-/// decode chain: current `EscrowData` → [`EscrowDataV2`] (10 fields, the
-/// pre-deadline/evidence shape) → [`EscrowDataV1`] (9 fields, pre-`released`).
-/// New records are written as `EscrowData`; the upgrade is lazy on first
-/// read, exactly like the older V1→`EscrowData` conversion.
+/// Records written by contract versions prior to the partial-release feature
+/// do not contain a `released` field. They are loaded via a backward-compat
+/// decode path that defaults `released` to `0` (see `load_escrow` internals
+/// and the module-level storage compatibility note).
 #[contracttype]
 #[derive(Clone, Debug)]
 pub struct EscrowData {
@@ -883,15 +938,6 @@ pub struct EscrowData {
     /// Cumulative amount already transferred to the seller via
     /// `release_partial`. `0` until the first partial release.
     pub released: i128,
-    /// Absolute Unix timestamp (seconds) of the seller acceptance deadline
-    /// (#728). At `now >= deadline` the buyer may recover via
-    /// [`SorobanForgeEscrow::refund_expired`]. `None` — no acceptance
-    /// deadline: the legacy `timeout` deadline rules apply.
-    pub acceptance_deadline: Option<u64>,
-    /// Tamper-evident hash commitment over the dispute evidence (#727).
-    /// Set by [`SorobanForgeEscrow::dispute`]; preserved through dispute
-    /// resolution. `None` — no commitment was supplied at dispute time.
-    pub evidence_commitment: Option<Bytes>,
     /// Seconds after `created_at` at which the buyer may self-refund.
     pub timeout: u64,
     /// Current lifecycle state.
@@ -909,57 +955,6 @@ impl EscrowData {
     }
 }
 
-/// Pre-acceptance-deadline escrow record shape (schema V2).
-///
-/// The exact 10-field struct that existed before the acceptance-deadline
-/// and evidence-commitment features (#728/#727). Used **only** by
-/// [`load_escrow`] for backward-compatible decoding of records written by
-/// contract versions that have `released` but not the newer fields; new
-/// code never writes this type — it is a read-only migration aid.
-#[contracttype]
-#[derive(Clone, Debug)]
-pub struct EscrowDataV2 {
-    /// Matches `EscrowData::escrow_id`.
-    pub escrow_id: u64,
-    /// Matches `EscrowData::buyer`.
-    pub buyer: Address,
-    /// Matches `EscrowData::seller`.
-    pub seller: Address,
-    /// Matches `EscrowData::arbiter`.
-    pub arbiter: Address,
-    /// Matches `EscrowData::token`.
-    pub token: Address,
-    /// Matches `EscrowData::amount`.
-    pub amount: i128,
-    /// Matches `EscrowData::released`.
-    pub released: i128,
-    /// Matches `EscrowData::timeout`.
-    pub timeout: u64,
-    /// Matches `EscrowData::status`.
-    pub status: EscrowStatus,
-    /// Matches `EscrowData::created_at`.
-    pub created_at: u64,
-}
-
-impl From<EscrowDataV2> for EscrowData {
-    fn from(v2: EscrowDataV2) -> Self {
-        EscrowData {
-            escrow_id: v2.escrow_id,
-            buyer: v2.buyer,
-            seller: v2.seller,
-            arbiter: v2.arbiter,
-            token: v2.token,
-            amount: v2.amount,
-            released: v2.released,
-            acceptance_deadline: None,
-            evidence_commitment: None,
-            timeout: v2.timeout,
-            status: v2.status,
-            created_at: v2.created_at,
-        }
-    }
-}
-
 /// Pre-partial-release escrow record shape (schema V1).
 ///
 /// Used **only** by [`load_escrow`] for backward-compatible decoding of
@@ -970,10 +965,9 @@ impl From<EscrowDataV2> for EscrowData {
 /// Soroban `#[contracttype]` structs are XDR symbol-keyed maps. The host
 /// rejects deserialization when the map's entry count differs from the
 /// struct's field count. Old records have 9 fields (no `released`), so they
-/// fail to decode as the current `EscrowData`; they fall further back to
-/// `EscrowDataV1`, then upgrade with `released = 0` and the newer fields
-/// defaulting to `None`. The upgrade chain is current →
-/// [`EscrowDataV2`] → this V1.
+/// fail to decode as the 10-field `EscrowData`. `load_escrow` catches that
+/// failure and retries as `EscrowDataV1`, then upgrades to `EscrowData` with
+/// `released = 0`.
 #[contracttype]
 #[derive(Clone, Debug)]
 pub struct EscrowDataV1 {
@@ -1007,8 +1001,6 @@ impl From<EscrowDataV1> for EscrowData {
             token: v1.token,
             amount: v1.amount,
             released: 0,
-            acceptance_deadline: None,
-            evidence_commitment: None,
             timeout: v1.timeout,
             status: v1.status,
             created_at: v1.created_at,
@@ -1067,14 +1059,6 @@ pub struct BasketEscrowData {
     /// The basket: one leg per token, in the order the buyer declared. No two
     /// legs name the same token.
     pub assets: Vec<EscrowAsset>,
-    /// Absolute Unix timestamp (seconds) of the seller acceptance deadline
-    /// (#728). At `now >= deadline` the buyer may recover via the basket
-    /// deadline refund path. `None` — no acceptance deadline.
-    pub acceptance_deadline: Option<u64>,
-    /// Tamper-evident hash commitment over dispute evidence (#727). Stored
-    /// on the basket record by `dispute_basket`; preserved through
-    /// resolution. `None` — no commitment was supplied.
-    pub evidence_commitment: Option<Bytes>,
     /// Seconds after `created_at` at which the buyer may self-refund.
     pub timeout: u64,
     /// Current lifecycle state. Identical semantics to [`EscrowStatus`].
@@ -1092,86 +1076,130 @@ impl BasketEscrowData {
     }
 }
 
-/// Settlement view of one basket component leg (issue #729).
+/// A seller's pending request to be paid, waiting out the review window.
 ///
-/// The three totals are disjoint — `held + released + refunded == amount` —
-/// and are derived from the leg itself (`remaining()`, `released`, `amount`).
-/// On a `Refunded` basket the whole leg's value is reported as `refunded`
-/// (`amount`) and both `released` and `held` are zero: the legs' `released`
-/// fields are the payout loop's artifacts, so reporting them as released too
-/// would double-count the value that came back to the buyer.
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct BasketComponentSummary {
-    /// The leg's token.
-    pub token: Address,
-    /// The leg's escrowed amount (never changes after creation).
-    pub amount: i128,
-    /// The leg's cumulative amount paid to the seller (`released`).
-    pub released: i128,
-    /// The leg's balance currently in custody (`amount - released`).
-    pub held: i128,
-    /// The leg's value returned to the buyer (zero unless the basket is
-    /// `Refunded`).
-    pub refunded: i128,
-}
-
-/// Read-only settlement summary of a basket (issue #729).
-///
-/// `held + released + refunded == total_amount`: the value a basket ever
-/// escrowed partitions exactly between the balance in custody, the amount
-/// already paid to the seller, and the amount returned to the buyer. A
-/// released value is never also counted as refunded and vice versa.
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct BasketSettlementSummary {
-    /// The basket's id.
-    pub escrow_id: u64,
-    /// The basket's current lifecycle status.
-    pub status: EscrowStatus,
-    /// The basket's acceptance deadline, if it has one (#728).
-    pub acceptance_deadline: Option<u64>,
-    /// Total value ever escrowed: `sum(leg.amount)` across components.
-    pub total_amount: i128,
-    /// Value in custody: `sum(leg.remaining())` across components (zero when
-    /// the basket is `Refunded`, since the payout path zeroes every leg's
-    /// balance).
-    pub held: i128,
-    /// Value already paid to the seller: `sum(leg.released)` across
-    /// components (reported as zero when the basket is `Refunded`).
-    pub released: i128,
-    /// Value returned to the buyer: `total_amount` when the basket is
-    /// `Refunded`, else zero.
-    pub refunded: i128,
-    /// One entry per basket component, in the basket's leg order.
-    pub components: Vec<BasketComponentSummary>,
-}
-
-/// A buyer-initiated review-window release request (issue #726).
-///
-/// Stored at [`DataKey::ReleaseRequest`]; its lifecycle is `Pending` on
-/// creation → `Approved` on buyer approval → `Expired` on settlement of the
-/// expiry path.
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ReleaseRequestState {
-    /// The request is live: the review window is open, no settlement yet.
-    Pending,
-    /// The buyer approved the request; the seller payout already ran.
-    Approved,
-    /// The request expired without approval; the buyer was refunded the
-    /// still-held amount.
-    Expired,
-}
-
-/// A review-window release request on a funded escrow (issue #726).
+/// Stored under [`DataKey::ReleaseRequest`], separate from the escrow record,
+/// so the stored shape of [`EscrowData`] and [`BasketEscrowData`] (and every
+/// event carrying them) is unchanged.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReleaseRequest {
-    /// Absolute Unix timestamp (seconds) at which the request expires.
-    pub expiry: u64,
-    /// Current state of the request.
-    pub state: ReleaseRequestState,
+    /// Amount requested from a single-token escrow. `0` for a basket, where a
+    /// request always covers every leg's remaining balance.
+    pub amount: i128,
+    /// When the seller asked (ledger timestamp, seconds).
+    pub requested_at: u64,
+    /// From this time anyone may execute the release, unless the buyer
+    /// disputed first (ledger timestamp, seconds).
+    pub release_at: u64,
+}
+
+/// Status of one milestone, as reported by
+/// [`SorobanForgeEscrow::get_milestones`].
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum MilestoneStatus {
+    /// Not paid yet; the buyer can approve it once every earlier milestone is
+    /// paid and the escrow is funded.
+    Unpaid,
+    /// Approved by the buyer and paid to the seller.
+    Paid,
+    /// Not paid, and frozen by an open dispute until the arbiter resolves.
+    Frozen,
+    /// Not paid by schedule: the unpaid remainder was settled by a refund,
+    /// an expiry refund or the arbiter.
+    Settled,
+    /// The escrow was cancelled before funding.
+    Cancelled,
+}
+
+/// One scheduled milestone and its status.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Milestone {
+    /// Position in the schedule, starting at `0`.
+    pub index: u32,
+    /// Amount paid to the seller when this milestone is approved.
+    pub amount: i128,
+    /// Current status.
+    pub status: MilestoneStatus,
+}
+
+/// The stored milestone plan of a milestone escrow, under
+/// [`DataKey::Milestones`]. Kept outside [`EscrowData`] so the escrow record
+/// and every event carrying it keep their existing shape.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MilestoneSchedule {
+    /// Milestone amounts in payment order. Their sum is the escrow `amount`.
+    pub amounts: Vec<i128>,
+    /// How many milestones have been paid; the next approvable index.
+    pub paid: u32,
+}
+
+/// Stable machine-readable eligibility marker or ineligibility reason.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ActionIneligibilityReason {
+    Eligible,
+    WrongRole,
+    WrongStatus,
+    BeforeDeadline,
+    AfterDeadline,
+    ReviewWindowNotEnded,
+    ReleasePending,
+    NoPendingRequest,
+    /// The escrow pays the seller only through its milestone schedule
+    /// (`approve_milestone`), so ad-hoc release paths are closed.
+    MilestoneSchedule,
+}
+
+/// The caller-facing escrow actions represented in an action summary.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum EscrowAction {
+    Deposit,
+    RequestRelease,
+    ApproveRelease,
+    ExecuteRelease,
+    Release,
+    ReleasePartial,
+    Refund,
+    RefundExpired,
+    Dispute,
+    Resolve,
+    ResolveSplit,
+    Cancel,
+    DepositBasket,
+    RequestReleaseBasket,
+    ReleaseBasket,
+    ReleasePartialBasket,
+    RefundBasket,
+    DisputeBasket,
+    ResolveBasket,
+    CancelBasket,
+}
+
+/// Eligibility of one action for the caller supplied to the summary query.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EscrowActionEligibility {
+    pub action: EscrowAction,
+    pub eligible: bool,
+    pub reason: ActionIneligibilityReason,
+}
+
+/// Read-only, caller-specific view of all actions allowed on an escrow.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EscrowActionSummary {
+    pub escrow_id: u64,
+    pub status: EscrowStatus,
+    pub deadline: u64,
+    pub has_pending_request: bool,
+    pub pending_request_amount: Option<i128>,
+    pub pending_release_at: Option<u64>,
+    pub actions: Vec<EscrowActionEligibility>,
 }
 
 /// A page of escrow ids involving a participant.
@@ -1237,15 +1265,23 @@ pub enum DataKey {
     /// Expiration ledger mirrored for an escrow record because SDK 27
     /// exposes TTL introspection to test utilities but not contract code.
     EscrowExpiration(u64),
-    /// A review-window release request for escrow `id` (issue #726).
-    ///
-    /// Separate from the escrow record itself: a request changes no
-    /// accounting until approval (seller payout) or expiry (buyer refund),
-    /// and the two settle paths each check the escrow's `Funded` status, so
-    /// no component escrow settles twice through different lifecycle
-    /// operations. Writing the request in its own entry keeps the
-    /// pre-existing `Escrow(id)` record shape untouched.
+    /// The seller's pending [`ReleaseRequest`] for escrow `u64` (either
+    /// kind). Absent when no release is waiting.
     ReleaseRequest(u64),
+    /// The review window in seconds for escrow `u64`, set at creation.
+    /// Absent for escrows created before review windows existed, which read
+    /// as [`DEFAULT_REVIEW_PERIOD`].
+    ReviewPeriod(u64),
+    /// The arbiter fee in basis points for escrow `u64`, set at creation.
+    ///
+    /// Stored outside [`EscrowData`] so the record — and every event that
+    /// carries it — keeps its existing shape, and escrows created without a
+    /// fee (including every record written before fees existed) simply read
+    /// as `0`.
+    ArbiterFee(u64),
+    /// The [`MilestoneSchedule`] of milestone escrow `u64`. Absent for every
+    /// other escrow, which is how ad-hoc release paths tell them apart.
+    Milestones(u64),
 }
 
 /// The deployable escrow contract.
@@ -1253,8 +1289,62 @@ pub enum DataKey {
 pub struct Escrow;
 
 #[contractimpl]
-#[allow(clippy::too_many_arguments)]
 impl Escrow {
+    /// Read-only deposit preflight; this function performs no storage writes.
+    pub fn preflight_deposit(env: Env, escrow_id: u64) -> DepositPreflight {
+        let escrow = match Self::load_escrow(&env, escrow_id) {
+            Ok(value) => value,
+            Err(ForgeError::NotFound) => {
+                return DepositPreflight {
+                    status: DepositPreflightStatus::UnknownEscrow,
+                    escrow_id,
+                    token: None,
+                    buyer: None,
+                    required_amount: 0,
+                    buyer_balance: None,
+                    allowance: None,
+                }
+            }
+            Err(_) => {
+                return DepositPreflight {
+                    status: DepositPreflightStatus::Unavailable,
+                    escrow_id,
+                    token: None,
+                    buyer: None,
+                    required_amount: 0,
+                    buyer_balance: None,
+                    allowance: None,
+                }
+            }
+        };
+        if escrow.status != EscrowStatus::Pending || escrow.amount <= 0 {
+            return DepositPreflight {
+                status: DepositPreflightStatus::InvalidInput,
+                escrow_id,
+                token: Some(escrow.token),
+                buyer: Some(escrow.buyer),
+                required_amount: escrow.amount,
+                buyer_balance: None,
+                allowance: None,
+            };
+        }
+        let balance = preflight::read_balance(&env, &escrow.token, &escrow.buyer);
+        let status = match balance {
+            None => DepositPreflightStatus::Unavailable,
+            Some(value) if value >= escrow.amount => DepositPreflightStatus::Sufficient,
+            Some(_) => DepositPreflightStatus::InsufficientBalance,
+        };
+        DepositPreflight {
+            status,
+            escrow_id,
+            token: Some(escrow.token),
+            buyer: Some(escrow.buyer),
+            required_amount: escrow.amount,
+            buyer_balance: balance,
+            allowance: None,
+        }
+    }
+
     // -------------------------------------------------------------------
     // Lifecycle
     // -------------------------------------------------------------------
@@ -1264,7 +1354,6 @@ impl Escrow {
     /// Only the buyer authorizes at creation. The arbiter does not
     /// authorize either: they must be able to `resolve` later even if
     /// they never participated in creation.
-    #[allow(clippy::too_many_arguments)]
     pub fn create_escrow(
         env: Env,
         buyer: Address,
@@ -1273,26 +1362,104 @@ impl Escrow {
         token: Address,
         amount: i128,
         timeout: u64,
-        acceptance_deadline: Option<u64>,
     ) -> Result<u64, ForgeError> {
+        Self::create_single(
+            &env,
+            buyer,
+            seller,
+            arbiter,
+            token,
+            amount,
+            timeout,
+            DEFAULT_REVIEW_PERIOD,
+            0,
+        )
+    }
+
+    /// Create an escrow whose arbiter earns `arbiter_fee_bps` of the disputed
+    /// balance when resolving.
+    ///
+    /// Buyer-authorized, like `create_escrow`. `arbiter_fee_bps` must not
+    /// exceed [`MAX_ARBITER_FEE_BPS`]; the fee is deducted from the remaining
+    /// balance on `resolve` and `resolve_split` and paid to the arbiter, and
+    /// the awardee receives exactly the rest. `0` is equivalent to
+    /// `create_escrow` and pays the arbiter nothing.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_escrow_with_arbiter_fee(
+        env: Env,
+        buyer: Address,
+        seller: Address,
+        arbiter: Address,
+        token: Address,
+        amount: i128,
+        timeout: u64,
+        arbiter_fee_bps: u32,
+    ) -> Result<u64, ForgeError> {
+        if arbiter_fee_bps > MAX_ARBITER_FEE_BPS {
+            return Err(ForgeError::InvalidInput);
+        }
+        Self::create_single(
+            &env,
+            buyer,
+            seller,
+            arbiter,
+            token,
+            amount,
+            timeout,
+            DEFAULT_REVIEW_PERIOD,
+            arbiter_fee_bps,
+        )
+    }
+
+    /// Create an escrow with its own review window: how long the buyer has
+    /// to dispute after the seller requests release. Buyer-authorized, like
+    /// `create_escrow`. `review_period` must be between
+    /// [`MIN_REVIEW_PERIOD`] and [`MAX_REVIEW_PERIOD`] seconds.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_escrow_with_review(
+        env: Env,
+        buyer: Address,
+        seller: Address,
+        arbiter: Address,
+        token: Address,
+        amount: i128,
+        timeout: u64,
+        review_period: u64,
+    ) -> Result<u64, ForgeError> {
+        if !(MIN_REVIEW_PERIOD..=MAX_REVIEW_PERIOD).contains(&review_period) {
+            return Err(ForgeError::InvalidInput);
+        }
+        Self::create_single(
+            &env,
+            buyer,
+            seller,
+            arbiter,
+            token,
+            amount,
+            timeout,
+            review_period,
+            0,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn create_single(
+        env: &Env,
+        buyer: Address,
+        seller: Address,
+        arbiter: Address,
+        token: Address,
+        amount: i128,
+        timeout: u64,
+        review_period: u64,
+        arbiter_fee_bps: u32,
+    ) -> Result<u64, ForgeError> {
+        let env = env.clone();
         if amount <= 0 {
             return Err(ForgeError::InvalidInput);
         }
         if timeout == 0 {
             return Err(ForgeError::InvalidInput);
-        }
-        let created_at = env.ledger().timestamp();
-        if let Some(deadline) = acceptance_deadline {
-            if deadline == 0 {
-                return Err(ForgeError::InvalidInput);
-            }
-            if deadline
-                > created_at
-                    .checked_add(MAX_ACCEPTANCE_DEADLINE)
-                    .ok_or(ForgeError::ArithmeticOverflow)?
-            {
-                return Err(ForgeError::InvalidInput);
-            }
         }
         // Buyer-only authorization: a two-signer create (buyer + seller)
         // was tried live on testnet and failed on every standard signing
@@ -1315,16 +1482,20 @@ impl Escrow {
             token,
             amount,
             released: 0,
-            acceptance_deadline,
-            evidence_commitment: None,
             timeout,
             status: EscrowStatus::Pending,
-            created_at,
+            created_at: env.ledger().timestamp(),
         };
         env.storage()
             .persistent()
             .set(&DataKey::Escrow(id), &escrow);
         bump_entry(&env, &DataKey::Escrow(id));
+        set_review_period(&env, id, review_period);
+        // Zero is the default an absent entry reads as, so the write is
+        // skipped rather than storing a redundant value.
+        if arbiter_fee_bps > 0 {
+            set_arbiter_fee_bps(&env, id, arbiter_fee_bps);
+        }
         // Index write joins the rest of the success-path writes: it runs
         // after every fallible step (validation, `require_auth`, id
         // allocation), so it cannot observe or create partial state.
@@ -1361,8 +1532,10 @@ impl Escrow {
         Ok(())
     }
 
-    /// Release the full remaining balance to the seller. Seller-authorized:
-    /// delivery confirmation by the paid party, not the paying one.
+    /// Release the full remaining balance to the seller now. Buyer-authorized:
+    /// the paying party approves payment directly. A seller who wants to be
+    /// paid uses `request_release` instead, which pays after the
+    /// review window unless the buyer disputes.
     ///
     /// Backward-compatible: behaves identically to the pre-partial-release
     /// `release` when `released == 0`. When partial releases have already
@@ -1370,9 +1543,9 @@ impl Escrow {
     /// transferred — maintaining the conservation invariant.
     pub fn release(env: Env, escrow_id: u64) -> Result<(), ForgeError> {
         let escrow = Self::load_escrow(&env, escrow_id)?;
-        escrow.seller.require_auth();
+        escrow.buyer.require_auth();
 
-        if escrow.status != EscrowStatus::Funded {
+        if escrow.status != EscrowStatus::Funded || is_milestone_escrow(&env, escrow_id) {
             return Err(ForgeError::InvalidInput);
         }
 
@@ -1389,11 +1562,14 @@ impl Escrow {
             .persistent()
             .set(&DataKey::Escrow(escrow_id), &completed);
         bump_entry(&env, &DataKey::Escrow(escrow_id));
+        clear_request(&env, escrow_id);
         events::released(&env, &completed);
         Ok(())
     }
 
-    /// Release a partial `amount` to the seller. Seller-authorized.
+    /// Release a partial `amount` to the seller now. Buyer-authorized, like
+    /// `release`; sellers use `request_release`. Clears any
+    /// pending release request (the seller may request again).
     ///
     /// Only valid while `Funded`. `amount` must be positive and must not
     /// exceed the remaining balance. When `amount == remaining`, the escrow
@@ -1403,10 +1579,11 @@ impl Escrow {
     /// before any storage write, so a failed transfer leaves no partial state.
     pub fn release_partial(env: Env, escrow_id: u64, amount: i128) -> Result<(), ForgeError> {
         let escrow = Self::load_escrow(&env, escrow_id)?;
-        escrow.seller.require_auth();
+        escrow.buyer.require_auth();
 
-        // All validation before any state change or transfer.
-        if escrow.status != EscrowStatus::Funded {
+        // All validation before any state change or transfer. A milestone
+        // escrow pays only by schedule, never an ad-hoc amount.
+        if escrow.status != EscrowStatus::Funded || is_milestone_escrow(&env, escrow_id) {
             return Err(ForgeError::InvalidInput);
         }
         if amount <= 0 {
@@ -1438,6 +1615,7 @@ impl Escrow {
             .persistent()
             .set(&DataKey::Escrow(escrow_id), &updated);
         bump_entry(&env, &DataKey::Escrow(escrow_id));
+        clear_request(&env, escrow_id);
         events::partially_released(&env, &updated, amount);
         Ok(())
     }
@@ -1457,10 +1635,14 @@ impl Escrow {
             &env,
             escrow.created_at,
             escrow.timeout,
-            escrow.acceptance_deadline,
             &escrow.buyer,
             &escrow.seller,
         )?;
+        // A buyer cannot wait out the deadline to reclaim funds the seller has
+        // already asked to be paid: they must approve or dispute instead.
+        if authorizer == escrow.buyer && has_request(&env, escrow_id) {
+            return Err(ForgeError::ReleasePending);
+        }
         authorizer.require_auth();
 
         // Terminal payout through the shared loop; the settled leg reports the
@@ -1475,217 +1657,54 @@ impl Escrow {
             .persistent()
             .set(&DataKey::Escrow(escrow_id), &refunded);
         bump_entry(&env, &DataKey::Escrow(escrow_id));
+        clear_request(&env, escrow_id);
         events::refunded(&env, &refunded);
         Ok(())
     }
 
-    /// Permissionlessly refund the escrow's remaining balance to the buyer
-    /// once the deadline has passed. Only valid while `Funded`; a disputed
-    /// escrow stays frozen. Works for both record kinds (see the trait docs
-    /// for the boundary semantics).
+    /// Permissionlessly refund the buyer after the escrow deadline.
+    ///
+    /// The strict-after boundary leaves the exact deadline to the existing
+    /// party-authorized refund path. Disputed escrows remain frozen, and the
+    /// token transfer precedes the state update so a failed payout is atomic.
     pub fn refund_expired(env: Env, escrow_id: u64) -> Result<(), ForgeError> {
-        if let Ok(basket) = Self::load_basket(&env, escrow_id) {
-            return Self::refund_expired_basket(&env, escrow_id, &basket);
-        }
-        if let Ok(escrow) = Self::load_escrow(&env, escrow_id) {
-            return Self::refund_expired_single(&env, escrow_id, &escrow);
-        }
-        Err(ForgeError::NotFound)
-    }
-
-    /// Single-token deadline refund: pay the still-held balance to the
-    /// buyer. Transfer-before-state ordering means a failed payout leaves
-    /// the escrow `Funded` and cannot run twice.
-    fn refund_expired_single(
-        env: &Env,
-        escrow_id: u64,
-        escrow: &EscrowData,
-    ) -> Result<(), ForgeError> {
-        if escrow.status != EscrowStatus::Funded {
-            return Err(ForgeError::InvalidInput);
-        }
-        deadline_reached(
-            env,
-            escrow.acceptance_deadline,
-            escrow.created_at,
-            escrow.timeout,
-        )?;
-        let refunded_amount = escrow.remaining();
-        transfer_from_contract(env, &escrow.token, &escrow.buyer, refunded_amount)?;
-        let mut refunded = escrow.clone();
-        refunded.status = EscrowStatus::Refunded;
-        env.storage()
-            .persistent()
-            .set(&DataKey::Escrow(escrow_id), &refunded);
-        bump_entry(env, &DataKey::Escrow(escrow_id));
-        events::refund_expired(env, escrow_id, refunded_amount, env.ledger().timestamp());
-        Ok(())
-    }
-
-    /// Basket deadline refund: pay every leg's still-held balance to the
-    /// buyer through the same payout loop as `refund_basket`.
-    fn refund_expired_basket(
-        env: &Env,
-        escrow_id: u64,
-        basket: &BasketEscrowData,
-    ) -> Result<(), ForgeError> {
-        if basket.status != EscrowStatus::Funded {
-            return Err(ForgeError::InvalidInput);
-        }
-        deadline_reached(
-            env,
-            basket.acceptance_deadline,
-            basket.created_at,
-            basket.timeout,
-        )?;
-        // The payout loop pays each leg's `remaining`, so the buyer gets
-        // exactly the still-held amount; legs already paid to the seller
-        // stay paid (released values are never refunded twice).
-        let settled = payout_assets(env, &basket.assets, &basket.buyer)?;
-        let mut refunded = basket.clone();
-        refunded.assets = settled;
-        refunded.status = EscrowStatus::Refunded;
-        env.storage()
-            .persistent()
-            .set(&DataKey::Basket(escrow_id), &refunded);
-        bump_entry(env, &DataKey::Basket(escrow_id));
-        events::basket_refund_expired(env, escrow_id);
-        Ok(())
-    }
-
-    /// Open a review window on a funded escrow: the buyer requests that the
-    /// escrow be released within `review_window` seconds; approval goes
-    /// through the standard release payout, expiry refunds the buyer.
-    pub fn request_release(env: Env, escrow_id: u64, review_window: u64) -> Result<(), ForgeError> {
-        let escrow = Self::load_escrow(&env, escrow_id)?;
-        escrow.buyer.require_auth();
-        if escrow.status != EscrowStatus::Funded {
-            return Err(ForgeError::InvalidInput);
-        }
-        if review_window == 0 || review_window > MAX_RELEASE_WINDOW {
-            return Err(ForgeError::InvalidInput);
-        }
-        // A non-expired request already outstanding means the escrow cannot
-        // take another: repeated requests cannot stack settlements.
-        if let Some(request) = Self::load_release_request(&env, escrow_id)? {
-            if matches!(
-                request.state,
-                ReleaseRequestState::Pending | ReleaseRequestState::Approved
-            ) {
-                return Err(ForgeError::InvalidInput);
-            }
-        }
-        let expiry = env
-            .ledger()
-            .timestamp()
-            .checked_add(review_window)
-            .ok_or(ForgeError::ArithmeticOverflow)?;
-        let request = ReleaseRequest {
-            expiry,
-            state: ReleaseRequestState::Pending,
-        };
-        env.storage()
-            .persistent()
-            .set(&DataKey::ReleaseRequest(escrow_id), &request);
-        bump_entry(&env, &DataKey::ReleaseRequest(escrow_id));
-        events::release_request_created(&env, escrow_id, expiry);
-        Ok(())
-    }
-
-    /// Approve a pending release request (buyer-only): pay the **remaining**
-    /// balance to the seller through the standard release path and
-    /// transition the escrow to `Completed`.
-    pub fn approve_release_request(env: Env, escrow_id: u64) -> Result<(), ForgeError> {
-        let escrow = Self::load_escrow(&env, escrow_id)?;
-        escrow.buyer.require_auth();
-        if escrow.status != EscrowStatus::Funded {
-            return Err(ForgeError::InvalidInput);
-        }
-        let mut request =
-            Self::load_release_request(&env, escrow_id)?.ok_or(ForgeError::InvalidInput)?;
-        if request.state != ReleaseRequestState::Pending {
-            return Err(ForgeError::InvalidInput);
-        }
-        // Approval boundary: at the expiry instant the request is expired.
-        if env.ledger().timestamp() >= request.expiry {
-            return Err(ForgeError::InvalidInput);
-        }
-        // Transfer-before-state: the seller payout precedes every write.
-        let settled = payout_assets(&env, &single_leg(&env, &escrow), &escrow.seller)?;
-        let mut completed = escrow;
-        completed.released = settled.get_unchecked(0).released;
-        completed.status = EscrowStatus::Completed;
-        env.storage()
-            .persistent()
-            .set(&DataKey::Escrow(escrow_id), &completed);
-        bump_entry(&env, &DataKey::Escrow(escrow_id));
-        request.state = ReleaseRequestState::Approved;
-        env.storage()
-            .persistent()
-            .set(&DataKey::ReleaseRequest(escrow_id), &request);
-        bump_entry(&env, &DataKey::ReleaseRequest(escrow_id));
-        events::release_request_approved(&env, escrow_id);
-        Ok(())
-    }
-
-    /// Settle an expired, still-pending release request: the buyer is
-    /// refunded the still-held balance and the escrow transitions to
-    /// `Refunded`. Transfer-before-state, so a failed payout leaves
-    /// everything intact; the request is marked `Expired` and cannot settle
-    /// twice.
-    pub fn expire_release_request(env: Env, escrow_id: u64) -> Result<(), ForgeError> {
         let escrow = Self::load_escrow(&env, escrow_id)?;
         if escrow.status != EscrowStatus::Funded {
             return Err(ForgeError::InvalidInput);
         }
-        let mut request =
-            Self::load_release_request(&env, escrow_id)?.ok_or(ForgeError::InvalidInput)?;
-        if request.state != ReleaseRequestState::Pending {
-            return Err(ForgeError::InvalidInput);
-        }
+
         let now = env.ledger().timestamp();
-        if now < request.expiry {
-            return Err(ForgeError::InvalidInput);
+        let deadline = escrow_deadline(escrow.created_at, escrow.timeout)?;
+        if let Some(reason) =
+            expired_refund_ineligibility(now, deadline, has_request(&env, escrow_id))
+        {
+            return Err(match reason {
+                ActionIneligibilityReason::BeforeDeadline => ForgeError::DeadlineReached,
+                ActionIneligibilityReason::ReleasePending => ForgeError::ReleasePending,
+                _ => ForgeError::InvalidInput,
+            });
         }
-        // Refund the buyer the still-held amount through the standard
-        // payout path (like `refund`): only the balance not already paid to
-        // the seller is returned.
-        let settled = payout_assets(&env, &single_leg(&env, &escrow), &escrow.buyer)?;
+
+        // Only what is still in custody: earlier partial releases already
+        // left the contract, and paying the full `amount` here would take the
+        // difference from other escrows held in the same token.
+        let refund_amount = escrow.remaining();
+        transfer_from_contract(&env, &escrow.token, &escrow.buyer, refund_amount)?;
+
         let mut refunded = escrow;
-        refunded.released = settled.get_unchecked(0).released;
+        refunded.released = refunded.amount;
         refunded.status = EscrowStatus::Refunded;
         env.storage()
             .persistent()
             .set(&DataKey::Escrow(escrow_id), &refunded);
         bump_entry(&env, &DataKey::Escrow(escrow_id));
-        request.state = ReleaseRequestState::Expired;
-        env.storage()
-            .persistent()
-            .set(&DataKey::ReleaseRequest(escrow_id), &request);
-        bump_entry(&env, &DataKey::ReleaseRequest(escrow_id));
-        events::release_request_expired(&env, escrow_id, now);
+        events::refund_expired(&env, escrow_id, refund_amount, now);
         Ok(())
-    }
-
-    /// Load the release request for an escrow, if one is stored.
-    fn load_release_request(
-        env: &Env,
-        escrow_id: u64,
-    ) -> Result<Option<ReleaseRequest>, ForgeError> {
-        Ok(env
-            .storage()
-            .persistent()
-            .get(&DataKey::ReleaseRequest(escrow_id)))
     }
 
     /// Raise a dispute: the claimant (buyer or seller) authorizes, while
     /// `Funded`. Freezes the remaining balance until the arbiter resolves.
-    pub fn dispute(
-        env: Env,
-        escrow_id: u64,
-        claimant: Address,
-        evidence_commitment: Option<Bytes>,
-    ) -> Result<(), ForgeError> {
+    pub fn dispute(env: Env, escrow_id: u64, claimant: Address) -> Result<(), ForgeError> {
         let escrow = Self::load_escrow(&env, escrow_id)?;
         if escrow.status != EscrowStatus::Funded {
             return Err(ForgeError::InvalidInput);
@@ -1697,26 +1716,29 @@ impl Escrow {
         if claimant != escrow.buyer && claimant != escrow.seller {
             return Err(ForgeError::InvalidInput);
         }
-        if let Some(commitment) = &evidence_commitment {
-            if commitment.is_empty() {
-                return Err(ForgeError::InvalidInput);
-            }
-        }
         claimant.require_auth();
 
         let mut disputed = escrow;
         disputed.status = EscrowStatus::Disputed;
-        disputed.evidence_commitment = evidence_commitment;
         env.storage()
             .persistent()
             .set(&DataKey::Escrow(escrow_id), &disputed);
         bump_entry(&env, &DataKey::Escrow(escrow_id));
+        // The arbiter now decides the whole remaining balance; a pending
+        // release request no longer applies.
+        clear_request(&env, escrow_id);
         events::disputed(&env, &disputed);
         Ok(())
     }
 
-    /// Resolve a dispute: arbiter only, final. Pays the **remaining**
-    /// balance to the seller (`true`) or refunds it to the buyer (`false`).
+    /// Resolve a dispute: arbiter only, final. Deducts the escrow's arbiter
+    /// fee from the **remaining** balance and pays the rest to the seller
+    /// (`true`) or back to the buyer (`false`).
+    ///
+    /// The fee is `floor(remaining * arbiter_fee_bps / 10_000)` and is `0` for
+    /// escrows created without a fee, so the pre-fee behaviour is unchanged.
+    /// Both transfers happen before the record is written: a failed transfer
+    /// reverts the whole resolve.
     pub fn resolve(env: Env, escrow_id: u64, in_favor_of_seller: bool) -> Result<(), ForgeError> {
         let escrow = Self::load_escrow(&env, escrow_id)?;
         if escrow.status != EscrowStatus::Disputed {
@@ -1726,31 +1748,64 @@ impl Escrow {
         // resolve must fail without touching the token contract.
         escrow.arbiter.require_auth();
 
-        let mut resolved = escrow;
-        if in_favor_of_seller {
-            let settled = payout_assets(&env, &single_leg(&env, &resolved), &resolved.seller)?;
-            resolved.released = settled.get_unchecked(0).released;
-            resolved.status = EscrowStatus::Completed;
-        } else {
-            let settled = payout_assets(&env, &single_leg(&env, &resolved), &resolved.buyer)?;
-            resolved.released = settled.get_unchecked(0).released;
-            resolved.status = EscrowStatus::Refunded;
+        let remaining = escrow.remaining();
+        let (arbiter_fee, award) = split_amount(remaining, arbiter_fee_bps_of(&env, escrow_id))?;
+        // Fee first, then the awardee's remainder. `award` is
+        // `remaining - arbiter_fee` by construction, so the deposit is
+        // conserved even when the fee rounds down.
+        if arbiter_fee > 0 {
+            transfer_from_contract(&env, &escrow.token, &escrow.arbiter, arbiter_fee)?;
         }
+        if award > 0 {
+            let payee = if in_favor_of_seller {
+                &escrow.seller
+            } else {
+                &escrow.buyer
+            };
+            payout_part(&env, &single_leg(&env, &escrow), 0, payee, award)?;
+        }
+
+        let mut resolved = escrow;
+        resolved.released = resolved.amount;
+        resolved.status = if in_favor_of_seller {
+            EscrowStatus::Completed
+        } else {
+            EscrowStatus::Refunded
+        };
+        let (seller_award, buyer_award) = if in_favor_of_seller {
+            (award, 0)
+        } else {
+            (0, award)
+        };
+
         env.storage()
             .persistent()
             .set(&DataKey::Escrow(escrow_id), &resolved);
         bump_entry(&env, &DataKey::Escrow(escrow_id));
         events::resolved(&env, &resolved, in_favor_of_seller);
+        // Only fee-bearing resolves emit the fee event, so the event stream of
+        // a fee-less escrow is exactly what it was before fees existed.
+        if arbiter_fee > 0 {
+            events::dispute_resolved_with_fee(
+                &env,
+                escrow_id,
+                arbiter_fee,
+                seller_award,
+                buyer_award,
+            );
+        }
         Ok(())
     }
 
     /// Resolve a dispute by splitting the escrowed amount between the seller
-    /// and buyer according to `seller_bps` out of 10_000.
+    /// and buyer according to `seller_bps` out of 10_000, after deducting the
+    /// escrow's arbiter fee from the remaining balance.
     ///
-    /// The seller share is floored at `amount * seller_bps / 10_000` and the
+    /// The distributable balance is `remaining - arbiter_fee`; the seller
+    /// share is floored at `distributable * seller_bps / 10_000` and the
     /// remainder stays with the buyer. `seller_bps == 0` resolves to a
     /// buyer-only refund and `seller_bps == 10_000` resolves to a full seller
-    /// payout. A failed second payout rolls back the whole invocation.
+    /// payout. A failed payout rolls back the whole invocation.
     pub fn resolve_split(env: Env, escrow_id: u64, seller_bps: u32) -> Result<(), ForgeError> {
         let escrow = Self::load_escrow(&env, escrow_id)?;
         if escrow.status != EscrowStatus::Disputed {
@@ -1762,9 +1817,14 @@ impl Escrow {
         escrow.arbiter.require_auth();
 
         let remaining = escrow.remaining();
-        let (seller_share, buyer_share) = split_amount(remaining, seller_bps)?;
+        let (arbiter_fee, distributable) =
+            split_amount(remaining, arbiter_fee_bps_of(&env, escrow_id))?;
+        let (seller_share, buyer_share) = split_amount(distributable, seller_bps)?;
         let mut resolved = escrow;
 
+        if arbiter_fee > 0 {
+            transfer_from_contract(&env, &resolved.token, &resolved.arbiter, arbiter_fee)?;
+        }
         if seller_share > 0 {
             transfer_from_contract(&env, &resolved.token, &resolved.seller, seller_share)?;
         }
@@ -1784,6 +1844,15 @@ impl Escrow {
             .set(&DataKey::Escrow(escrow_id), &resolved);
         bump_entry(&env, &DataKey::Escrow(escrow_id));
         events::resolved_split(&env, &resolved, seller_bps, seller_share, buyer_share);
+        if arbiter_fee > 0 {
+            events::dispute_resolved_with_fee(
+                &env,
+                escrow_id,
+                arbiter_fee,
+                seller_share,
+                buyer_share,
+            );
+        }
         Ok(())
     }
 
@@ -1810,11 +1879,126 @@ impl Escrow {
     }
 
     // -------------------------------------------------------------------
+    // Milestone schedules
+    // -------------------------------------------------------------------
+
+    /// Create a milestone escrow: a single-token escrow for `sum(amounts)`
+    /// whose seller is paid one milestone at a time, in order, on the buyer's
+    /// approval. Buyer-authorized only; validation runs before authorization.
+    pub fn create_milestone_escrow(
+        env: Env,
+        buyer: Address,
+        seller: Address,
+        arbiter: Address,
+        token: Address,
+        amounts: Vec<i128>,
+        timeout: u64,
+    ) -> Result<u64, ForgeError> {
+        if timeout == 0 {
+            return Err(ForgeError::InvalidInput);
+        }
+        let total = milestone_total(&amounts)?;
+        let id = Self::create_single(
+            &env,
+            buyer,
+            seller,
+            arbiter,
+            token,
+            total,
+            timeout,
+            DEFAULT_REVIEW_PERIOD,
+            0,
+        )?;
+        let key = DataKey::Milestones(id);
+        env.storage()
+            .persistent()
+            .set(&key, &MilestoneSchedule { amounts, paid: 0 });
+        bump_entry(&env, &key);
+        Ok(id)
+    }
+
+    /// Buyer approves milestone `index`; the seller is paid exactly that
+    /// milestone. Only the next unpaid milestone of a `Funded` escrow can be
+    /// approved, so a dispute (status `Disputed`) freezes the rest of the
+    /// schedule. Transfer before state, as on every other payout path.
+    pub fn approve_milestone(env: Env, escrow_id: u64, index: u32) -> Result<(), ForgeError> {
+        let escrow = Self::load_escrow(&env, escrow_id)?;
+        let mut schedule = load_schedule(&env, escrow_id)?;
+        if escrow.status != EscrowStatus::Funded || index != schedule.paid {
+            return Err(ForgeError::InvalidInput);
+        }
+        let amount = schedule
+            .amounts
+            .get(index)
+            .ok_or(ForgeError::InvalidInput)?;
+        let remaining = escrow.remaining();
+        if amount <= 0 || amount > remaining {
+            return Err(ForgeError::InvalidInput);
+        }
+        escrow.buyer.require_auth();
+
+        payout_part(&env, &single_leg(&env, &escrow), 0, &escrow.seller, amount)?;
+
+        let mut updated = escrow;
+        updated.released = updated
+            .released
+            .checked_add(amount)
+            .ok_or(ForgeError::ArithmeticOverflow)?;
+        schedule.paid = index.checked_add(1).ok_or(ForgeError::ArithmeticOverflow)?;
+        let last = schedule.paid == schedule.amounts.len();
+        if last {
+            updated.status = EscrowStatus::Completed;
+        }
+
+        env.storage()
+            .persistent()
+            .set(&DataKey::Escrow(escrow_id), &updated);
+        bump_entry(&env, &DataKey::Escrow(escrow_id));
+        let key = DataKey::Milestones(escrow_id);
+        env.storage().persistent().set(&key, &schedule);
+        bump_entry(&env, &key);
+        clear_request(&env, escrow_id);
+        events::milestone_released(&env, escrow_id, index, amount);
+        if last {
+            // The final milestone is a terminal payout, so it also publishes
+            // the same terminal signal as every other completing path.
+            events::released(&env, &updated);
+        }
+        Ok(())
+    }
+
+    /// Every milestone of a milestone escrow with its amount and status.
+    pub fn get_milestones(env: Env, escrow_id: u64) -> Result<Vec<Milestone>, ForgeError> {
+        let escrow = Self::load_escrow(&env, escrow_id)?;
+        let schedule = load_schedule(&env, escrow_id)?;
+        let unpaid = match escrow.status {
+            EscrowStatus::Pending | EscrowStatus::Funded => MilestoneStatus::Unpaid,
+            EscrowStatus::Disputed => MilestoneStatus::Frozen,
+            EscrowStatus::Cancelled => MilestoneStatus::Cancelled,
+            EscrowStatus::Completed | EscrowStatus::Refunded => MilestoneStatus::Settled,
+        };
+        let mut milestones = Vec::new(&env);
+        for (index, amount) in (0u32..).zip(schedule.amounts.iter()) {
+            let status = if index < schedule.paid {
+                MilestoneStatus::Paid
+            } else {
+                unpaid.clone()
+            };
+            milestones.push_back(Milestone {
+                index,
+                amount,
+                status,
+            });
+        }
+        Ok(milestones)
+    }
+
+    // -------------------------------------------------------------------
     // Multi-asset baskets
     // -------------------------------------------------------------------
 
     /// Create a basket escrow. Buyer-authorized only, exactly as
-    /// [`Self::create_escrow`], and drawing from the same id sequence.
+    /// `create_escrow`, and drawing from the same id sequence.
     pub fn create_basket(
         env: Env,
         buyer: Address,
@@ -1822,7 +2006,6 @@ impl Escrow {
         arbiter: Address,
         assets: Vec<EscrowAsset>,
         timeout: u64,
-        acceptance_deadline: Option<u64>,
     ) -> Result<u64, ForgeError> {
         // Validation before authorization, matching the single-token create
         // path: a malformed basket is rejected on its own terms rather than
@@ -1831,19 +2014,6 @@ impl Escrow {
             return Err(ForgeError::InvalidInput);
         }
         validate_basket(&assets)?;
-        let created_at = env.ledger().timestamp();
-        if let Some(deadline) = acceptance_deadline {
-            if deadline == 0 {
-                return Err(ForgeError::InvalidInput);
-            }
-            if deadline
-                > created_at
-                    .checked_add(MAX_ACCEPTANCE_DEADLINE)
-                    .ok_or(ForgeError::ArithmeticOverflow)?
-            {
-                return Err(ForgeError::InvalidInput);
-            }
-        }
         // Same single-signer rationale as `create_escrow`: the seller loses
         // nothing by not consenting before funding.
         buyer.require_auth();
@@ -1856,16 +2026,15 @@ impl Escrow {
             seller,
             arbiter,
             assets,
-            acceptance_deadline,
-            evidence_commitment: None,
             timeout,
             status: EscrowStatus::Pending,
-            created_at,
+            created_at: env.ledger().timestamp(),
         };
         env.storage()
             .persistent()
             .set(&DataKey::Basket(id), &basket);
         bump_entry(&env, &DataKey::Basket(id));
+        set_review_period(&env, id, DEFAULT_REVIEW_PERIOD);
         // Same post-validation position as the single-token create path: the
         // index write cannot observe or create partial state.
         Self::index_participants(&env, id, &participants);
@@ -1897,10 +2066,11 @@ impl Escrow {
         Ok(())
     }
 
-    /// Pay every leg's remaining balance to the seller. Seller-authorized.
+    /// Pay every leg's remaining balance to the seller now. Buyer-authorized;
+    /// sellers use `request_release_basket`.
     pub fn release_basket(env: Env, escrow_id: u64) -> Result<(), ForgeError> {
         let basket = Self::load_basket(&env, escrow_id)?;
-        basket.seller.require_auth();
+        basket.buyer.require_auth();
 
         if basket.status != EscrowStatus::Funded {
             return Err(ForgeError::InvalidInput);
@@ -1915,11 +2085,13 @@ impl Escrow {
             .persistent()
             .set(&DataKey::Basket(escrow_id), &completed);
         bump_entry(&env, &DataKey::Basket(escrow_id));
+        clear_request(&env, escrow_id);
         events::basket_released(&env, &completed);
         Ok(())
     }
 
-    /// Pay `amount` of one leg to the seller. Seller-authorized.
+    /// Pay `amount` of one leg to the seller now. Buyer-authorized. Clears any
+    /// pending release request.
     ///
     /// All validation before any state change or transfer, mirroring
     /// `release_partial`.
@@ -1930,7 +2102,7 @@ impl Escrow {
         amount: i128,
     ) -> Result<(), ForgeError> {
         let basket = Self::load_basket(&env, escrow_id)?;
-        basket.seller.require_auth();
+        basket.buyer.require_auth();
 
         if basket.status != EscrowStatus::Funded {
             return Err(ForgeError::InvalidInput);
@@ -1971,6 +2143,7 @@ impl Escrow {
             .persistent()
             .set(&DataKey::Basket(escrow_id), &updated);
         bump_entry(&env, &DataKey::Basket(escrow_id));
+        clear_request(&env, escrow_id);
         events::basket_partially_released(&env, &updated, &token, amount);
         Ok(())
     }
@@ -1988,10 +2161,12 @@ impl Escrow {
             &env,
             basket.created_at,
             basket.timeout,
-            basket.acceptance_deadline,
             &basket.buyer,
             &basket.seller,
         )?;
+        if authorizer == basket.buyer && has_request(&env, escrow_id) {
+            return Err(ForgeError::ReleasePending);
+        }
         authorizer.require_auth();
 
         let settled = payout_assets(&env, &basket.assets, &basket.buyer)?;
@@ -2003,21 +2178,14 @@ impl Escrow {
             .persistent()
             .set(&DataKey::Basket(escrow_id), &refunded);
         bump_entry(&env, &DataKey::Basket(escrow_id));
+        clear_request(&env, escrow_id);
         events::basket_refunded(&env, &refunded);
         Ok(())
     }
 
     /// Raise a dispute on a basket. The claimant must be a party and must
     /// authorize the call; freezes every leg until the arbiter resolves.
-    /// `evidence_commitment` follows the same rules as `dispute` (issue
-    /// #727): an empty `Some` is rejected; the commitment is stored on the
-    /// basket record and in the dispute event, and survives resolution.
-    pub fn dispute_basket(
-        env: Env,
-        escrow_id: u64,
-        claimant: Address,
-        evidence_commitment: Option<Bytes>,
-    ) -> Result<(), ForgeError> {
+    pub fn dispute_basket(env: Env, escrow_id: u64, claimant: Address) -> Result<(), ForgeError> {
         let basket = Self::load_basket(&env, escrow_id)?;
         if basket.status != EscrowStatus::Funded {
             return Err(ForgeError::InvalidInput);
@@ -2025,20 +2193,15 @@ impl Escrow {
         if claimant != basket.buyer && claimant != basket.seller {
             return Err(ForgeError::InvalidInput);
         }
-        if let Some(commitment) = &evidence_commitment {
-            if commitment.is_empty() {
-                return Err(ForgeError::InvalidInput);
-            }
-        }
         claimant.require_auth();
 
         let mut disputed = basket;
         disputed.status = EscrowStatus::Disputed;
-        disputed.evidence_commitment = evidence_commitment;
         env.storage()
             .persistent()
             .set(&DataKey::Basket(escrow_id), &disputed);
         bump_entry(&env, &DataKey::Basket(escrow_id));
+        clear_request(&env, escrow_id);
         events::basket_disputed(&env, &disputed);
         Ok(())
     }
@@ -2096,6 +2259,191 @@ impl Escrow {
         Ok(())
     }
 
+    /// Replace the arbiter in Pending or Funded with buyer and seller authorization.
+    pub fn replace_arbiter(
+        env: Env,
+        escrow_id: u64,
+        new_arbiter: Address,
+    ) -> Result<(), ForgeError> {
+        let mut escrow = Self::load_escrow(&env, escrow_id)?;
+        Self::update_arbiter_index(
+            &env,
+            escrow_id,
+            &escrow.status,
+            &escrow.buyer,
+            &escrow.seller,
+            &escrow.arbiter,
+            &new_arbiter,
+        )?;
+        let old_arbiter = core::mem::replace(&mut escrow.arbiter, new_arbiter.clone());
+        let key = DataKey::Escrow(escrow_id);
+        env.storage().persistent().set(&key, &escrow);
+        bump_entry(&env, &key);
+        events::ArbiterReplaced {
+            escrow_id,
+            old_arbiter,
+            new_arbiter,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Replace the arbiter in Pending or Funded with buyer and seller authorization.
+    pub fn replace_basket_arbiter(
+        env: Env,
+        escrow_id: u64,
+        new_arbiter: Address,
+    ) -> Result<(), ForgeError> {
+        let mut escrow = Self::load_basket(&env, escrow_id)?;
+        Self::update_arbiter_index(
+            &env,
+            escrow_id,
+            &escrow.status,
+            &escrow.buyer,
+            &escrow.seller,
+            &escrow.arbiter,
+            &new_arbiter,
+        )?;
+        let old_arbiter = core::mem::replace(&mut escrow.arbiter, new_arbiter.clone());
+        let key = DataKey::Basket(escrow_id);
+        env.storage().persistent().set(&key, &escrow);
+        bump_entry(&env, &key);
+        events::ArbiterReplaced {
+            escrow_id,
+            old_arbiter,
+            new_arbiter,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    // -------------------------------------------------------------------
+    // Deadline extension
+    // -------------------------------------------------------------------
+
+    /// Buyer moves a funded escrow's deadline later. Validation and the
+    /// buyer's authorization both run before the record is rewritten at its
+    /// existing key; the participant index and any pending release request
+    /// are not touched.
+    pub fn extend_deadline(env: Env, escrow_id: u64, new_timeout: u64) -> Result<(), ForgeError> {
+        let escrow = Self::load_escrow(&env, escrow_id)?;
+        let (old_deadline, new_deadline) = extended_deadline(
+            &escrow.status,
+            escrow.created_at,
+            escrow.timeout,
+            new_timeout,
+        )?;
+        escrow.buyer.require_auth();
+
+        let mut extended = escrow;
+        extended.timeout = new_timeout;
+        env.storage()
+            .persistent()
+            .set(&DataKey::Escrow(escrow_id), &extended);
+        bump_entry(&env, &DataKey::Escrow(escrow_id));
+        events::deadline_extended(&env, escrow_id, old_deadline, new_deadline);
+        Ok(())
+    }
+
+    /// Basket form of `extend_deadline`, with the same rules.
+    pub fn extend_basket_deadline(
+        env: Env,
+        escrow_id: u64,
+        new_timeout: u64,
+    ) -> Result<(), ForgeError> {
+        let basket = Self::load_basket(&env, escrow_id)?;
+        let (old_deadline, new_deadline) = extended_deadline(
+            &basket.status,
+            basket.created_at,
+            basket.timeout,
+            new_timeout,
+        )?;
+        basket.buyer.require_auth();
+
+        let mut extended = basket;
+        extended.timeout = new_timeout;
+        env.storage()
+            .persistent()
+            .set(&DataKey::Basket(escrow_id), &extended);
+        bump_entry(&env, &DataKey::Basket(escrow_id));
+        events::deadline_extended(&env, escrow_id, old_deadline, new_deadline);
+        Ok(())
+    }
+
+    // -------------------------------------------------------------------
+    // Release with a review window
+    // -------------------------------------------------------------------
+
+    /// Seller asks to be paid `amount` of a single-token escrow (all of the
+    /// remaining balance, or part of it for a milestone). Nothing moves yet:
+    /// the buyer has the escrow's review window to approve or dispute, after
+    /// which anyone may call `execute_release`.
+    ///
+    /// Seller-authorized, only while `Funded`, only up to the escrow's
+    /// deadline, and one request at a time.
+    pub fn request_release(env: Env, escrow_id: u64, amount: i128) -> Result<u64, ForgeError> {
+        let escrow = Self::load_escrow(&env, escrow_id)?;
+        if escrow.status != EscrowStatus::Funded || is_milestone_escrow(&env, escrow_id) {
+            return Err(ForgeError::InvalidInput);
+        }
+        if amount <= 0 || amount > escrow.remaining() {
+            return Err(ForgeError::InvalidInput);
+        }
+        escrow.seller.require_auth();
+        open_request(&env, escrow_id, escrow.created_at, escrow.timeout, amount)
+    }
+
+    /// Seller asks to be paid every leg's remaining balance of a basket. Same
+    /// rules as `request_release`.
+    pub fn request_release_basket(env: Env, escrow_id: u64) -> Result<u64, ForgeError> {
+        let basket = Self::load_basket(&env, escrow_id)?;
+        if basket.status != EscrowStatus::Funded {
+            return Err(ForgeError::InvalidInput);
+        }
+        basket.seller.require_auth();
+        open_request(&env, escrow_id, basket.created_at, basket.timeout, 0)
+    }
+
+    /// Buyer approves the pending release request: the seller is paid now,
+    /// without waiting for the review window to end. Either escrow kind.
+    pub fn approve_release(env: Env, escrow_id: u64) -> Result<(), ForgeError> {
+        let request = load_request(&env, escrow_id)?;
+        Self::buyer_of(&env, escrow_id)?.require_auth();
+        Self::pay_request(&env, escrow_id, &request)
+    }
+
+    /// Pay the seller a release request whose review window has ended without
+    /// a dispute. Permissionless, so the seller (or a keeper) can finish it
+    /// even if the buyer never responds. Either escrow kind.
+    pub fn execute_release(env: Env, escrow_id: u64) -> Result<(), ForgeError> {
+        let request = load_request(&env, escrow_id)?;
+        if env.ledger().timestamp() < request.release_at {
+            return Err(ForgeError::DeadlineReached);
+        }
+        Self::pay_request(&env, escrow_id, &request)
+    }
+
+    /// The pending release request of an escrow, if any.
+    pub fn get_release_request(env: Env, escrow_id: u64) -> Option<ReleaseRequest> {
+        env.storage()
+            .persistent()
+            .get(&DataKey::ReleaseRequest(escrow_id))
+    }
+
+    /// The review window of an escrow, in seconds.
+    pub fn review_period(env: Env, escrow_id: u64) -> u64 {
+        review_period_of(&env, escrow_id)
+    }
+
+    /// The arbiter fee of a single-token escrow, in basis points.
+    ///
+    /// `0` for escrows created with `create_escrow` or
+    /// `create_escrow_with_review`, and for any record written before arbiter
+    /// fees existed.
+    pub fn get_arbiter_fee_bps(env: Env, escrow_id: u64) -> u32 {
+        arbiter_fee_bps_of(&env, escrow_id)
+    }
+
     // -------------------------------------------------------------------
     // Views
     // -------------------------------------------------------------------
@@ -2103,75 +2451,6 @@ impl Escrow {
     /// Read a basket record.
     pub fn get_basket(env: Env, escrow_id: u64) -> Result<BasketEscrowData, ForgeError> {
         Self::load_basket(&env, escrow_id)
-    }
-
-    /// Read the read-only settlement summary of a basket (issue #729):
-    /// per-component entries plus disjoint totals
-    /// (`held + released + refunded == total_amount`), derived directly from
-    /// the component legs so the summary cannot disagree with the basket
-    /// record.
-    ///
-    /// A corrupt or missing component — a leg with negative amount,
-    /// negative `released`, or `released > amount` — is rejected with
-    /// [`ForgeError::InvalidInput`] rather than silently ignored.
-    ///
-    /// Read-only: nothing is written and no entry's TTL is extended.
-    ///
-    /// # Errors
-    ///
-    /// * [`ForgeError::NotFound`] — no basket with this id.
-    /// * [`ForgeError::InvalidInput`] — a component leg is corrupt or
-    ///   missing (see above).
-    pub fn get_basket_summary(
-        env: Env,
-        escrow_id: u64,
-    ) -> Result<BasketSettlementSummary, ForgeError> {
-        let basket = Self::load_basket(&env, escrow_id)?;
-        let mut components = Vec::new(&env);
-        let mut held = 0_i128;
-        let mut released = 0_i128;
-        let mut refunded = 0_i128;
-        let mut total_amount = 0_i128;
-        for leg in basket.assets.iter() {
-            // Reject inconsistent legs: a negative or over-released leg has
-            // no meaningful `remaining()` and would otherwise be silently
-            // miscounted by the summary.
-            if leg.amount < 0 || leg.released < 0 || leg.released > leg.amount {
-                return Err(ForgeError::InvalidInput);
-            }
-            // Disjoint disposition per leg. On a `Refunded` basket the
-            // payout loop marked every leg fully released and zeroed the
-            // balance; the value went back to the buyer, so the leg reports
-            // `refunded = amount` and `released`/`held` stay zero — the
-            // summary never double-counts released and refunded.
-            let (leg_held, leg_released, leg_refunded) = if basket.status == EscrowStatus::Refunded
-            {
-                (0_i128, 0_i128, leg.amount)
-            } else {
-                (leg.remaining(), leg.released, 0_i128)
-            };
-            held += leg_held;
-            released += leg_released;
-            refunded += leg_refunded;
-            total_amount += leg.amount;
-            components.push_back(BasketComponentSummary {
-                token: leg.token.clone(),
-                amount: leg.amount,
-                released: leg_released,
-                held: leg_held,
-                refunded: leg_refunded,
-            });
-        }
-        Ok(BasketSettlementSummary {
-            escrow_id,
-            status: basket.status,
-            acceptance_deadline: basket.acceptance_deadline,
-            total_amount,
-            held,
-            released,
-            refunded,
-            components,
-        })
     }
 
     /// Read the current lifecycle status of either record kind.
@@ -2183,6 +2462,65 @@ impl Escrow {
             return Ok(basket.status);
         }
         Err(ForgeError::NotFound)
+    }
+
+    /// Return the caller-specific read-only action summary for a single-token
+    /// escrow. This method performs no storage writes or TTL extensions.
+    pub fn get_action_summary(
+        env: Env,
+        escrow_id: u64,
+        caller: Address,
+    ) -> Result<EscrowActionSummary, ForgeError> {
+        if let Ok(escrow) = Self::load_escrow(&env, escrow_id) {
+            return build_action_summary(
+                &env,
+                escrow_id,
+                escrow.status,
+                escrow.created_at,
+                escrow.timeout,
+                escrow.buyer,
+                escrow.seller,
+                escrow.arbiter,
+                caller,
+                true,
+            );
+        }
+        if let Ok(basket) = Self::load_basket(&env, escrow_id) {
+            return build_action_summary(
+                &env,
+                escrow_id,
+                basket.status,
+                basket.created_at,
+                basket.timeout,
+                basket.buyer,
+                basket.seller,
+                basket.arbiter,
+                caller,
+                false,
+            );
+        }
+        Err(ForgeError::NotFound)
+    }
+
+    /// Return the caller-specific read-only action summary for a basket.
+    pub fn get_basket_action_summary(
+        env: Env,
+        escrow_id: u64,
+        caller: Address,
+    ) -> Result<EscrowActionSummary, ForgeError> {
+        let basket = Self::load_basket(&env, escrow_id)?;
+        build_action_summary(
+            &env,
+            escrow_id,
+            basket.status,
+            basket.created_at,
+            basket.timeout,
+            basket.buyer,
+            basket.seller,
+            basket.arbiter,
+            caller,
+            false,
+        )
     }
 
     /// Read the full escrow record. The returned `EscrowData` exposes
@@ -2199,7 +2537,8 @@ impl Escrow {
     /// pages, later ids may shift before the cursor. Restart at zero after
     /// mutations to enumerate the current list completely. This view itself
     /// never mutates storage and never errors — an unknown address or one with
-    /// no escrows simply yields an empty page.
+    /// no escrows simply yields an empty page. Requested `limit` values
+    /// exceeding [`MAX_PARTICIPANT_PAGE_SIZE`] are clamped to [`MAX_PARTICIPANT_PAGE_SIZE`].
     pub fn escrows_for_participant(
         env: Env,
         participant: Address,
@@ -2212,13 +2551,17 @@ impl Escrow {
             .get(&DataKey::ParticipantIndex(participant))
             .unwrap_or_else(|| Vec::new(&env));
         let total = ids.len();
+        let effective_limit = limit.min(MAX_PARTICIPANT_PAGE_SIZE);
         // `cursor` may exceed `total`; clamp so an over-run returns an
         // empty page rather than panicking on a missing index.
-        let (mut at, end) = match limit {
+        let (mut at, end) = match effective_limit {
             // A zero limit must not report a next cursor that points at
             // itself forever; treat it as "list not requested".
             0 => (total, total),
-            _ => (cursor.min(total), cursor.saturating_add(limit).min(total)),
+            _ => (
+                cursor.min(total),
+                cursor.saturating_add(effective_limit).min(total),
+            ),
         };
         let mut page = Vec::new(&env);
         while at < end {
@@ -2245,6 +2588,11 @@ impl Escrow {
             bump_entry(&env, &DataKey::Basket(escrow_id));
         } else if let Ok(_single) = Self::load_escrow(&env, escrow_id) {
             bump_entry(&env, &DataKey::Escrow(escrow_id));
+            // A milestone escrow's schedule must live exactly as long as the
+            // record it belongs to.
+            if is_milestone_escrow(&env, escrow_id) {
+                bump_entry(&env, &DataKey::Milestones(escrow_id));
+            }
         } else {
             return Err(ForgeError::NotFound);
         }
@@ -2269,26 +2617,80 @@ impl Escrow {
     // Internals
     // -------------------------------------------------------------------
 
+    /// The buyer of either escrow kind.
+    fn buyer_of(env: &Env, escrow_id: u64) -> Result<Address, ForgeError> {
+        if let Ok(single) = Self::load_escrow(env, escrow_id) {
+            return Ok(single.buyer);
+        }
+        Ok(Self::load_basket(env, escrow_id)?.buyer)
+    }
+
+    /// Pay a release request to the seller and clear it. Transfer before
+    /// state, through the same payout primitives as every other path.
+    fn pay_request(env: &Env, escrow_id: u64, request: &ReleaseRequest) -> Result<(), ForgeError> {
+        if let Ok(escrow) = Self::load_escrow(env, escrow_id) {
+            if escrow.status != EscrowStatus::Funded {
+                return Err(ForgeError::InvalidInput);
+            }
+            let remaining = escrow.remaining();
+            if request.amount <= 0 || request.amount > remaining {
+                return Err(ForgeError::InvalidInput);
+            }
+            payout_part(
+                env,
+                &single_leg(env, &escrow),
+                0,
+                &escrow.seller,
+                request.amount,
+            )?;
+            let mut updated = escrow;
+            updated.released = updated
+                .released
+                .checked_add(request.amount)
+                .ok_or(ForgeError::ArithmeticOverflow)?;
+            let full = request.amount == remaining;
+            if full {
+                updated.status = EscrowStatus::Completed;
+            }
+            env.storage()
+                .persistent()
+                .set(&DataKey::Escrow(escrow_id), &updated);
+            bump_entry(env, &DataKey::Escrow(escrow_id));
+            clear_request(env, escrow_id);
+            // Same events as the direct paths: paying everything that was left
+            // is a `Released`, a milestone is a `PartiallyReleased`.
+            if full {
+                events::released(env, &updated);
+            } else {
+                events::partially_released(env, &updated, request.amount);
+            }
+            return Ok(());
+        }
+
+        let basket = Self::load_basket(env, escrow_id)?;
+        if basket.status != EscrowStatus::Funded {
+            return Err(ForgeError::InvalidInput);
+        }
+        let settled = payout_assets(env, &basket.assets, &basket.seller)?;
+        let mut completed = basket;
+        completed.assets = settled;
+        completed.status = EscrowStatus::Completed;
+        env.storage()
+            .persistent()
+            .set(&DataKey::Basket(escrow_id), &completed);
+        bump_entry(env, &DataKey::Basket(escrow_id));
+        clear_request(env, escrow_id);
+        events::basket_released(env, &completed);
+        Ok(())
+    }
+
     /// Load an escrow record by id with backward-compatible schema migration.
     ///
-    /// The contract types are XDR symbol-keyed maps; the host's
-    /// `map_unpack_to_slice` rejects a map whose entry count differs from
-    /// the struct's field count, and `Storage::get` turns that into a
-    /// panic — it cannot be used as a probe for "does this record decode
-    /// as shape X?". Instead the raw value is read once and decoded
-    /// manually through the chain of shapes the record may have been
-    /// written as:
-    ///
-    /// 1. current [`EscrowData`] (12 fields) — written by this code, and
-    ///    also decodes pre-#728/#727 [`EscrowDataV2`] records, because the
-    ///    two newer fields are `Option`s that sparse decoding fills with
-    ///    `None` when the map lacks them;
-    /// 2. [`EscrowDataV2`] (10 fields) — written before #728/#727 gained
-    ///    `acceptance_deadline` / `evidence_commitment`; upcast with both
-    ///    defaulted to `None`;
-    /// 3. [`EscrowDataV1`] (9 fields, no `released`) — written before the
-    ///    partial-release feature; upcast with `released = 0` and the newer
-    ///    fields defaulted to `None`.
+    /// Attempt to deserialize as `EscrowData` (current schema, 10 fields
+    /// including `released`). If that fails — which happens for records
+    /// written by contract versions that pre-date the `released` field —
+    /// retry as `EscrowDataV1` (9 fields, no `released`) and upcast to
+    /// `EscrowData` with `released = 0`.
     ///
     /// The fallback path is zero-cost for new records; it only fires on
     /// legacy records. The upgraded value is **not** written back here —
@@ -2296,17 +2698,16 @@ impl Escrow {
     /// migrating the record on first use.
     fn load_escrow(env: &Env, escrow_id: u64) -> Result<EscrowData, ForgeError> {
         let key = DataKey::Escrow(escrow_id);
-        let Some(val) = env.storage().persistent().get::<DataKey, Val>(&key) else {
-            return Err(ForgeError::NotFound);
-        };
-        if let Ok(data) = EscrowData::try_from_val(env, &val) {
-            return Ok(data);
-        }
-        if let Ok(v2) = EscrowDataV2::try_from_val(env, &val) {
-            return Ok(EscrowData::from(v2));
-        }
-        if let Ok(v1) = EscrowDataV1::try_from_val(env, &val) {
-            return Ok(EscrowData::from(v1));
+        // Read the raw value first: a typed storage read panics when the
+        // stored map has a different field count, which would prevent the
+        // legacy fallback from running.
+        if let Some(raw) = env.storage().persistent().get::<DataKey, Val>(&key) {
+            if let Ok(data) = EscrowData::try_from_val(env, &raw) {
+                return Ok(data);
+            }
+            if let Ok(v1) = EscrowDataV1::try_from_val(env, &raw) {
+                return Ok(EscrowData::from(v1));
+            }
         }
         Err(ForgeError::NotFound)
     }
@@ -2352,6 +2753,42 @@ impl Escrow {
         }
     }
 
+    fn update_arbiter_index(
+        env: &Env,
+        id: u64,
+        status: &EscrowStatus,
+        buyer: &Address,
+        seller: &Address,
+        old_arbiter: &Address,
+        new_arbiter: &Address,
+    ) -> Result<(), ForgeError> {
+        if !matches!(status, EscrowStatus::Pending | EscrowStatus::Funded) {
+            return Err(ForgeError::InvalidState);
+        }
+        if new_arbiter == old_arbiter || new_arbiter == buyer || new_arbiter == seller {
+            return Err(ForgeError::InvalidInput);
+        }
+        buyer.require_auth();
+        seller.require_auth();
+
+        if old_arbiter != buyer && old_arbiter != seller {
+            Self::remove_index(env, old_arbiter, id);
+        }
+
+        let key = DataKey::ParticipantIndex(new_arbiter.clone());
+        let mut ids: Vec<u64> = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .unwrap_or_else(|| Vec::new(env));
+        if let Err(position) = ids.binary_search(id) {
+            ids.insert(position, id);
+            env.storage().persistent().set(&key, &ids);
+            bump_entry(env, &key);
+        }
+        Ok(())
+    }
+
     /// Remove `id` from each distinct participant's index while preserving
     /// the relative creation order of every remaining id.
     fn remove_participant_indexes(env: &Env, id: u64, escrow: &EscrowData) {
@@ -2384,6 +2821,378 @@ impl Escrow {
             bump_entry(env, &key);
         }
     }
+}
+
+/// Build a caller-specific action summary without touching persistent state.
+#[allow(clippy::too_many_arguments)]
+fn build_action_summary(
+    env: &Env,
+    escrow_id: u64,
+    status: EscrowStatus,
+    created_at: u64,
+    timeout: u64,
+    buyer: Address,
+    seller: Address,
+    arbiter: Address,
+    caller: Address,
+    single_token: bool,
+) -> Result<EscrowActionSummary, ForgeError> {
+    let deadline = escrow_deadline(created_at, timeout)?;
+    let now = env.ledger().timestamp();
+    let pending_request = env
+        .storage()
+        .persistent()
+        .get::<_, ReleaseRequest>(&DataKey::ReleaseRequest(escrow_id));
+    // A milestone escrow pays the seller only through `approve_milestone`.
+    let milestone = single_token && is_milestone_escrow(env, escrow_id);
+    let mut actions = Vec::new(env);
+
+    fn add(
+        _env: &Env,
+        actions: &mut Vec<EscrowActionEligibility>,
+        action: EscrowAction,
+        eligible: bool,
+        reason: Option<ActionIneligibilityReason>,
+    ) {
+        actions.push_back(EscrowActionEligibility {
+            action,
+            eligible,
+            reason: reason.unwrap_or(ActionIneligibilityReason::Eligible),
+        });
+    }
+
+    let (allowed, reason) = if status != EscrowStatus::Pending {
+        (false, Some(ActionIneligibilityReason::WrongStatus))
+    } else if caller != buyer {
+        (false, Some(ActionIneligibilityReason::WrongRole))
+    } else {
+        (true, None)
+    };
+    add(
+        env,
+        &mut actions,
+        if single_token {
+            EscrowAction::Deposit
+        } else {
+            EscrowAction::DepositBasket
+        },
+        allowed,
+        reason,
+    );
+
+    let (allowed, reason) = if status != EscrowStatus::Funded {
+        (false, Some(ActionIneligibilityReason::WrongStatus))
+    } else if milestone {
+        (false, Some(ActionIneligibilityReason::MilestoneSchedule))
+    } else if caller != seller {
+        (false, Some(ActionIneligibilityReason::WrongRole))
+    } else {
+        match request_release_ineligibility(now, deadline, pending_request.is_some()) {
+            Some(reason) => (false, Some(reason)),
+            None => (true, None),
+        }
+    };
+    add(
+        env,
+        &mut actions,
+        if single_token {
+            EscrowAction::RequestRelease
+        } else {
+            EscrowAction::RequestReleaseBasket
+        },
+        allowed,
+        reason,
+    );
+
+    let (allowed, reason) = if status != EscrowStatus::Funded {
+        (false, Some(ActionIneligibilityReason::WrongStatus))
+    } else if pending_request.is_none() {
+        (false, Some(ActionIneligibilityReason::NoPendingRequest))
+    } else if caller != buyer {
+        (false, Some(ActionIneligibilityReason::WrongRole))
+    } else {
+        (true, None)
+    };
+    add(
+        env,
+        &mut actions,
+        EscrowAction::ApproveRelease,
+        allowed,
+        reason,
+    );
+
+    let (allowed, reason) = if status != EscrowStatus::Funded {
+        (false, Some(ActionIneligibilityReason::WrongStatus))
+    } else {
+        match pending_request.as_ref() {
+            None => (false, Some(ActionIneligibilityReason::NoPendingRequest)),
+            Some(request) if now < request.release_at => {
+                (false, Some(ActionIneligibilityReason::ReviewWindowNotEnded))
+            }
+            Some(_) => (true, None),
+        }
+    };
+    add(
+        env,
+        &mut actions,
+        EscrowAction::ExecuteRelease,
+        allowed,
+        reason,
+    );
+
+    for action in if single_token {
+        [EscrowAction::Release, EscrowAction::ReleasePartial]
+    } else {
+        [
+            EscrowAction::ReleaseBasket,
+            EscrowAction::ReleasePartialBasket,
+        ]
+    } {
+        let (allowed, reason) = if status != EscrowStatus::Funded {
+            (false, Some(ActionIneligibilityReason::WrongStatus))
+        } else if milestone {
+            (false, Some(ActionIneligibilityReason::MilestoneSchedule))
+        } else if caller != buyer {
+            (false, Some(ActionIneligibilityReason::WrongRole))
+        } else {
+            (true, None)
+        };
+        add(env, &mut actions, action, allowed, reason);
+    }
+
+    let (allowed, reason) = if status != EscrowStatus::Funded {
+        (false, Some(ActionIneligibilityReason::WrongStatus))
+    } else {
+        let refund_party = refund_authorizer(env, created_at, timeout, &buyer, &seller)?;
+        if caller != refund_party {
+            (false, Some(ActionIneligibilityReason::WrongRole))
+        } else if refund_party == buyer && pending_request.is_some() {
+            (false, Some(ActionIneligibilityReason::ReleasePending))
+        } else {
+            (true, None)
+        }
+    };
+    add(
+        env,
+        &mut actions,
+        if single_token {
+            EscrowAction::Refund
+        } else {
+            EscrowAction::RefundBasket
+        },
+        allowed,
+        reason,
+    );
+
+    if single_token {
+        let (allowed, reason) = if status != EscrowStatus::Funded {
+            (false, Some(ActionIneligibilityReason::WrongStatus))
+        } else {
+            match expired_refund_ineligibility(now, deadline, pending_request.is_some()) {
+                Some(reason) => (false, Some(reason)),
+                None => (true, None),
+            }
+        };
+        add(
+            env,
+            &mut actions,
+            EscrowAction::RefundExpired,
+            allowed,
+            reason,
+        );
+    }
+
+    let (allowed, reason) = if status != EscrowStatus::Funded {
+        (false, Some(ActionIneligibilityReason::WrongStatus))
+    } else if caller != buyer && caller != seller {
+        (false, Some(ActionIneligibilityReason::WrongRole))
+    } else {
+        (true, None)
+    };
+    add(
+        env,
+        &mut actions,
+        if single_token {
+            EscrowAction::Dispute
+        } else {
+            EscrowAction::DisputeBasket
+        },
+        allowed,
+        reason,
+    );
+
+    let (allowed, reason) = if status != EscrowStatus::Disputed {
+        (false, Some(ActionIneligibilityReason::WrongStatus))
+    } else if caller != arbiter {
+        (false, Some(ActionIneligibilityReason::WrongRole))
+    } else {
+        (true, None)
+    };
+    add(
+        env,
+        &mut actions,
+        if single_token {
+            EscrowAction::Resolve
+        } else {
+            EscrowAction::ResolveBasket
+        },
+        allowed,
+        reason.clone(),
+    );
+    if single_token {
+        add(
+            env,
+            &mut actions,
+            EscrowAction::ResolveSplit,
+            allowed,
+            reason.clone(),
+        );
+    }
+
+    let (allowed, reason) = if status != EscrowStatus::Pending {
+        (false, Some(ActionIneligibilityReason::WrongStatus))
+    } else if caller != buyer {
+        (false, Some(ActionIneligibilityReason::WrongRole))
+    } else {
+        (true, None)
+    };
+    add(
+        env,
+        &mut actions,
+        if single_token {
+            EscrowAction::Cancel
+        } else {
+            EscrowAction::CancelBasket
+        },
+        allowed,
+        reason,
+    );
+
+    Ok(EscrowActionSummary {
+        escrow_id,
+        status,
+        deadline,
+        has_pending_request: pending_request.is_some(),
+        pending_request_amount: pending_request.as_ref().map(|request| request.amount),
+        pending_release_at: pending_request.as_ref().map(|request| request.release_at),
+        actions,
+    })
+}
+
+/// Record a seller's release request: one at a time, only up to the escrow's
+/// deadline, paying out after the escrow's review window. Returns `release_at`.
+fn open_request(
+    env: &Env,
+    escrow_id: u64,
+    created_at: u64,
+    timeout: u64,
+    amount: i128,
+) -> Result<u64, ForgeError> {
+    let now = env.ledger().timestamp();
+    let deadline = escrow_deadline(created_at, timeout)?;
+    if let Some(reason) = request_release_ineligibility(now, deadline, has_request(env, escrow_id))
+    {
+        return Err(match reason {
+            ActionIneligibilityReason::ReleasePending => ForgeError::ReleasePending,
+            ActionIneligibilityReason::AfterDeadline => ForgeError::DeadlineReached,
+            _ => ForgeError::InvalidInput,
+        });
+    }
+    let release_at = now
+        .checked_add(review_period_of(env, escrow_id))
+        .ok_or(ForgeError::ArithmeticOverflow)?;
+    let request = ReleaseRequest {
+        amount,
+        requested_at: now,
+        release_at,
+    };
+    let key = DataKey::ReleaseRequest(escrow_id);
+    env.storage().persistent().set(&key, &request);
+    bump_entry(env, &key);
+    events::release_requested(env, escrow_id, amount, release_at);
+    Ok(release_at)
+}
+
+fn load_request(env: &Env, escrow_id: u64) -> Result<ReleaseRequest, ForgeError> {
+    env.storage()
+        .persistent()
+        .get(&DataKey::ReleaseRequest(escrow_id))
+        .ok_or(ForgeError::NotFound)
+}
+
+fn has_request(env: &Env, escrow_id: u64) -> bool {
+    env.storage()
+        .persistent()
+        .has(&DataKey::ReleaseRequest(escrow_id))
+}
+
+/// Drop a pending release request. Called by every path that pays out,
+/// refunds or freezes an escrow, so a stale request can never pay later.
+fn clear_request(env: &Env, escrow_id: u64) {
+    env.storage()
+        .persistent()
+        .remove(&DataKey::ReleaseRequest(escrow_id));
+}
+
+/// Whether escrow `escrow_id` carries a milestone schedule.
+fn is_milestone_escrow(env: &Env, escrow_id: u64) -> bool {
+    env.storage()
+        .persistent()
+        .has(&DataKey::Milestones(escrow_id))
+}
+
+/// The milestone schedule of `escrow_id`, or `NotFound` for any other escrow.
+fn load_schedule(env: &Env, escrow_id: u64) -> Result<MilestoneSchedule, ForgeError> {
+    env.storage()
+        .persistent()
+        .get(&DataKey::Milestones(escrow_id))
+        .ok_or(ForgeError::NotFound)
+}
+
+/// Validate a milestone plan and return its total: between 1 and
+/// [`MAX_MILESTONES`] entries, each positive, with a sum that fits in `i128`.
+fn milestone_total(amounts: &Vec<i128>) -> Result<i128, ForgeError> {
+    if amounts.is_empty() || amounts.len() > MAX_MILESTONES {
+        return Err(ForgeError::InvalidInput);
+    }
+    let mut total: i128 = 0;
+    for amount in amounts.iter() {
+        if amount <= 0 {
+            return Err(ForgeError::InvalidInput);
+        }
+        total = total
+            .checked_add(amount)
+            .ok_or(ForgeError::ArithmeticOverflow)?;
+    }
+    Ok(total)
+}
+
+fn set_review_period(env: &Env, escrow_id: u64, seconds: u64) {
+    let key = DataKey::ReviewPeriod(escrow_id);
+    env.storage().persistent().set(&key, &seconds);
+    bump_entry(env, &key);
+}
+
+fn review_period_of(env: &Env, escrow_id: u64) -> u64 {
+    env.storage()
+        .persistent()
+        .get(&DataKey::ReviewPeriod(escrow_id))
+        .unwrap_or(DEFAULT_REVIEW_PERIOD)
+}
+
+fn set_arbiter_fee_bps(env: &Env, escrow_id: u64, bps: u32) {
+    let key = DataKey::ArbiterFee(escrow_id);
+    env.storage().persistent().set(&key, &bps);
+    bump_entry(env, &key);
+}
+
+/// The escrow's arbiter fee in basis points; absent means no fee, which is
+/// also how every record written before fees existed reads.
+fn arbiter_fee_bps_of(env: &Env, escrow_id: u64) -> u32 {
+    env.storage()
+        .persistent()
+        .get(&DataKey::ArbiterFee(escrow_id))
+        .unwrap_or(0)
 }
 
 /// Pull every leg of `assets` from `from` into this contract's custody, in
@@ -2451,74 +3260,76 @@ fn distinct_participants(
     participants
 }
 
-/// Whether the buyer's deadline-refund window is open, per the deadline
-/// semantics of the passing #728/#726 rules:
-///
-/// * With an acceptance deadline (#728): open at and after the deadline
-///   (`now >= acceptance_deadline`).
-/// * Without one: open strictly after the legacy timeout deadline
-///   (`now > created_at + timeout`) — the pre-existing boundary, unchanged.
-///
-/// Both record kinds share this rule.
-fn deadline_reached(
-    env: &Env,
-    acceptance_deadline: Option<u64>,
-    created_at: u64,
-    timeout: u64,
-) -> Result<(), ForgeError> {
-    let now = env.ledger().timestamp();
-    match acceptance_deadline {
-        Some(deadline) => {
-            if now >= deadline {
-                Ok(())
-            } else {
-                Err(ForgeError::DeadlineReached)
-            }
-        }
-        None => {
-            let legacy = created_at
-                .checked_add(timeout)
-                .ok_or(ForgeError::ArithmeticOverflow)?;
-            if now > legacy {
-                Ok(())
-            } else {
-                Err(ForgeError::DeadlineReached)
-            }
-        }
-    }
-}
-
 /// The party authorized to refund, by phase.
 ///
 /// Pre-deadline the **seller** authorizes (a voluntary refund of a failed
 /// deal); at or after the deadline the **buyer** authorizes (reclaiming funds
-/// the seller never released). An acceptance deadline (#728) moves the
-/// reclaim point to itself; otherwise the legacy timeout deadline rules
-/// apply. Identical for both record kinds, so the refund party rule exists
-/// once, not twice.
+/// the seller never released). Identical for both record kinds, so the refund
+/// party rule exists once, not twice.
 fn refund_authorizer(
     env: &Env,
     created_at: u64,
     timeout: u64,
-    acceptance_deadline: Option<u64>,
     buyer: &Address,
     seller: &Address,
 ) -> Result<Address, ForgeError> {
-    let now = env.ledger().timestamp();
-    let buyer_is_authorized = match acceptance_deadline {
-        Some(deadline) => now >= deadline,
-        None => {
-            let legacy = created_at
-                .checked_add(timeout)
-                .ok_or(ForgeError::ArithmeticOverflow)?;
-            now >= legacy
-        }
-    };
-    Ok(if buyer_is_authorized {
-        buyer.clone()
+    let deadline = escrow_deadline(created_at, timeout)?;
+    if env.ledger().timestamp() >= deadline {
+        Ok(buyer.clone())
     } else {
-        seller.clone()
-    })
+        Ok(seller.clone())
+    }
+}
+
+fn escrow_deadline(created_at: u64, timeout: u64) -> Result<u64, ForgeError> {
+    created_at
+        .checked_add(timeout)
+        .ok_or(ForgeError::ArithmeticOverflow)
+}
+
+/// Validate a deadline extension for either record kind and return the
+/// `(old, new)` deadlines. Only a `Funded` escrow may be extended, and only to
+/// a strictly later deadline.
+fn extended_deadline(
+    status: &EscrowStatus,
+    created_at: u64,
+    timeout: u64,
+    new_timeout: u64,
+) -> Result<(u64, u64), ForgeError> {
+    if *status != EscrowStatus::Funded || new_timeout <= timeout {
+        return Err(ForgeError::InvalidInput);
+    }
+    let old_deadline = escrow_deadline(created_at, timeout)?;
+    let new_deadline = escrow_deadline(created_at, new_timeout)?;
+    Ok((old_deadline, new_deadline))
+}
+
+fn request_release_ineligibility(
+    now: u64,
+    deadline: u64,
+    request_pending: bool,
+) -> Option<ActionIneligibilityReason> {
+    if request_pending {
+        Some(ActionIneligibilityReason::ReleasePending)
+    } else if now > deadline {
+        Some(ActionIneligibilityReason::AfterDeadline)
+    } else {
+        None
+    }
+}
+
+fn expired_refund_ineligibility(
+    now: u64,
+    deadline: u64,
+    request_pending: bool,
+) -> Option<ActionIneligibilityReason> {
+    if now <= deadline {
+        Some(ActionIneligibilityReason::BeforeDeadline)
+    } else if request_pending {
+        Some(ActionIneligibilityReason::ReleasePending)
+    } else {
+        None
+    }
 }
 
 /// Pay `amount` of the leg at `index` from custody to `to`.
@@ -2741,6 +3552,14 @@ mod events {
     use super::*;
 
     #[contractevent]
+    pub struct ArbiterReplaced {
+        #[topic]
+        pub escrow_id: u64,
+        pub old_arbiter: Address,
+        pub new_arbiter: Address,
+    }
+
+    #[contractevent]
     pub struct EscrowCreated {
         #[topic]
         pub escrow_id: u64,
@@ -2785,6 +3604,25 @@ mod events {
         pub data: EscrowData,
     }
 
+    /// A seller asked to be paid; the buyer may approve or dispute until
+    /// `release_at`. `amount` is `0` for a basket (every leg's remainder).
+    #[contractevent]
+    pub struct ReleaseRequested {
+        #[topic]
+        pub escrow_id: u64,
+        pub amount: i128,
+        pub release_at: u64,
+    }
+
+    /// The buyer moved the escrow's deadline later. Either escrow kind.
+    #[contractevent]
+    pub struct DeadlineExtended {
+        #[topic]
+        pub escrow_id: u64,
+        pub old_deadline: u64,
+        pub new_deadline: u64,
+    }
+
     #[contractevent]
     pub struct RefundExpired {
         #[topic]
@@ -2825,38 +3663,31 @@ mod events {
         pub data: EscrowData,
     }
 
-    // Review-window release requests (issue #726). The expiry/settlement
-    // events carry the escrow id as a topic so indexers can filter by escrow;
-    // the lifecycle events carry no record because requests change no
-    // accounting until approval (seller payout) or expiry (buyer refund).
+    /// A dispute was resolved with an arbiter fee deducted first.
+    ///
+    /// `arbiter_fee` is what the arbiter received; `seller_award` and
+    /// `buyer_award` are what each party received after the deduction. Their
+    /// sum is the disputed remaining balance, so the event alone proves
+    /// conservation. Emitted only when a fee was actually deducted, so a
+    /// fee-less escrow publishes the same events it always did.
     #[contractevent]
-    pub struct ReleaseRequestCreated {
+    pub struct DisputeResolvedWithFee {
         #[topic]
         pub escrow_id: u64,
-        /// Absolute Unix timestamp (seconds) at which the request expires.
-        pub expiry: u64,
+        pub arbiter_fee: i128,
+        pub seller_award: i128,
+        pub buyer_award: i128,
     }
 
+    /// The buyer approved milestone `index` of a milestone escrow and the
+    /// seller received exactly `amount`. The final milestone is also followed
+    /// by a terminal `Released` event.
     #[contractevent]
-    pub struct ReleaseRequestApproved {
+    pub struct MilestoneReleased {
         #[topic]
         pub escrow_id: u64,
-    }
-
-    #[contractevent]
-    pub struct ReleaseRequestExpired {
-        #[topic]
-        pub escrow_id: u64,
-        /// Unix timestamp of expiry settlement.
-        pub timestamp: u64,
-    }
-
-    /// Emitted by `basket_refund_expired` when a basket's acceptance
-    /// deadline (issue #728) is reached and the buyer is refunded.
-    #[contractevent]
-    pub struct BasketRefundExpired {
-        #[topic]
-        pub escrow_id: u64,
+        pub index: u32,
+        pub amount: i128,
     }
 
     // Basket events are additive variants that mirror the single-token ones:
@@ -2972,6 +3803,24 @@ mod events {
         .publish(env);
     }
 
+    pub fn release_requested(env: &Env, escrow_id: u64, amount: i128, release_at: u64) {
+        ReleaseRequested {
+            escrow_id,
+            amount,
+            release_at,
+        }
+        .publish(env);
+    }
+
+    pub fn deadline_extended(env: &Env, escrow_id: u64, old_deadline: u64, new_deadline: u64) {
+        DeadlineExtended {
+            escrow_id,
+            old_deadline,
+            new_deadline,
+        }
+        .publish(env);
+    }
+
     pub fn refund_expired(env: &Env, escrow_id: u64, refunded_amount: i128, timestamp: u64) {
         RefundExpired {
             escrow_id,
@@ -3015,26 +3864,35 @@ mod events {
         .publish(env);
     }
 
-    pub fn cancelled(env: &Env, escrow: &EscrowData) {
-        Cancelled {
-            escrow_id: escrow.escrow_id,
-            data: escrow.clone(),
+    pub fn dispute_resolved_with_fee(
+        env: &Env,
+        escrow_id: u64,
+        arbiter_fee: i128,
+        seller_award: i128,
+        buyer_award: i128,
+    ) {
+        DisputeResolvedWithFee {
+            escrow_id,
+            arbiter_fee,
+            seller_award,
+            buyer_award,
         }
         .publish(env);
     }
 
-    pub fn release_request_created(env: &Env, escrow_id: u64, expiry: u64) {
-        ReleaseRequestCreated { escrow_id, expiry }.publish(env);
-    }
-
-    pub fn release_request_approved(env: &Env, escrow_id: u64) {
-        ReleaseRequestApproved { escrow_id }.publish(env);
-    }
-
-    pub fn release_request_expired(env: &Env, escrow_id: u64, timestamp: u64) {
-        ReleaseRequestExpired {
+    pub fn milestone_released(env: &Env, escrow_id: u64, index: u32, amount: i128) {
+        MilestoneReleased {
             escrow_id,
-            timestamp,
+            index,
+            amount,
+        }
+        .publish(env);
+    }
+
+    pub fn cancelled(env: &Env, escrow: &EscrowData) {
+        Cancelled {
+            escrow_id: escrow.escrow_id,
+            data: escrow.clone(),
         }
         .publish(env);
     }
@@ -3110,20 +3968,44 @@ mod events {
         }
         .publish(env);
     }
-
-    pub fn basket_refund_expired(env: &Env, escrow_id: u64) {
-        BasketRefundExpired { escrow_id }.publish(env);
-    }
 }
+
+mod preflight;
+
+pub use preflight::{DepositPreflight, DepositPreflightStatus};
 
 #[cfg(test)]
 mod tests;
 
 #[cfg(test)]
+mod resource_report;
+
+#[cfg(test)]
 mod authz;
 
 #[cfg(test)]
+mod review_tests;
+
+#[cfg(test)]
+mod action_summary_tests;
+
+#[cfg(test)]
+mod deadline_tests;
+
+#[cfg(test)]
+mod auth_matrix;
+
+#[cfg(test)]
 mod props;
+
+#[cfg(test)]
+mod basket_props;
+
+#[cfg(test)]
+mod basket_state_machine;
+
+#[cfg(test)]
+mod lifecycle_props;
 
 // TTL chaos harness demo: drives randomized ledger gaps through the
 // escrow lifecycle and asserts no persistent entry expires during a
@@ -3136,3 +4018,15 @@ mod ttl_chaos;
 // (see `indexer/docs/event-schema.md`).
 #[cfg(test)]
 mod indexer_fixtures;
+
+#[cfg(test)]
+mod model_check;
+
+#[cfg(test)]
+mod milestone_tests;
+
+#[cfg(test)]
+mod milestone_props;
+
+#[cfg(test)]
+mod arbiter_replacement_tests;

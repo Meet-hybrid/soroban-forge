@@ -138,7 +138,6 @@ impl World {
             &self.token,
             &amount,
             &timeout,
-            &None,
         )
     }
 
@@ -220,7 +219,7 @@ proptest! {
                     0 => &w.buyer,
                     _ => &w.seller,
                 };
-                w.escrow_client().dispute(&id, claimant_addr, &None);
+                w.escrow_client().dispute(&id, claimant_addr);
                 w.escrow_client().resolve(&id, &pay_seller);
             }
         }
@@ -295,7 +294,7 @@ proptest! {
                         0 => &w.buyer,
                         _ => &w.seller,
                     };
-                    w.escrow_client().dispute(&id, claimant_addr, &None);
+                    w.escrow_client().dispute(&id, claimant_addr);
                     w.escrow_client().resolve(&id, &pay_seller);
                 }
             }
@@ -536,7 +535,7 @@ proptest! {
                         1 => w.seller.clone(),
                         _ => w.outsider.clone(),
                     };
-                    let res = client.try_dispute(&id, &claimant_addr, &None);
+                    let res = client.try_dispute(&id, &claimant_addr);
                     match state {
                         Funded if claimant <= 1 => {
                             prop_assert!(matches!(res, Ok(Ok(()))), "party dispute must succeed while Funded");
@@ -616,7 +615,7 @@ proptest! {
             prop_assert!(client.try_release(&id).is_err());
             prop_assert!(client.try_release_partial(&id, &1).is_err());
             prop_assert!(client.try_refund(&id).is_err());
-            prop_assert!(client.try_dispute(&id, &w.buyer, &None).is_err());
+            prop_assert!(client.try_dispute(&id, &w.buyer).is_err());
             prop_assert!(client.try_resolve(&id, &true).is_err());
 
             // Remaining and released must be fully accounted in terminal records.
@@ -688,7 +687,6 @@ proptest! {
                     &w.token,
                     &1_i128,
                     &1_u64,
-                    &None,
                 );
                 ids.push_back(id);
             } else {
@@ -805,7 +803,6 @@ impl BasketWorld {
             &self.arbiter,
             &assets,
             &timeout,
-            &None,
         )
     }
 
@@ -899,7 +896,7 @@ proptest! {
                     0 => &w.buyer,
                     _ => &w.seller,
                 };
-                w.escrow_client().dispute_basket(&id, claimant_addr, &None);
+                w.escrow_client().dispute_basket(&id, claimant_addr);
                 w.escrow_client().resolve_basket(&id, &pay_seller);
             }
         }
@@ -982,7 +979,7 @@ proptest! {
                         0 => &w.buyer,
                         _ => &w.seller,
                     };
-                    w.escrow_client().dispute_basket(&id, claimant_addr, &None);
+                    w.escrow_client().dispute_basket(&id, claimant_addr);
                     w.escrow_client().resolve_basket(&id, &pay_seller);
                 }
             }
@@ -1027,7 +1024,7 @@ proptest! {
         let total_b = w.pool_total_b();
 
         let claimant_addr = if claimant == 0 { &w.buyer } else { &w.seller };
-        w.escrow_client().dispute_basket(&id, claimant_addr, &None);
+        w.escrow_client().dispute_basket(&id, claimant_addr);
 
         let client = w.escrow_client();
         prop_assert_eq!(client.get_status(&id), EscrowStatus::Disputed);
@@ -1102,7 +1099,6 @@ proptest! {
             &w.token_a,
             &a_amt,
             &timeout,
-            &None,
         );
         let assets = w.legs(a_amt, b_amt);
         let basket = w.escrow_client().create_basket(
@@ -1111,7 +1107,6 @@ proptest! {
             &w.arbiter,
             &assets,
             &timeout,
-            &None,
         );
         prop_assert_eq!(single + 1, basket, "ids are monotonic across kinds");
 
@@ -1175,15 +1170,8 @@ impl MultiPartyWorld {
     }
 
     fn create_escrow(&self, buyer: &Address, seller: &Address) -> u64 {
-        self.client().create_escrow(
-            buyer,
-            seller,
-            &self.arbiter,
-            &self.token,
-            &1_i128,
-            &1_u64,
-            &None,
-        )
+        self.client()
+            .create_escrow(buyer, seller, &self.arbiter, &self.token, &1_i128, &1_u64)
     }
 
     fn deposit(&self, id: u64, buyer: &Address) {
@@ -1412,5 +1400,121 @@ proptest! {
         assert_eq!(page.total, total);
         assert_eq!(page.ids, expected, "u32::MAX limit must return full remaining slice");
         assert_eq!(page.next_cursor, expected_next);
+    }
+}
+
+// -----------------------------------------------------------------------
+// P7: release with a review window
+// -----------------------------------------------------------------------
+
+/// ops: 0=request (frac/10 of the original amount, clamped to remaining),
+///      1=approve, 2=execute, 3=dispute (buyer), 4=resolve, 5=refund,
+///      6=advance time by `step` seconds.
+fn review_action() -> impl Strategy<Value = (u8, u8, bool, u64)> {
+    (0u8..=6, 1u8..=10, prop::bool::ANY, 0u64..=4 * 24 * 3600)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(256))]
+
+    /// Random sequences over the review-window flow never create or lose
+    /// tokens, never pay a request early, never pay one that a dispute,
+    /// refund or payout cleared, and never let the buyer refund around a
+    /// pending request after the deadline.
+    #[test]
+    fn p7_review_window_sequences_keep_funds_safe(
+        amount in 1i128..=MAX_AMOUNT,
+        timeout in 1u64..=30 * 24 * 3600,
+        actions in prop::collection::vec(review_action(), 0..=16),
+    ) {
+        use EscrowStatus::{Completed, Disputed, Funded, Refunded};
+
+        let w = setup_world();
+        w.mint_to_buyer(amount);
+        let id = w.create(amount, timeout);
+        w.escrow_client().deposit(&id);
+        let review = crate::DEFAULT_REVIEW_PERIOD;
+        let deadline = START + timeout;
+
+        let mut now = START;
+        let mut state = Funded;
+        let mut released: i128 = 0;
+        // (amount, release_at) of the pending request, as the model sees it.
+        let mut pending: Option<(i128, u64)> = None;
+
+        for (op, frac, pay_seller, step) in actions {
+            let client = w.escrow_client();
+            let before = w.pool_total();
+            let remaining = amount - released;
+
+            match op {
+                0 => {
+                    let ask = ((amount * i128::from(frac)) / 10).max(1).min(remaining.max(1));
+                    let res = client.try_request_release(&id, &ask);
+                    let ok = state == Funded && pending.is_none() && remaining > 0 && now <= deadline;
+                    prop_assert_eq!(res.is_ok(), ok, "request: state={:?} pending={:?} now={} deadline={}", state, pending, now, deadline);
+                    if ok {
+                        pending = Some((ask, now + review));
+                    }
+                }
+                1 => {
+                    let res = client.try_approve_release(&id);
+                    let ok = state == Funded && pending.is_some();
+                    prop_assert_eq!(res.is_ok(), ok, "approve: state={:?} pending={:?}", state, pending);
+                    if ok {
+                        let (ask, _) = pending.take().unwrap();
+                        released += ask;
+                        if released == amount { state = Completed; }
+                    }
+                }
+                2 => {
+                    let res = client.try_execute_release(&id);
+                    let ok = state == Funded && pending.is_some_and(|(_, at)| now >= at);
+                    prop_assert_eq!(res.is_ok(), ok, "execute: state={:?} pending={:?} now={}", state, pending, now);
+                    if ok {
+                        let (ask, _) = pending.take().unwrap();
+                        released += ask;
+                        if released == amount { state = Completed; }
+                    }
+                }
+                3 => {
+                    let res = client.try_dispute(&id, &w.buyer);
+                    let ok = state == Funded;
+                    prop_assert_eq!(res.is_ok(), ok);
+                    if ok { state = Disputed; pending = None; }
+                }
+                4 => {
+                    let res = client.try_resolve(&id, &pay_seller);
+                    let ok = state == Disputed;
+                    prop_assert_eq!(res.is_ok(), ok);
+                    if ok { released = amount; state = if pay_seller { Completed } else { Refunded }; }
+                }
+                5 => {
+                    let res = client.try_refund(&id);
+                    // After the deadline it is the buyer's refund, which a
+                    // pending request blocks; before it, the seller's.
+                    let blocked = now >= deadline && pending.is_some();
+                    let ok = state == Funded && !blocked;
+                    prop_assert_eq!(res.is_ok(), ok, "refund: state={:?} pending={:?} now={} deadline={}", state, pending, now, deadline);
+                    if blocked && state == Funded {
+                        prop_assert_eq!(res, Err(Ok(ForgeError::ReleasePending)));
+                    }
+                    if ok { released = amount; state = Refunded; pending = None; }
+                }
+                _ => {
+                    now += step;
+                    w.env.ledger().set_timestamp(now);
+                }
+            }
+
+            prop_assert_eq!(w.pool_total(), before, "no call may create or destroy tokens");
+            let record: EscrowData = w.escrow_client().get_escrow(&id);
+            prop_assert_eq!(record.released, released, "released must match the model");
+            prop_assert_eq!(record.status.clone(), state.clone());
+            let on_chain = w.escrow_client().get_release_request(&id).map(|r| (r.amount, r.release_at));
+            prop_assert_eq!(on_chain, pending, "pending request must match the model");
+            let (_, _, _, held) = w.pool();
+            prop_assert_eq!(held, amount - released, "custody must equal the unreleased balance");
+        }
     }
 }

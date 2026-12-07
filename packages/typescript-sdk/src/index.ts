@@ -1,5 +1,6 @@
 import { Buffer } from "buffer";
 import { Address } from "@stellar/stellar-sdk";
+import { Client as EscrowClient } from "./clients/escrow.js";
 import {
   AssembledTransaction,
   Client as ContractClient,
@@ -25,6 +26,9 @@ export * from "@stellar/stellar-sdk";
 export * as contract from "@stellar/stellar-sdk/contract";
 export * as rpc from "@stellar/stellar-sdk/rpc";
 export * from "./clients/index.js";
+export * from "./indexer.js";
+export * from "./event-decoders.js";
+export * from "./helpers.js";
 
 if (typeof window !== "undefined") {
   //@ts-ignore Buffer exists
@@ -35,227 +39,123 @@ export const networks = {
   testnet: {
     networkPassphrase: "Test SDF Network ; September 2015",
     contractId: "CC227UDF6WBLRTOKKVRIJN7BGSBK67ZGV6IDARJ2AMATGSQ7UZNBZHSB",
-  }
-} as const
-
+  },
+} as const;
 
 /**
  * A single three-party escrow record.
  */
 export interface EscrowData {
   /**
- * Absolute Unix timestamp (seconds) of the seller acceptance deadline
- * (#728). `None` — no acceptance deadline: the legacy `timeout` deadline
- * rules apply.
- */
-  acceptance_deadline: Option<u64>;
+   * Amount of `token` held in custody.
+   */
+  amount: i128;
   /**
- * Amount of `token` held in custody.
- */
-amount: i128;
+   * Neutral party deciding disputes. Recorded at creation; authorizes
+   * only `resolve`.
+   */
+  arbiter: string;
   /**
- * Tamper-evident hash commitment over the dispute evidence (#727).
- * `None` — no commitment was supplied at dispute time.
- */
-  evidence_commitment: Option<Buffer>;
+   * Party funding the escrow and the default refund recipient.
+   */
+  buyer: string;
   /**
- * Neutral party deciding disputes. Recorded at creation; authorizes
- * only `resolve`.
- */
-arbiter: string;
+   * Unix timestamp of creation.
+   */
+  created_at: u64;
   /**
- * Party funding the escrow and the default refund recipient.
- */
-buyer: string;
+   * Stable id, never reused.
+   */
+  escrow_id: u64;
   /**
- * Unix timestamp of creation.
- */
-created_at: u64;
+   * Party paid on release.
+   */
+  seller: string;
   /**
- * Stable id, never reused.
- */
-escrow_id: u64;
+   * Current lifecycle state.
+   */
+  status: EscrowStatus;
   /**
- * Party paid on release.
- */
-seller: string;
+   * Seconds after `created_at` at which the buyer may self-refund.
+   */
+  timeout: u64;
   /**
- * Current lifecycle state.
- */
-status: EscrowStatus;
-  /**
- * Seconds after `created_at` at which the buyer may self-refund.
- */
-timeout: u64;
-  /**
- * SEP-41 token contract custodied by this escrow.
- */
-token: string;
+   * SEP-41 token contract custodied by this escrow.
+   */
+  token: string;
 }
 
 /**
  * Lifecycle state of an escrow.
  */
-export type EscrowStatus = {tag: "Pending", values: void} | {tag: "Funded", values: void} | {tag: "Completed", values: void} | {tag: "Refunded", values: void} | {tag: "Disputed", values: void} | {tag: "Cancelled", values: void};
-
-/**
- * Settlement view of one basket component leg (#729).
- */
-export interface BasketComponentSummary {
-  /**
-   * The leg's token.
-   */
-  token: string;
-  /**
-   * The leg's escrowed amount (never changes after creation).
-   */
-  amount: i128;
-  /**
-   * The leg's cumulative amount paid to the seller (`released`).
-   */
-  released: i128;
-  /**
-   * The leg's balance currently in custody (`amount - released`).
-   */
-  held: i128;
-  /**
-   * The leg's value returned to the buyer (zero unless the basket is
-   * `Refunded`).
-   */
-  refunded: i128;
-}
-
-/**
- * Read-only settlement summary of a basket (#729): per-component entries
- * plus disjoint totals (`held + released + refunded == total_amount`).
- */
-export interface BasketSettlementSummary {
-  /**
-   * The basket's id.
-   */
-  escrow_id: u64;
-  /**
-   * The basket's current lifecycle status.
-   */
-  status: EscrowStatus;
-  /**
-   * The basket's acceptance deadline, if it has one (#728).
-   */
-  acceptance_deadline: Option<u64>;
-  /**
-   * Total value ever escrowed: `sum(leg.amount)` across components.
-   */
-  total_amount: i128;
-  /**
-   * Value in custody: `sum(leg.remaining())` across components.
-   */
-  held: i128;
-  /**
-   * Value already paid to the seller: `sum(leg.released)` across
-   * components (zero when the basket is `Refunded`).
-   */
-  released: i128;
-  /**
-   * Value returned to the buyer (`total_amount` when the basket is
-   * `Refunded`, else zero).
-   */
-  refunded: i128;
-  /**
-   * One entry per basket component, in the basket's leg order.
-   */
-  components: Array<BasketComponentSummary>;
-}
-
-/**
- * Lifecycle state of a review-window release request (#726).
- */
-export type ReleaseRequestState = {tag: "Pending", values: void} | {tag: "Approved", values: void} | {tag: "Expired", values: void};
-
-/**
- * A review-window release request on a funded escrow (#726).
- */
-export interface ReleaseRequest {
-  /**
-   * Absolute Unix timestamp (seconds) at which the request expires.
-   */
-  expiry: u64;
-  /**
-   * Current state of the request.
-   */
-  state: ReleaseRequestState;
-}
-
+export type EscrowStatus =
+  | { tag: "Pending"; values: void }
+  | { tag: "Funded"; values: void }
+  | { tag: "Completed"; values: void }
+  | { tag: "Refunded"; values: void }
+  | { tag: "Disputed"; values: void }
+  | { tag: "Cancelled"; values: void };
 
 /**
  * A page of escrow ids involving a participant.
- * 
+ *
  * Returned by [`SorobanForgeEscrow::escrows_for_participant`]; powered by
  * the per-party persistent index written at creation.
  */
 export interface ParticipantEscrowsPage {
   /**
- * Escrow ids on this page, in creation order.
- */
-ids: Array<u64>;
+   * Escrow ids on this page, in creation order.
+   */
+  ids: Array<u64>;
   /**
- * Offset for the next page, or `None` when `ids` ends the participant's
- * list. Replay it until `None` to iterate the whole list.
- */
-next_cursor: Option<u32>;
+   * Offset for the next page, or `None` when `ids` ends the participant's
+   * list. Replay it until `None` to iterate the whole list.
+   */
+  next_cursor: Option<u32>;
   /**
- * Total escrows involving the participant across all pages.
- */
-total: u32;
+   * Total escrows involving the participant across all pages.
+   */
+  total: u32;
 }
-
-
-
-
-
-
-
-
 
 /**
  * A participant in a multi-party flow (escrow, governance, ...).
  */
 export interface Party {
   /**
- * On-chain address of the participant.
- */
-address: string;
+   * On-chain address of the participant.
+   */
+  address: string;
   /**
- * Whether this party has granted approval for the current action.
- */
-approved: boolean;
+   * Whether this party has granted approval for the current action.
+   */
+  approved: boolean;
   /**
- * Human-readable role label, e.g. `"buyer"` or `"arbiter"`.
- */
-role: string;
+   * Human-readable role label, e.g. `"buyer"` or `"arbiter"`.
+   */
+  role: string;
 }
-
 
 /**
  * Inclusive time window expressed as Unix timestamps (seconds).
- * 
+ *
  * Stored as plain `u64` because `soroban_sdk` models time as `u64`; a
  * dedicated newtype would add conversions without benefit.
  */
 export interface TimeBounds {
   /**
- * Latest moment (inclusive) at which the window is active.
- */
-end: u64;
+   * Latest moment (inclusive) at which the window is active.
+   */
+  end: u64;
   /**
- * Earliest moment (inclusive) at which the window is active.
- */
-start: u64;
+   * Earliest moment (inclusive) at which the window is active.
+   */
+  start: u64;
 }
-
 
 /**
  * A page of results plus the cursor needed to fetch the next page.
- * 
+ *
  * Items are stored as serialized `Bytes` so the helper is agnostic to the
  * concrete value type a contract paginates. Callers decode each item into
  * their domain type. `Debug` is omitted because the SDK collection does not
@@ -263,85 +163,84 @@ start: u64;
  */
 export interface PaginatedResult {
   /**
- * Cursor describing the next page (offset advanced by `limit`).
- */
-cursor: PaginationCursor;
+   * Cursor describing the next page (offset advanced by `limit`).
+   */
+  cursor: PaginationCursor;
   /**
- * Items on this page.
- */
-items: Array<Buffer>;
+   * Items on this page.
+   */
+  items: Array<Buffer>;
   /**
- * Total number of items across all pages.
- */
-total: u32;
+   * Total number of items across all pages.
+   */
+  total: u32;
 }
-
 
 /**
  * Offset/limit pair for paginated reads.
  */
 export interface PaginationCursor {
   /**
- * Maximum number of items to return.
- */
-limit: u32;
+   * Maximum number of items to return.
+   */
+  limit: u32;
   /**
- * Number of items to skip from the start of the full result set.
- */
-offset: u32;
+   * Number of items to skip from the start of the full result set.
+   */
+  offset: u32;
 }
 
 /**
  * Shared error type used across all Soroban Forge contracts.
- * 
+ *
  * Defining a single error enum in `shared-utils` keeps the on-chain error
  * space consistent and intelligible to SDK consumers, and avoids every
  * contract re-declaring the same failure modes. Contract crates may expose
  * their own domain-specific errors, but should prefer these where they fit.
- * 
+ *
  * Error codes start at 1; code 0 is reserved by the Soroban host.
  */
 export const ForgeError = {
   /**
    * The caller is not permitted to perform this action.
    */
-  1: {message:"Unauthorized"},
+  1: { message: "Unauthorized" },
   /**
    * The requested entity (escrow, proposal, subscription, ...) does not exist.
    */
-  2: {message:"NotFound"},
+  2: { message: "NotFound" },
   /**
    * One or more arguments failed validation (e.g. zero amount, bad address).
    */
-  3: {message:"InvalidInput"},
+  3: { message: "InvalidInput" },
   /**
    * The contract does not hold enough balance to satisfy the operation.
    */
-  4: {message:"InsufficientFunds"},
+  4: { message: "InsufficientFunds" },
   /**
    * The entity was already initialised; re-initialisation is rejected.
    */
-  5: {message:"AlreadyInitialized"},
+  5: { message: "AlreadyInitialized" },
   /**
    * The entity was expected to be initialised but was not.
    */
-  6: {message:"NotInitialized"},
+  6: { message: "NotInitialized" },
   /**
    * An operation was attempted after its deadline elapsed.
    */
-  7: {message:"DeadlineReached"},
+  7: { message: "DeadlineReached" },
   /**
    * A required token allowance was lower than the amount being spent.
    */
-  8: {message:"InsufficientAllowance"},
+  8: { message: "InsufficientAllowance" },
   /**
    * An arithmetic operation overflowed.
    */
-  9: {message:"ArithmeticOverflow"},
+  9: { message: "ArithmeticOverflow" },
   /**
    * Contract-specific error that does not map to the categories above.
    */
-  10: {message:"Custom"},
+  10: { message: "Custom" },
   /**
    * A SEP-41 token invocation failed (insufficient balance, missing or
    * deauthorized trustline, undeployed token contract, or token-logic
@@ -350,14 +249,14 @@ export const ForgeError = {
    * code, so it is bucketed; the root cause remains visible in the
    * transaction's diagnostic events.
    */
-  11: {message:"TokenTransferFailed"},
+  11: { message: "TokenTransferFailed" },
   /**
    * A cross-contract invocation failed (target reverted or host
    * abort). The target reverts are surfaced here so the caller can
    * distinguish them from token-transfer failures, and the invoking
    * transaction is left un-executed.
    */
-  12: {message:"ContractInvocationFailed"},
+  12: { message: "ContractInvocationFailed" },
   /**
    * The requested withdrawal would push a token's rolling-window total
    * past its configured withdrawal limit. Kept distinct from
@@ -365,7 +264,7 @@ export const ForgeError = {
    * (a valid withdrawal that is too large right now) from a malformed
    * argument.
    */
-  13: {message:"WithdrawalLimitExceeded"},
+  13: { message: "WithdrawalLimitExceeded" },
   /**
    * A subscription is in the `PastDue` lapsed state and the requested
    * operation cannot be performed until a catch-up charge restores it to
@@ -373,18 +272,89 @@ export const ForgeError = {
    * can tell a lapsed billing state from an argument that was merely
    * too early.
    */
-  14: {message:"SubscriptionPastDue"},
+  14: { message: "SubscriptionPastDue" },
   /**
    * A proposer has reached the maximum allowed concurrent active proposals
    * or is within the proposer cooldown window.
    */
-  15: {message:"ProposerCooldown"}
-}
+  15: { message: "ProposerCooldown" },
+};
 
+/**
+ * A single escrow contract result, decoded from the Stellar SDK's `Result<T>`
+ * shape. A successful invocation includes the typed payload; a reverted call
+ * includes a structured error object that can be inspected by callers without
+ * spelunking through raw JSON.
+ */
+export type EscrowResult<T> =
+  | { ok: true; value: T }
+  | {
+      ok: false;
+      error: {
+        code?: number;
+        message?: string;
+        raw?: unknown;
+      };
+    };
+
+/**
+ * Decode a generated escrow invocation result into a small, inspectable
+ * JavaScript shape. This is intentionally narrow and escrow-specific: it
+ * handles the exact success/error payloads returned by the generated client
+ * without modifying the client surface itself.
+ */
+export function decodeEscrowResult<T>(raw: unknown): EscrowResult<T> {
+  if (!raw || typeof raw !== "object" || !("ok" in raw)) {
+    return {
+      ok: false,
+      error: {
+        message: "Malformed escrow result payload",
+        raw,
+      },
+    };
+  }
+
+  const result = raw as Record<string, unknown>;
+
+  if (result.ok === true) {
+    return {
+      ok: true,
+      value: result.value as T,
+    };
+  }
+
+  const error = result.error;
+  if (error && typeof error === "object") {
+    const errRecord = error as Record<string, unknown>;
+    const code =
+      typeof errRecord.code === "number" ? errRecord.code : undefined;
+    const message =
+      typeof errRecord.message === "string"
+        ? errRecord.message
+        : "Unknown error";
+
+    return {
+      ok: false,
+      error: {
+        code,
+        message,
+        raw: error,
+      },
+    };
+  }
+
+  return {
+    ok: false,
+    error: {
+      message: "Unknown error",
+      raw: result.error ?? raw,
+    },
+  };
+}
 
 /**
  * Audit metadata attached to a persisted value.
- * 
+ *
  * Contracts store domain data in Soroban instance storage; wrapping it with
  * this record lets callers (and off-chain indexers) see when a value was last
  * written. The payload is stored as opaque serialized bytes so the record is
@@ -393,13 +363,187 @@ export const ForgeError = {
  */
 export interface StorageEntry {
   /**
- * Unix timestamp (seconds) at which the entry was last written.
- */
-updated_at: u64;
+   * Unix timestamp (seconds) at which the entry was last written.
+   */
+  updated_at: u64;
   /**
- * The stored payload, serialized as opaque Soroban bytes.
- */
-value: Buffer;
+   * The stored payload, serialized as opaque Soroban bytes.
+   */
+  value: Buffer;
 }
 
-export { Client } from "./clients/escrow.js";
+export interface Client {
+  /**
+   * Construct and simulate a cancel transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * Cancel a `Pending` escrow. Requires the buyer. Nothing has moved,
+   * so no token transfer occurs.
+   */
+  cancel: (
+    { escrow_id }: { escrow_id: u64 },
+    options?: MethodOptions,
+  ) => Promise<AssembledTransaction<Result<void>>>;
+
+  /**
+   * Construct and simulate a refund transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * Refund the buyer.
+   *
+   * Pre-deadline: seller authorizes (voluntary refund). Post-deadline:
+   * buyer authorizes (reclaim of unfulfilled funds).
+   */
+  refund: (
+    { escrow_id }: { escrow_id: u64 },
+    options?: MethodOptions,
+  ) => Promise<AssembledTransaction<Result<void>>>;
+
+  /**
+   * Construct and simulate a deposit transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * Fund the escrow, pulling tokens from the buyer into this contract.
+   *
+   * Ordering: transfer **first**, state write **second** — see the
+   * module docs for why the inverse would be a fund-safety bug.
+   */
+  deposit: (
+    { escrow_id }: { escrow_id: u64 },
+    options?: MethodOptions,
+  ) => Promise<AssembledTransaction<Result<void>>>;
+
+  /**
+   * Construct and simulate a dispute transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * Raise a dispute: the claimant (buyer or seller) authorizes, while
+   * `Funded`. Freezes all payout paths until the arbiter resolves.
+   */
+  dispute: (
+    { escrow_id, claimant }: { escrow_id: u64; claimant: string },
+    options?: MethodOptions,
+  ) => Promise<AssembledTransaction<Result<void>>>;
+
+  /**
+   * Construct and simulate a release transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * Release funds to the seller. Seller-authorized: delivery
+   * confirmation by the paid party, not the paying one.
+   */
+  release: (
+    { escrow_id }: { escrow_id: u64 },
+    options?: MethodOptions,
+  ) => Promise<AssembledTransaction<Result<void>>>;
+
+  /**
+   * Construct and simulate a resolve transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * Resolve a dispute: arbiter only, final. Pays the full amount to the
+   * seller (`true`) or refunds the buyer (`false`).
+   */
+  resolve: (
+    {
+      escrow_id,
+      in_favor_of_seller,
+    }: { escrow_id: u64; in_favor_of_seller: boolean },
+    options?: MethodOptions,
+  ) => Promise<AssembledTransaction<Result<void>>>;
+
+  /**
+   * Construct and simulate a touch_ttl transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * Permissionless keeper: bump the escrow entry's TTL without changing
+   * any state. The existence check is deliberate — touching a missing
+   * id must fail loudly so a keeper can distinguish "extended" from
+   * "no such escrow".
+   */
+  touch_ttl: (
+    { escrow_id }: { escrow_id: u64 },
+    options?: MethodOptions,
+  ) => Promise<AssembledTransaction<Result<void>>>;
+
+  /**
+   * Construct and simulate a get_escrow transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * Read the full escrow record.
+   */
+  get_escrow: (
+    { escrow_id }: { escrow_id: u64 },
+    options?: MethodOptions,
+  ) => Promise<AssembledTransaction<Result<EscrowData>>>;
+
+  /**
+   * Construct and simulate a get_status transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * Read the current lifecycle status.
+   */
+  get_status: (
+    { escrow_id }: { escrow_id: u64 },
+    options?: MethodOptions,
+  ) => Promise<AssembledTransaction<Result<EscrowStatus>>>;
+
+  /**
+   * Construct and simulate a create_escrow transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * Create a new escrow and return its stable id.
+   *
+   * Only the buyer authorizes at creation. The arbiter does not
+   * authorize either: they must be able to `resolve` later even if
+   * they never participated in creation.
+   */
+  create_escrow: (
+    {
+      buyer,
+      seller,
+      arbiter,
+      token,
+      amount,
+      timeout,
+    }: {
+      buyer: string;
+      seller: string;
+      arbiter: string;
+      token: string;
+      amount: i128;
+      timeout: u64;
+    },
+    options?: MethodOptions,
+  ) => Promise<AssembledTransaction<Result<u64>>>;
+
+  /**
+   * Construct and simulate a escrows_for_participant transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * Read the creation-order escrow ids one page at a time for a
+   * participant. Read-only: never mutates storage and never errors — an
+   * unknown address or one with no escrows simply yields an empty page.
+   */
+  escrows_for_participant: (
+    {
+      participant,
+      cursor,
+      limit,
+    }: { participant: string; cursor: u32; limit: u32 },
+    options?: MethodOptions,
+  ) => Promise<AssembledTransaction<ParticipantEscrowsPage>>;
+}
+export class Client extends ContractClient {
+  static async deploy<T = Client>(
+    /** Options for initializing a Client as well as for calling a method, with extras specific to deploying. */
+    options: MethodOptions &
+      Omit<ContractClientOptions, "contractId"> & {
+        /** The hash of the Wasm blob, which must already be installed on-chain. */
+        wasmHash: Buffer | string;
+        /** Salt used to generate the contract's ID. Passed through to {@link Operation.createCustomContract}. Default: random. */
+        salt?: Buffer | Uint8Array;
+        /** The format used to decode `wasmHash`, if it's provided as a string. */
+        format?: "hex" | "base64";
+      },
+  ): Promise<AssembledTransaction<T>> {
+    return ContractClient.deploy(null, options);
+  }
+  constructor(public readonly options: ContractClientOptions) {
+    super(
+      new ContractSpec(new EscrowClient(options).spec.entries),
+      options,
+    );
+  }
+  public readonly fromJSON = {
+    cancel: this.txFromJSON<Result<void>>,
+    refund: this.txFromJSON<Result<void>>,
+    deposit: this.txFromJSON<Result<void>>,
+    dispute: this.txFromJSON<Result<void>>,
+    release: this.txFromJSON<Result<void>>,
+    resolve: this.txFromJSON<Result<void>>,
+    touch_ttl: this.txFromJSON<Result<void>>,
+    get_escrow: this.txFromJSON<Result<EscrowData>>,
+    get_status: this.txFromJSON<Result<EscrowStatus>>,
+    create_escrow: this.txFromJSON<Result<u64>>,
+    escrows_for_participant: this.txFromJSON<ParticipantEscrowsPage>,
+  };
+}
