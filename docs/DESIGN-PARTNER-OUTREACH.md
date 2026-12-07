@@ -11,13 +11,15 @@ under 150 words; every claim links evidence; the ask is one round.
 Hi [name/team] — I maintain Soroban Forge, an open-source escrow
 primitive on Stellar, deployed and receipt-verified on testnet:
 
-- Contract: `CC227UDF6WBLRTOKKVRIJN7BGSBK67ZGV6IDARJ2AMATGSQ7UZNBZHSB`
-- Three live rounds with real SEP-41 movement (release + both dispute
-  outcomes), conservation verified on-chain:
+- Contract: `CAMBKWJEDXBSZ4VNA2OLSQ4GTDR7FGMXVAECJKVLI4XQ6JXDOOXHGGC5`
+  (the v0.2.0 release artifact)
+- Five live rounds with real SEP-41 movement (release, both dispute
+  outcomes, and the review window with early execution refused), the
+  contract back to zero afterwards:
   https://github.com/Meet-hybrid/soroban-forge#proof-at-a-glance
 - Generated TS client (`@soroban-forge/escrow-client`), lifecycle events,
   arbiter dispute flow, per-record storage with TTL keeping.
-  soroban-sdk 27.0.6. 107 tests incl. randomized property suites.
+  soroban-sdk 29.0.1, with randomized property suites.
 
 **The ask:** one pilot — a single create → deposit → payout round through
 your product's flow, and one public sentence of feedback. Integration is

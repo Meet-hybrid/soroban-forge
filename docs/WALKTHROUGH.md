@@ -41,13 +41,13 @@ bash scripts/demo-testnet.sh --verify-deployed \
 Expected output includes:
 
 ```text
-contract: CC227UDF6WBLRTOKKVRIJN7BGSBK67ZGV6IDARJ2AMATGSQ7UZNBZHSB
-verified sha256: ccbb6603cce6d194407b822df110c91324939cea92ba21937a6d9f1e2c9e48b9 (18041 bytes)
+contract: CAMBKWJEDXBSZ4VNA2OLSQ4GTDR7FGMXVAECJKVLI4XQ6JXDOOXHGGC5
+verified sha256: b6cf21d16c45271939d2907398e3b26ee1c10ad55ef7968d5d46aac9bf67fc53 (74769 bytes)
 ```
 
 The receipt is ignored by git and records `"status": "verified_deployed"` with
 the contract ID and both hashes. To reproduce those bytes from source, see
-"Reproduce the deployed artifact from source" in the [README](../README.md).
+"Reproduce the deployed artifact" in the [README](../README.md).
 
 `--dry-run` needs no Stellar CLI or network, but only prints the planned flow
 and writes a template receipt (`"status": "dry_run"`, empty hashes). It
@@ -69,7 +69,9 @@ export TOKEN_ID=CA...
 ```
 
 The buyer must be funded and hold at least `AMOUNT` units of `TOKEN_ID`. The
-seller must have the required trustline. The issuer identity is checked as a
+seller must have the required trustline. Use a token other than native XLM:
+the buyer pays transaction fees in XLM, which would break the exact balance
+checks. The issuer identity is checked as a
 configured participant; the harness does not mint or fund accounts.
 
 ## Step 3: run the live smoke flow

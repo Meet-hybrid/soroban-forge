@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Testnet proof deployment is now the v0.2.0 release.** The escrow WASM
+  attached to the v0.2.0 release (`b6cf21d1…fc53`) is deployed at
+  `CAMBKWJEDXBSZ4VNA2OLSQ4GTDR7FGMXVAECJKVLI4XQ6JXDOOXHGGC5` and proven live in
+  five rounds (release, both dispute outcomes, review window with early
+  execution refused, buyer approval); transactions are in
+  `docs/testnet/escrow-v0.2.0-receipt.json`. `networks.testnet`, the README
+  proof table, the walkthrough and docs point to it. The SDK's top-level
+  `Client` type now lists every escrow method (it listed only the 11 of the
+  first deployment).
+
+### Fixed
+- `scripts/demo-testnet.sh` live mode works with the pinned stellar-cli 28:
+  it passed `--output json`, which the CLI rejects, and had the seller call
+  `release`, which is buyer-signed since the review-window change.
+
 ## [0.2.0] - 2026-12-07
 
 ### Added
