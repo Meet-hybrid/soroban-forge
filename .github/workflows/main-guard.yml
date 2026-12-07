@@ -1,0 +1,33 @@
+name: Main Source Guard
+
+# main is what Vercel deploys to production. Only promotions reach it: a
+# pull request from develop or a promote/* branch of this repository.
+# Contributor pull requests belong on develop.
+#
+# pull_request_target runs the copy of this file that is already on main,
+# so a pull request cannot change or remove the check. It never checks out
+# or runs pull request code; it only reads the branch names.
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited]
+
+permissions: {}
+
+jobs:
+  source:
+    name: Main Source Guard
+    runs-on: ubuntu-latest
+    steps:
+      - name: Allow only develop or promote/* from this repository
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPO: ${{ github.repository }}
+        run: |
+          if [[ "$HEAD_REPO" == "$BASE_REPO" && ( "$HEAD_REF" == develop || "$HEAD_REF" == promote/* ) ]]; then
+            echo "Promotion from $HEAD_REF: allowed."
+            exit 0
+          fi
+          echo "::error::Pull requests into main must come from develop or a promote/* branch of $BASE_REPO (this one is $HEAD_REPO:$HEAD_REF). Please change the base branch to develop."
+          exit 1
