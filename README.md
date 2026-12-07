@@ -20,35 +20,37 @@ a dispute and vesting, with every token accounted for. See
 
 ## Proof at a glance
 
-The escrow contract is **deployed and verified on Stellar testnet**. Every
-step below was executed live. Check the deployed bytes yourself with
-`bash scripts/demo-testnet.sh --verify-deployed` (read-only, no keys); see the
-[step-by-step walkthrough with expected output](docs/WALKTHROUGH.md).
+The escrow contract from the **v0.2.0 release is deployed and verified on Stellar
+testnet**. Every step below was executed live on 2026-12-07. Check the deployed
+bytes yourself with `bash scripts/demo-testnet.sh --verify-deployed` (read-only,
+no keys); every transaction is listed in
+[docs/testnet/escrow-v0.2.0-receipt.json](docs/testnet/escrow-v0.2.0-receipt.json),
+and the [walkthrough](docs/WALKTHROUGH.md) shows each step with expected output.
 
-| Artifact         | Value                                                                       |
-| ---------------- | --------------------------------------------------------------------------- |
-| Network          | Stellar Testnet (`Test SDF Network ; September 2015`)                       |
-| Escrow contract  | `CC227UDF6WBLRTOKKVRIJN7BGSBK67ZGV6IDARJ2AMATGSQ7UZNBZHSB`                  |
-| WASM sha256      | `ccbb6603cce6d194407b822df110c91324939cea92ba21937a6d9f1e2c9e48b9`          |
-| Built from       | commit `34c7f06` · soroban-sdk 27.0.6 · rustc 1.96.0 · 18,041 bytes         |
-| Demo token (SAC) | `CBJQ53EOHB5MWSS7CETN523WILLNVS7NQAQQAQIS5QAYTPRCZSGKL23O` (`credit` asset) |
-| Roles            | buyer `GCTEIX…VSGF` · seller `GCGPZ3…4SFS` · arbiter `GCR7CB…GJTQ`          |
+| Artifact        | Value                                                                                         |
+| --------------- | --------------------------------------------------------------------------------------------- |
+| Network         | Stellar Testnet (`Test SDF Network ; September 2015`)                                         |
+| Escrow contract | `CAMBKWJEDXBSZ4VNA2OLSQ4GTDR7FGMXVAECJKVLI4XQ6JXDOOXHGGC5`                                    |
+| WASM sha256     | `b6cf21d16c45271939d2907398e3b26ee1c10ad55ef7968d5d46aac9bf67fc53`                            |
+| Built from      | [v0.2.0 release](https://github.com/Meet-hybrid/soroban-forge/releases/tag/v0.2.0) asset · commit `86112ca` · soroban-sdk 29.0.1 · rustc 1.96.0 · 74,769 bytes |
+| Deployed        | [upload](https://stellar.expert/explorer/testnet/tx/c58e4688417b1a222d0a996629994c63765e8e1c665ca189bc21c640489ec2bc) · [deploy](https://stellar.expert/explorer/testnet/tx/1611cf873b83acf8bc9a94806ce0468028c18df91e16335d83a9399b7c166149) |
+| Token           | native XLM (SAC `CDLZFC3S…CYSC`), 50 XLM per escrow                                            |
 
-| Round | Flow                                                   | Transaction                                                                                                                                         |
-| ----- | ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1     | create → deposit → release (seller paid 500)           | [create 817950c8…](https://stellar.expert/explorer/testnet/tx/817950c8ad95ecad9636783e5e8e8b8e515f94e3364b63c2c02328ff3b675bb9) · deposit · release |
-| 2     | create → deposit → dispute(buyer) → resolve for seller | dispute + resolve transactions                                                                                                                      |
-| 3     | create → deposit → dispute(seller) → resolve for buyer | dispute + resolve transactions                                                                                                                      |
+| Round | Flow                                                                         | Result                                                                                                                       |
+| ----- | ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| 1     | create → deposit → release (buyer pays the seller)                           | Completed · [release](https://stellar.expert/explorer/testnet/tx/7caa28bf292b5476980dd5edd86f1d236b446c85334dd89d6eb44a12bad761f0)                                 |
+| 2     | create → deposit → dispute (buyer) → arbiter resolves for the seller         | Completed · [resolve](https://stellar.expert/explorer/testnet/tx/adc7764758bc4e80a8587cc1809c35910fd6fc4322fe7b84fbec48ca0a5e2f10)                                 |
+| 3     | create → deposit → dispute (seller) → arbiter resolves for the buyer         | Refunded · [resolve](https://stellar.expert/explorer/testnet/tx/0389ac0db71bd0d2b81ec69fc81ea09241d35e9bd299f643b42bb8496f8943bb)                                  |
+| 4     | review window: seller requests → execute refused early → anyone executes    | Completed · early execute refused (`DeadlineReached`) · [execute](https://stellar.expert/explorer/testnet/tx/ef1d4f2c0b75e8255611c10fbd2ea9272b2f22e320f43c372dec3962429ceff5) after 60 s |
+| 5     | review window: seller requests → buyer approves at once                      | Completed · [approve](https://stellar.expert/explorer/testnet/tx/7126c3f402ceb724ec9de50c9ce1eace434cda237eef0341cbeb549109c73add)                                 |
 
-**Release with a review window** (seller requests, buyer approves or disputes,
-then anyone executes) is newer than this deployment and was proven on a fresh
-one: see [the escrow docs](docs/contracts/escrow.md#testnet-proof).
-
-After all three rounds: **buyer 500 + seller 1000 = 1500 credit minted; the
-contract holds zero** — the on-chain conservation property (`deposited ==
-paid out`) verified on a live network, matching the in-repo property test.
-The token-transfer event from round 1's deposit is visible in the transaction
-linked above: 500 `credit` moved buyer → contract.
+The contract held 0 before the first round, 50 XLM while each escrow was funded,
+and **0 after all five**: everything deposited was paid out or refunded,
+matching the in-repo conservation property test. The scripted smoke check
+(`scripts/demo-testnet.sh`, live mode) also passed against this deployment with
+a test asset: buyer 99,500 + seller 500 = 100,000 minted, contract 0, and the
+`escrow_created`, `deposited` and `released` events confirmed in the
+transaction receipts.
 
 ### Verify the deployed contract
 
@@ -60,36 +62,45 @@ but no keys or funds, and writes a machine-readable receipt:
 
 ```bash
 bash scripts/demo-testnet.sh --verify-deployed --receipt artifacts/escrow-smoke-receipt.json
-# verified sha256: ccbb6603…48b9 (18041 bytes)
+# verified sha256: b6cf21d1…fc53 (74769 bytes)
 ```
 
 `--dry-run` needs nothing at all, but only prints the planned flow and writes a
 template receipt; it verifies nothing.
 
 For a live `create_escrow → deposit → release` check, provide existing Stellar
-CLI identities and explicit `ESCROW_ID` and `TOKEN_ID` values. The live flow
+CLI identities and explicit `ESCROW_ID` and `TOKEN_ID` values (a token other
+than XLM, so transaction fees don't affect the balance checks). The live flow
 first runs the same deployed-WASM check, then asserts `Completed`, verifies
 successful transaction receipts contain the expected lifecycle events, checks
 buyer/seller/contract conservation, and records transaction hashes in the JSON
 receipt. It never creates, funds, prints, or commits keys. See the
 [reviewer walkthrough](docs/WALKTHROUGH.md) for the complete command.
 
-### Reproduce the deployed artifact from source
+### Reproduce the deployed artifact
 
-The deployed WASM was built from commit `34c7f06`, before the workspace moved to
-soroban-sdk 29, so today's source builds different bytes. Rebuilding that commit
-reproduces the deployed hash exactly (verified with rustc 1.96.0):
+The deployed bytes are the `soroban_forge_escrow.wasm` attached to the
+[v0.2.0 release](https://github.com/Meet-hybrid/soroban-forge/releases/tag/v0.2.0),
+built by `release.yml` from the tagged commit and recorded in the release's
+`provenance-manifest.json`:
 
 ```bash
-git worktree add ../forge-deployed 34c7f06
-cd ../forge-deployed
-cargo +1.96.0 build --locked --release --target wasm32v1-none -p soroban-forge-escrow
-sha256sum target/wasm32v1-none/release/soroban_forge_escrow.wasm
-# ccbb6603cce6d194407b822df110c91324939cea92ba21937a6d9f1e2c9e48b9
+gh release download v0.2.0 -R Meet-hybrid/soroban-forge -p soroban_forge_escrow.wasm
+sha256sum soroban_forge_escrow.wasm
+# b6cf21d16c45271939d2907398e3b26ee1c10ad55ef7968d5d46aac9bf67fc53
 ```
+
+To rebuild it from source, check out `v0.2.0` and run the same build as the
+release workflow (`stellar contract build --locked --profile release --optimize=false`
+with stellar-cli 28.0.0 and the pinned rustc 1.96.0). A byte-for-byte rebuild
+of this artifact outside CI has not been checked yet.
 
 To compare any local artifact without network access, use the CLI:
 `soroban-forge inspect --dry-run --wasm <path> --expected <sha256>`.
+
+The previous proof deployment (`CC227UDF…BZHSB`, built from `34c7f06` with
+soroban-sdk 27) is still on testnet and is the one used by the
+[OpenZeppelin token proof](docs/OPENZEPPELIN.md); it predates review windows.
 
 > Honest notes: testnet only (no mainnet deployment); the smoke harness uses
 > caller-provided CLI identities and never manages private keys; two-auth
