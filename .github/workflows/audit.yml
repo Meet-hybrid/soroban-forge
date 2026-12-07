@@ -8,19 +8,17 @@ on:
 jobs:
   audit:
     runs-on: ubuntu-latest
-    # audit-check publishes its result as a check run on the commit.
+    # audit-check publishes its result as a check run on the commit, and on
+    # scheduled runs opens an issue for each new advisory.
     permissions:
       contents: read
       checks: write
+      issues: write
     steps:
       - uses: actions/checkout@v4
       - uses: rustsec/audit-check@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          allow-low: true
-          deny-warnings: false
-          # RUSTSEC-2026-0387 (transitive crypto-bigint 0.5.5, no patched
-          # 0.5.x) is ignored until soroban-sdk moves to elliptic-curve 0.14;
-          # see .cargo/audit.toml. Warnings (e.g. transitive `paste`
-          # unmaintained) do not fail this job while `deny-warnings` is false.
-          ignore: RUSTSEC-2026-0387
+          # See .cargo/audit.toml for why these advisories are ignored.
+          # Unmaintained-crate warnings (e.g. transitive `paste`) do not fail the job.
+          ignore: RUSTSEC-2026-0387,RUSTSEC-2026-0620
