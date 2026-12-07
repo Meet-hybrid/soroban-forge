@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 type Issue = {
   number: number;
@@ -14,9 +14,9 @@ type Issue = {
 
 type Filter = "open" | "needs" | "outside" | "assigned" | "people" | "closed" | "all";
 
-const API =
-  "https://api.github.com/repos/Meet-hybrid/soroban-forge/issues?state=all&per_page=100";
 const FALLBACK: Issue[] = [];
+
+type BoardData = { issues: Issue[]; closedTotal: number | null; fetchedAt: string; error?: string };
 
 function isWave(issue: Issue) {
   return issue.labels.some(
@@ -87,24 +87,33 @@ export default function IssuesPage() {
   const [status, setStatus] = useState("Loading GitHub…");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [closedTotal, setClosedTotal] = useState<number | null>(null);
+
+  // A ref, not state, guards against overlapping requests: depending on
+  // `loading` would give `refresh` a new identity after every request and
+  // re-run the effect below in an endless fetch loop.
+  const inFlight = useRef(false);
 
   const refresh = useCallback(async () => {
-    if (loading) return;
+    if (inFlight.current) return;
+    inFlight.current = true;
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch(`${API}&_=${Date.now()}`, { headers: { Accept: "application/vnd.github+json" } });
-      if (!response.ok) throw new Error(`GitHub returned ${response.status}`);
-      const data = (await response.json()) as Array<Issue & { pull_request?: unknown }>;
-      setIssues(data.filter((issue) => !issue.pull_request));
-      setStatus(`Live · updated ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`);
+      const response = await fetch("/api/issues", { cache: "no-store" });
+      const data = (await response.json()) as BoardData;
+      if (!response.ok || data.error) throw new Error(data.error ?? `Server returned ${response.status}`);
+      setIssues(data.issues);
+      setClosedTotal(data.closedTotal);
+      setStatus(`Updated ${new Date(data.fetchedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`);
     } catch (cause) {
       setError(`Could not refresh GitHub issues. ${cause instanceof Error ? cause.message : "Showing the last available list."}`);
       setStatus("Showing saved data");
     } finally {
+      inFlight.current = false;
       setLoading(false);
     }
-  }, [loading]);
+  }, []);
 
   // The initial fetch synchronizes this client page with GitHub after hydration.
   // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -119,11 +128,14 @@ export default function IssuesPage() {
       assigned: wave.filter((issue) => issue.assignees.length > 0).length,
       unassigned: wave.filter((issue) => issue.assignees.length === 0).length,
       outside: open.filter((issue) => !isWave(issue)).length,
-      closed: issues.filter((issue) => issue.state === "closed").length,
+      closed: closedTotal ?? issues.filter((issue) => issue.state === "closed").length,
+      contributors: new Set(open.flatMap((issue) => issue.assignees.map((a) => a.login))).size,
       stale: open.filter(isStale).length,
       attention: open.filter((issue) => (isWave(issue) && issue.assignees.length === 0) || isStale(issue)).length,
     };
-  }, [issues]);
+  }, [issues, closedTotal]);
+
+  const loadedClosed = issues.length - counts.open;
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -147,17 +159,17 @@ export default function IssuesPage() {
       }));
       return [...people.entries()].map(([name, items]) => ({ name, subtitle: `${items.length} assigned issue${items.length === 1 ? "" : "s"}`, items }));
     }
-    if (filter === "closed") return [{ name: "Closed issues", subtitle: "Completed or otherwise closed", items: filtered }];
+    if (filter === "closed") return [{ name: "Closed issues", subtitle: `${loadedClosed} most recently updated of ${counts.closed}`, items: filtered }];
     const open = filtered.filter((issue) => issue.state === "open");
     return [
       { name: "Open · no Wave label", subtitle: "Not currently labeled for Stellar Wave", items: open.filter((issue) => !isWave(issue)) },
       { name: "Wave-labeled · unassigned", subtitle: "Waiting for an assignee", items: open.filter((issue) => isWave(issue) && issue.assignees.length === 0) },
       { name: "Wave-labeled · assigned", subtitle: "Assigned on GitHub", items: open.filter((issue) => isWave(issue) && issue.assignees.length > 0) },
-      ...(filter === "all" ? [{ name: "Closed", subtitle: "Closed GitHub issues", items: filtered.filter((issue) => issue.state === "closed") }] : []),
+      ...(filter === "all" ? [{ name: "Closed", subtitle: `${loadedClosed} most recently updated of ${counts.closed}`, items: filtered.filter((issue) => issue.state === "closed") }] : []),
     ];
-  }, [filter, filtered]);
+  }, [filter, filtered, loadedClosed, counts.closed]);
 
-  const tabs: Array<[Filter, string, number]> = [["open", "Open", counts.open], ["needs", "Wave unassigned", counts.unassigned], ["outside", "No Wave label", counts.outside], ["assigned", "Wave assigned", counts.assigned], ["people", "By assignee", new Set(issues.flatMap((issue) => issue.assignees.map((a) => a.login))).size], ["closed", "Closed", counts.closed], ["all", "All issues", issues.length]];
+  const tabs: Array<[Filter, string, number]> = [["open", "Open", counts.open], ["needs", "Wave unassigned", counts.unassigned], ["outside", "No Wave label", counts.outside], ["assigned", "Wave assigned", counts.assigned], ["people", "By assignee", counts.contributors], ["closed", "Closed", counts.closed], ["all", "All issues", counts.open + counts.closed]];
 
   return (
     <main className="issue-shell">
@@ -168,16 +180,16 @@ export default function IssuesPage() {
       <div className="issue-intro"><span><strong>One live view of the Soroban Forge queue.</strong> Track ownership, Wave labels, and contribution opportunities from GitHub.</span><code>Meet-hybrid / soroban-forge</code></div>
       <section className="issue-stats"><Stat label="Open issues" value={counts.open} tone="blue" /><Stat label="Stellar Wave label" value={counts.wave} tone="green" /><Stat label="Wave assigned" value={counts.assigned} tone="blue" /><Stat label="Wave unassigned" value={counts.unassigned} tone="amber" /><Stat label="No Wave label" value={counts.outside} tone="amber" /><Stat label="Closed" value={counts.closed} /></section>
       <section className="issue-pulse">
-        <div className="issue-pulse-copy"><div className="issue-eyebrow">Repository operating pulse</div><h2>Turn the queue into momentum.</h2><p>Start with an unassigned Wave issue, or revive work that has gone quiet. This view keeps contributor effort pointed at the highest-value next move.</p><div className="issue-progress"><span><b>{counts.open ? Math.round((counts.assigned / counts.open) * 100) : 0}%</b> ownership coverage</span><div><i style={{ width: `${counts.open ? Math.round((counts.assigned / counts.open) * 100) : 0}%` }} /></div></div></div>
-        <div className="issue-pulse-metrics"><div><strong>{counts.attention}</strong><span>needs attention</span></div><div><strong>{counts.stale}</strong><span>stale &gt; 14 days</span></div><div><strong>{new Set(issues.flatMap((issue) => issue.assignees.map((a) => a.login))).size}</strong><span>active contributors</span></div></div>
+        <div className="issue-pulse-copy"><div className="issue-eyebrow">Repository operating pulse</div>{counts.open === 0 && issues.length > 0 ? <><h2>The queue is clear.</h2><p>There are no open issues right now. {counts.closed} issues have been closed so far.</p></> : <><h2>Turn the queue into momentum.</h2><p>Start with an unassigned Wave issue, or revive work that has gone quiet. This view keeps contributor effort pointed at the highest-value next move.</p><div className="issue-progress"><span><b>{counts.open ? Math.round((counts.assigned / counts.open) * 100) : 0}%</b> ownership coverage</span><div><i style={{ width: `${counts.open ? Math.round((counts.assigned / counts.open) * 100) : 0}%` }} /></div></div></>}</div>
+        <div className="issue-pulse-metrics"><div><strong>{counts.attention}</strong><span>needs attention</span></div><div><strong>{counts.stale}</strong><span>stale &gt; 14 days</span></div><div><strong>{counts.contributors}</strong><span>assigned on open issues</span></div></div>
       </section>
-      {issues.length > 0 && <section className="issue-next"><div className="issue-section-heading"><div><div className="issue-eyebrow">Recommended next</div><h2>Good places to contribute now</h2></div><button className="issue-link-button" onClick={() => setFilter("needs")}>See all unassigned ↗</button></div><div className="issue-next-grid">{issues.filter((issue) => issue.state === "open" && isWave(issue) && issue.assignees.length === 0).slice(0, 3).map((issue) => <a className="issue-next-card" href={issue.html_url} target="_blank" rel="noreferrer" key={issue.number}><span>#{issue.number} · {complexity(issue)}</span><strong>{issue.title}</strong><small>{priority(issue)} priority · available on GitHub ↗</small></a>)}{issues.filter((issue) => issue.state === "open" && isWave(issue) && issue.assignees.length === 0).length === 0 && <div className="issue-next-empty">All Wave-labeled issues are currently assigned. Explore the full queue for the next opportunity.</div>}</div></section>}
+      {counts.open > 0 && <section className="issue-next"><div className="issue-section-heading"><div><div className="issue-eyebrow">Recommended next</div><h2>Good places to contribute now</h2></div><button className="issue-link-button" onClick={() => setFilter("needs")}>See all unassigned ↗</button></div><div className="issue-next-grid">{issues.filter((issue) => issue.state === "open" && isWave(issue) && issue.assignees.length === 0).slice(0, 3).map((issue) => <a className="issue-next-card" href={issue.html_url} target="_blank" rel="noreferrer" key={issue.number}><span>#{issue.number} · {complexity(issue)}</span><strong>{issue.title}</strong><small>{priority(issue)} priority · available on GitHub ↗</small></a>)}{issues.filter((issue) => issue.state === "open" && isWave(issue) && issue.assignees.length === 0).length === 0 && <div className="issue-next-empty">All Wave-labeled issues are currently assigned. Explore the full queue for the next opportunity.</div>}</div></section>}
       {error && <div className="issue-error">{error}</div>}
       <div className="issue-controls"><div className="issue-tabs">{tabs.map(([id, label, count]) => <button key={id} className={`issue-tab ${filter === id ? "selected" : ""}`} onClick={() => setFilter(id)}>{label} <span>{count}</span></button>)}</div><input className="issue-search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search title, issue number, contributor" /></div>
       <section className={`issue-board ${filter === "people" ? "people" : filter === "closed" ? "single" : filter === "all" ? "four" : ""}`}>
         {issues.length === 0 ? <div className="issue-loading">Loading issues from GitHub…</div> : lanes.map((lane) => <section className="issue-lane" key={lane.name}><div className="issue-lane-head"><div><strong>{lane.name}</strong><small>{lane.subtitle}</small></div><b>{lane.items.length}</b></div><div className="issue-cards">{lane.items.length ? lane.items.map((issue) => <IssueCard key={issue.number} issue={issue} />) : <div className="issue-empty">No issues in this view</div>}</div></section>)}
       </section>
-      <p className="issue-footnote">This board reads public GitHub issues, assignees, and labels. The Stellar Wave label does not confirm Drips approval or issue availability. Data refreshes when opened and when you press Refresh. <a href="https://github.com/Meet-hybrid/soroban-forge/issues" target="_blank" rel="noreferrer">Open all issues ↗</a></p>
+      <p className="issue-footnote">This board reads public GitHub issues, assignees, and labels. The Stellar Wave label does not confirm Drips approval or issue availability. Data is cached for up to five minutes. <a href="https://github.com/Meet-hybrid/soroban-forge/issues" target="_blank" rel="noreferrer">Open all issues ↗</a></p>
     </main>
   );
 }
