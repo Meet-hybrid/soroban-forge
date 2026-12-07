@@ -38,7 +38,20 @@ if (typeof window !== "undefined") {
 export const networks = {
   testnet: {
     networkPassphrase: "Test SDF Network ; September 2015",
+    /** The escrow contract; kept for existing callers. */
     contractId: "CAMBKWJEDXBSZ4VNA2OLSQ4GTDR7FGMXVAECJKVLI4XQ6JXDOOXHGGC5",
+    /**
+     * Every contract from the v0.2.0 release, deployed on testnet. Proofs:
+     * docs/testnet/escrow-v0.2.0-receipt.json and contracts-v0.2.0-receipt.json.
+     */
+    contracts: {
+      escrow: "CAMBKWJEDXBSZ4VNA2OLSQ4GTDR7FGMXVAECJKVLI4XQ6JXDOOXHGGC5",
+      vesting: "CBUEGEOJCCURTKSYUGDZ3RLVS5LZYE7626OEKACDSLMHLSGYGGBB4AP4",
+      multisig: "CAS6LBSU7DTO3FKXCXAI6CTNYJ5DX4NFXRL2WSR76RVWVSD4HD3S7IIO",
+      dao: "CCOWENEHEFBZCSQZNADCLY46Q5T6ATYPNFYSBR6C4MWVJE72L5YKHBSO",
+      subscription: "CCOFLDBVI2ZHW7FSCFJG3HYBTBCY6A2NAAVOZJ5UUHXV4MNHOA4QDE3U",
+      marketplace: "CDEQLFL4FXN7Z3YERJKBKZEYQERPLU5YXIEXP3DKOIIKCZT4ZK6RMJVB",
+    },
   },
 } as const;
 
