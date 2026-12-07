@@ -128,12 +128,13 @@ impl HttpRpcClient {
         });
 
         let response = ureq::post(&self.url)
-            .set("Content-Type", "application/json")
-            .send_string(&serde_json::to_string(&body)?)
+            .header("Content-Type", "application/json")
+            .send(&serde_json::to_string(&body)?)
             .map_err(|e| anyhow::anyhow!("RPC request to {} failed: {}", self.url, e))?;
 
         let text = response
-            .into_string()
+            .into_body()
+            .read_to_string()
             .context("failed to read RPC response body")?;
 
         let json: serde_json::Value =

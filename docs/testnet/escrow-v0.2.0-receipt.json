@@ -1,0 +1,102 @@
+{
+  "network": "testnet",
+  "date": "2026-12-07",
+  "release": "v0.2.0",
+  "wasm": {
+    "source": "soroban_forge_escrow.wasm attached to the v0.2.0 GitHub release (built by release.yml)",
+    "sha256": "b6cf21d16c45271939d2907398e3b26ee1c10ad55ef7968d5d46aac9bf67fc53",
+    "bytes": 74769,
+    "built_from": "86112ca3d0eec67a615abcb41c8d4d5aacb09cb0",
+    "soroban_sdk": "29.0.1",
+    "rustc": "1.96.0",
+    "stellar_cli": "28.0.0"
+  },
+  "contract": "CAMBKWJEDXBSZ4VNA2OLSQ4GTDR7FGMXVAECJKVLI4XQ6JXDOOXHGGC5",
+  "upload": "https://stellar.expert/explorer/testnet/tx/c58e4688417b1a222d0a996629994c63765e8e1c665ca189bc21c640489ec2bc",
+  "deploy": "https://stellar.expert/explorer/testnet/tx/1611cf873b83acf8bc9a94806ce0468028c18df91e16335d83a9399b7c166149",
+  "roles": {
+    "buyer": "GA4I6SN3YCIH7NX2ZUJVADZPLIUNND6WJVTASLEFRXEHFGUQQRPMEJK5",
+    "seller": "GDL3CW4ZOYLZ6IX63MPWIOZYJHBTXRIPLGVUIK7EWND7IW73UD2O4756",
+    "arbiter": "GBWLOUGPXNZ2SV5S5AAVAGIO7JUJTLX6NRB66PIA4GJINGBFN6ON6WY2",
+    "third_party": "GCF75URJAEPTTKTHLIAT43VAP7TQKYYOC62URLT55IEIQCCGNGMDOM5Y",
+    "deployer_and_issuer": "GD4IIK2RGRG34QU5PCLFBS7ZC7UE2MESL2ZP2FARNPLAMQKJ3ALMQIKD"
+  },
+  "xlm_rounds": {
+    "token": "native XLM SAC",
+    "token_contract": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+    "amount_stroops": 500000000,
+    "rounds": [
+      {
+        "round": 1,
+        "flow": "create → deposit → release by the buyer",
+        "final_status": "Completed",
+        "create": "https://stellar.expert/explorer/testnet/tx/a8466201db9e1cc0a527705430277fa74c1b40e6c036b67183d56a95064b9755",
+        "deposit": "https://stellar.expert/explorer/testnet/tx/a335e2036d198eed53aeec09a3eebe7899118293d8c5b43ccc56b012f1a8bbe6",
+        "held_after_deposit": "500000000",
+        "release": "https://stellar.expert/explorer/testnet/tx/7caa28bf292b5476980dd5edd86f1d236b446c85334dd89d6eb44a12bad761f0"
+      },
+      {
+        "round": 2,
+        "flow": "buyer disputes → arbiter resolves for the seller",
+        "final_status": "Completed",
+        "create": "https://stellar.expert/explorer/testnet/tx/8aa5401a774f3d36e26565524a0275f86b37a6a2ec4c4fc0e86b0546e25bd669",
+        "deposit": "https://stellar.expert/explorer/testnet/tx/bbc30b8f6ad49abe1a8477a6dbf4cd8778e6c5808b9f01ca79ada89475766352",
+        "dispute": "https://stellar.expert/explorer/testnet/tx/311cffd3ba56f2278a892682d6461905f3ac1b4ed8c84fe14f1b1f721b09f6d0",
+        "resolve_for_seller": "https://stellar.expert/explorer/testnet/tx/adc7764758bc4e80a8587cc1809c35910fd6fc4322fe7b84fbec48ca0a5e2f10"
+      },
+      {
+        "round": 3,
+        "flow": "seller disputes → arbiter resolves for the buyer (refund)",
+        "final_status": "Refunded",
+        "create": "https://stellar.expert/explorer/testnet/tx/f3d0f51e9fa502a738ea714b7a57898b8afd50d92ed174f9bba81b228fbb1494",
+        "deposit": "https://stellar.expert/explorer/testnet/tx/af4fbc169fef0d7ac45524ddfbf73337d6e294003636ae518bdad34ed97cd5a1",
+        "dispute": "https://stellar.expert/explorer/testnet/tx/0f8945a2168c8febec7fa0452058550799822ce120689bcdd1f5b3858dbba5b5",
+        "resolve_for_buyer": "https://stellar.expert/explorer/testnet/tx/0389ac0db71bd0d2b81ec69fc81ea09241d35e9bd299f643b42bb8496f8943bb"
+      },
+      {
+        "round": 4,
+        "flow": "review window: seller requests → early execute refused → third party executes after 60 s",
+        "final_status": "Completed",
+        "create_with_review": "https://stellar.expert/explorer/testnet/tx/f6633a02b69906a3347edd80cb2f79e8d9f06eeca7ccb31a45c4ffd5569a631c",
+        "deposit": "https://stellar.expert/explorer/testnet/tx/7c4ee1ebbbde37924c231bacb86439e7a41b32d4999757b3804e7244f11dd898",
+        "request_release": "https://stellar.expert/explorer/testnet/tx/7b128c763f857d9f25c050601a9ece2717b3ce5e192b1a943f9d75039ab2aade",
+        "execute_early_refused": "refused: Error(Contract, #7) DeadlineReached (simulation, nothing submitted)",
+        "held_during_window": "500000000",
+        "execute_after_window": "https://stellar.expert/explorer/testnet/tx/ef1d4f2c0b75e8255611c10fbd2ea9272b2f22e320f43c372dec3962429ceff5"
+      },
+      {
+        "round": 5,
+        "flow": "review window: seller requests → buyer approves at once",
+        "final_status": "Completed",
+        "create_with_review": "https://stellar.expert/explorer/testnet/tx/6c85df3faa62c7f496872392837efd649b08eb1c0f79829610f139b0ccf71129",
+        "deposit": "https://stellar.expert/explorer/testnet/tx/dbc8c7ed6435b6254f856df815d1afbeece5df48c5dc211e094df13327ca16ec",
+        "request_release": "https://stellar.expert/explorer/testnet/tx/934047abca80a1990b14ca26e247f436bb75fe246f191db098034db4985a3485",
+        "approve_release": "https://stellar.expert/explorer/testnet/tx/7126c3f402ceb724ec9de50c9ce1eace434cda237eef0341cbeb549109c73add"
+      }
+    ],
+    "contract_balance_start": "0",
+    "contract_balance_end": "0"
+  },
+  "scripted_smoke": {
+    "command": "bash scripts/demo-testnet.sh (live mode)",
+    "token_contract": "CBB6G5AG4OMRW2NADV2Z47XMOJ4SQU7WDVNXL4VT6MGSIQTEDTISIIUR",
+    "asset": "FORGE issued by the deployer",
+    "transactions": {
+      "create": "https://stellar.expert/explorer/testnet/tx/645c1eb44fc7865375418f63ab26b2f67a6e081bc3b341be5bf788aa7fac3c72",
+      "deposit": "https://stellar.expert/explorer/testnet/tx/72f92bc407bc0a75d204903667426c27509196a619241a02f647eb1cfb94ff6a",
+      "release": "https://stellar.expert/explorer/testnet/tx/cac8b3cad26d9be76c0391a43e54f0142d0a22f49429c8421730cd848ead2e9d"
+    },
+    "events": [
+      "escrow_created",
+      "deposited",
+      "released"
+    ],
+    "conservation": {
+      "minted": 500,
+      "buyer": "99500",
+      "seller": "500",
+      "contract": "0"
+    },
+    "status": "passed"
+  }
+}

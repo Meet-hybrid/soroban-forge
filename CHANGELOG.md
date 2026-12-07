@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Testnet proof deployment is now the v0.2.0 release.** The escrow WASM
+  attached to the v0.2.0 release (`b6cf21d1…fc53`) is deployed at
+  `CAMBKWJEDXBSZ4VNA2OLSQ4GTDR7FGMXVAECJKVLI4XQ6JXDOOXHGGC5` and proven live in
+  five rounds (release, both dispute outcomes, review window with early
+  execution refused, buyer approval); transactions are in
+  `docs/testnet/escrow-v0.2.0-receipt.json`. `networks.testnet`, the README
+  proof table, the walkthrough and docs point to it. The SDK's top-level
+  `Client` type now lists every escrow method (it listed only the 11 of the
+  first deployment).
+- **Example site redesign.** The Next.js example now opens on a plain home
+  page (contracts, the testnet proof with transaction links, tooling) and the
+  escrow demo moved to `/escrow`. All pages share one header and footer.
+
+### Fixed
+- The issue board (`/issues`) showed 43 closed issues instead of 408: it read
+  a single page of 100 items, most of them pull requests. It now lists every
+  open issue, takes the closed total from GitHub search, and says when the
+  queue is empty. It also refetched in an endless loop, which exhausted
+  visitors' GitHub API allowance; it now loads once, through a server route
+  (`/api/issues`) cached for five minutes. An optional `GITHUB_TOKEN` raises
+  the server's GitHub limit.
+- `scripts/demo-testnet.sh` live mode works with the pinned stellar-cli 28:
+  it passed `--output json`, which the CLI rejects, and had the seller call
+  `release`, which is buyer-signed since the review-window change.
+
 ## [0.2.0] - 2026-12-07
 
 ### Added

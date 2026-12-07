@@ -24,10 +24,14 @@ The app supports two execution modes:
 - **Demo / Local Mode**: Fully simulated in-memory contract execution for testing
   UI and escrow state transitions without a browser wallet or network latency.
 - **Live Testnet Mode**: Connects to the deployed Stellar Testnet escrow contract
-  (`CC227UDF6WBLRTOKKVRIJN7BGSBK67ZGV6IDARJ2AMATGSQ7UZNBZHSB`) using Freighter
+  (`CAMBKWJEDXBSZ4VNA2OLSQ4GTDR7FGMXVAECJKVLI4XQ6JXDOOXHGGC5`) using Freighter
   or any Stellar Wallets Kit connector.
 
-No secret environment variables are required.
+No secret environment variables are required. Optionally, set `GITHUB_TOKEN`
+(a fine-grained token with read-only access to public repositories) so the
+issue board's server route (`/api/issues`) gets GitHub's authenticated rate
+limit; without it the route still works, because it caches GitHub's answer
+for five minutes.
 
 ## Execution modes and state indicators
 

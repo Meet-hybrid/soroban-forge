@@ -38,7 +38,7 @@ if (typeof window !== "undefined") {
 export const networks = {
   testnet: {
     networkPassphrase: "Test SDF Network ; September 2015",
-    contractId: "CC227UDF6WBLRTOKKVRIJN7BGSBK67ZGV6IDARJ2AMATGSQ7UZNBZHSB",
+    contractId: "CAMBKWJEDXBSZ4VNA2OLSQ4GTDR7FGMXVAECJKVLI4XQ6JXDOOXHGGC5",
   },
 } as const;
 
@@ -372,146 +372,15 @@ export interface StorageEntry {
   value: Buffer;
 }
 
-export interface Client {
-  /**
-   * Construct and simulate a cancel transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
-   * Cancel a `Pending` escrow. Requires the buyer. Nothing has moved,
-   * so no token transfer occurs.
-   */
-  cancel: (
-    { escrow_id }: { escrow_id: u64 },
-    options?: MethodOptions,
-  ) => Promise<AssembledTransaction<Result<void>>>;
-
-  /**
-   * Construct and simulate a refund transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
-   * Refund the buyer.
-   *
-   * Pre-deadline: seller authorizes (voluntary refund). Post-deadline:
-   * buyer authorizes (reclaim of unfulfilled funds).
-   */
-  refund: (
-    { escrow_id }: { escrow_id: u64 },
-    options?: MethodOptions,
-  ) => Promise<AssembledTransaction<Result<void>>>;
-
-  /**
-   * Construct and simulate a deposit transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
-   * Fund the escrow, pulling tokens from the buyer into this contract.
-   *
-   * Ordering: transfer **first**, state write **second** — see the
-   * module docs for why the inverse would be a fund-safety bug.
-   */
-  deposit: (
-    { escrow_id }: { escrow_id: u64 },
-    options?: MethodOptions,
-  ) => Promise<AssembledTransaction<Result<void>>>;
-
-  /**
-   * Construct and simulate a dispute transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
-   * Raise a dispute: the claimant (buyer or seller) authorizes, while
-   * `Funded`. Freezes all payout paths until the arbiter resolves.
-   */
-  dispute: (
-    { escrow_id, claimant }: { escrow_id: u64; claimant: string },
-    options?: MethodOptions,
-  ) => Promise<AssembledTransaction<Result<void>>>;
-
-  /**
-   * Construct and simulate a release transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
-   * Release funds to the seller. Seller-authorized: delivery
-   * confirmation by the paid party, not the paying one.
-   */
-  release: (
-    { escrow_id }: { escrow_id: u64 },
-    options?: MethodOptions,
-  ) => Promise<AssembledTransaction<Result<void>>>;
-
-  /**
-   * Construct and simulate a resolve transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
-   * Resolve a dispute: arbiter only, final. Pays the full amount to the
-   * seller (`true`) or refunds the buyer (`false`).
-   */
-  resolve: (
-    {
-      escrow_id,
-      in_favor_of_seller,
-    }: { escrow_id: u64; in_favor_of_seller: boolean },
-    options?: MethodOptions,
-  ) => Promise<AssembledTransaction<Result<void>>>;
-
-  /**
-   * Construct and simulate a touch_ttl transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
-   * Permissionless keeper: bump the escrow entry's TTL without changing
-   * any state. The existence check is deliberate — touching a missing
-   * id must fail loudly so a keeper can distinguish "extended" from
-   * "no such escrow".
-   */
-  touch_ttl: (
-    { escrow_id }: { escrow_id: u64 },
-    options?: MethodOptions,
-  ) => Promise<AssembledTransaction<Result<void>>>;
-
-  /**
-   * Construct and simulate a get_escrow transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
-   * Read the full escrow record.
-   */
-  get_escrow: (
-    { escrow_id }: { escrow_id: u64 },
-    options?: MethodOptions,
-  ) => Promise<AssembledTransaction<Result<EscrowData>>>;
-
-  /**
-   * Construct and simulate a get_status transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
-   * Read the current lifecycle status.
-   */
-  get_status: (
-    { escrow_id }: { escrow_id: u64 },
-    options?: MethodOptions,
-  ) => Promise<AssembledTransaction<Result<EscrowStatus>>>;
-
-  /**
-   * Construct and simulate a create_escrow transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
-   * Create a new escrow and return its stable id.
-   *
-   * Only the buyer authorizes at creation. The arbiter does not
-   * authorize either: they must be able to `resolve` later even if
-   * they never participated in creation.
-   */
-  create_escrow: (
-    {
-      buyer,
-      seller,
-      arbiter,
-      token,
-      amount,
-      timeout,
-    }: {
-      buyer: string;
-      seller: string;
-      arbiter: string;
-      token: string;
-      amount: i128;
-      timeout: u64;
-    },
-    options?: MethodOptions,
-  ) => Promise<AssembledTransaction<Result<u64>>>;
-
-  /**
-   * Construct and simulate a escrows_for_participant transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
-   * Read the creation-order escrow ids one page at a time for a
-   * participant. Read-only: never mutates storage and never errors — an
-   * unknown address or one with no escrows simply yields an empty page.
-   */
-  escrows_for_participant: (
-    {
-      participant,
-      cursor,
-      limit,
-    }: { participant: string; cursor: u32; limit: u32 },
-    options?: MethodOptions,
-  ) => Promise<AssembledTransaction<ParticipantEscrowsPage>>;
-}
+/**
+ * Every method of the escrow contract, typed from the regenerated client
+ * (`escrow.Client`, built from the same source as the testnet deployment in
+ * `networks.testnet`). Earlier this listed the 11 methods of the first
+ * deployment only, so newer methods such as `request_release` were callable
+ * at runtime but missing from the type.
+ */
+type EscrowMethods = Omit<EscrowClient, keyof ContractClient | "fromJSON" | "options">;
+export interface Client extends EscrowMethods {}
 export class Client extends ContractClient {
   static async deploy<T = Client>(
     /** Options for initializing a Client as well as for calling a method, with extras specific to deploying. */
@@ -527,23 +396,15 @@ export class Client extends ContractClient {
   ): Promise<AssembledTransaction<T>> {
     return ContractClient.deploy(null, options);
   }
+  /** `fromJSON` decoders for every method, as on `escrow.Client`. */
+  public readonly fromJSON: EscrowClient["fromJSON"];
   constructor(public readonly options: ContractClientOptions) {
     super(
       new ContractSpec(new EscrowClient(options).spec.entries),
       options,
     );
+    this.fromJSON = Object.fromEntries(
+      Object.keys(new EscrowClient(options).fromJSON).map((name) => [name, this.txFromJSON]),
+    ) as EscrowClient["fromJSON"];
   }
-  public readonly fromJSON = {
-    cancel: this.txFromJSON<Result<void>>,
-    refund: this.txFromJSON<Result<void>>,
-    deposit: this.txFromJSON<Result<void>>,
-    dispute: this.txFromJSON<Result<void>>,
-    release: this.txFromJSON<Result<void>>,
-    resolve: this.txFromJSON<Result<void>>,
-    touch_ttl: this.txFromJSON<Result<void>>,
-    get_escrow: this.txFromJSON<Result<EscrowData>>,
-    get_status: this.txFromJSON<Result<EscrowStatus>>,
-    create_escrow: this.txFromJSON<Result<u64>>,
-    escrows_for_participant: this.txFromJSON<ParticipantEscrowsPage>,
-  };
 }

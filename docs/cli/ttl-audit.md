@@ -157,14 +157,14 @@ Audit the contract instance on testnet (table output):
 
 ```bash
 soroban-forge ttl-audit \
-  --contract CC227UDF6WBLRTOKKVRIJN7BGSBK67ZGV6IDARJ2AMATGSQ7UZNBZHSB
+  --contract CAMBKWJEDXBSZ4VNA2OLSQ4GTDR7FGMXVAECJKVLI4XQ6JXDOOXHGGC5
 ```
 
 Audit with additional keys, JSON output, custom threshold:
 
 ```bash
 soroban-forge ttl-audit \
-  --contract CC227UDF6WBLRTOKKVRIJN7BGSBK67ZGV6IDARJ2AMATGSQ7UZNBZHSB \
+  --contract CAMBKWJEDXBSZ4VNA2OLSQ4GTDR7FGMXVAECJKVLI4XQ6JXDOOXHGGC5 \
   --network mainnet \
   --keys my-keys.json \
   --threshold 50000 \
@@ -175,7 +175,7 @@ Audit and generate an extend-TTL plan:
 
 ```bash
 soroban-forge ttl-audit \
-  --contract CC227UDF6WBLRTOKKVRIJN7BGSBK67ZGV6IDARJ2AMATGSQ7UZNBZHSB \
+  --contract CAMBKWJEDXBSZ4VNA2OLSQ4GTDR7FGMXVAECJKVLI4XQ6JXDOOXHGGC5 \
   --plan extend.json \
   --source my-account
 ```
