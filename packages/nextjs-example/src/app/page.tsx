@@ -4,15 +4,16 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Networks } from "@stellar/stellar-sdk";
 import { StellarWalletsKit } from "@creit.tech/stellar-wallets-kit/sdk";
 import { defaultModules } from "@creit.tech/stellar-wallets-kit/modules/utils";
-import {
-  Client,
-  networks,
-  type EscrowData,
-  ForgeError,
-} from "@soroban-forge/escrow-client";
+import { escrow as escrowClient, networks, ForgeError } from "@soroban-forge/escrow-client";
 import MultisigDashboard from "./multisig-dashboard";
 
 const RPC_URL = "https://soroban-testnet.stellar.org";
+// The regenerated escrow client: it includes the review-window methods
+// (request_release, approve_release, execute_release, ...) this page calls.
+const Client = escrowClient.Client;
+type Client = escrowClient.Client;
+type EscrowData = escrowClient.EscrowData;
+
 const NETWORK_PASSPHRASE = networks.testnet.networkPassphrase;
 const CONTRACT_ID = networks.testnet.contractId;
 
@@ -171,16 +172,6 @@ export default function Home() {
         },
       });
       setClient(c);
-
-      // Read the wallet's current network for the safe-write guard.
-      try {
-        const { network } = await StellarWalletsKit.getNetwork();
-        setWalletNetwork(network ?? "testnet");
-        setWalletPassphrase(networks.testnet.networkPassphrase);
-      } catch {
-        setWalletNetwork("testnet");
-        setWalletPassphrase(networks.testnet.networkPassphrase);
-      }
 
       pushLog(
         `Connected to ${pubkey.slice(0, 6)}…${pubkey.slice(-4)} (testnet)`,
@@ -458,34 +449,22 @@ export default function Home() {
     async (escrowId: bigint) => {
       if (!client) return;
       try {
-        const { result } = await client.get_release_request({ escrow_id: escrowId });
-        if (result.isOk()) {
-          const req = result.unwrap();
-          if (req.isSome()) {
-            const r = req.unwrap();
-            setReleaseRequest({
-              amount: r.amount.value ?? BigInt(0),
-              release_at: r.release_at.value ?? BigInt(0),
-              requested_at: r.requested_at.value ?? BigInt(0),
-            });
-            setReviewWindowEndsAt(r.release_at.value ?? BigInt(0));
-            pushLog(
-              `Release request found for escrow ${escrowId.toString()} — review window ends at ${r.release_at.value}`,
-              "ok"
-            );
-          } else {
-            setReleaseRequest(null);
-            setReviewWindowEndsAt(null);
-            pushLog(
-              `No release request for escrow ${escrowId.toString()}.`,
-              "info"
-            );
-          }
-        } else {
+        const { result: r } = await client.get_release_request({ escrow_id: escrowId });
+        if (r) {
+          setReleaseRequest({
+            amount: r.amount,
+            release_at: r.release_at,
+            requested_at: r.requested_at,
+          });
+          setReviewWindowEndsAt(r.release_at);
           pushLog(
-            `get_release_request returned error: ${result.unwrapErr().message}`,
-            "err"
+            `Release request found for escrow ${escrowId.toString()} — review window ends at ${r.release_at}`,
+            "ok"
           );
+        } else {
+          setReleaseRequest(null);
+          setReviewWindowEndsAt(null);
+          pushLog(`No release request for escrow ${escrowId.toString()}.`, "info");
         }
       } catch (e) {
         pushLog(`get_release_request failed: ${(e as Error).message}`, "err");
@@ -597,9 +576,10 @@ export default function Home() {
     [client, readEscrowId, pushLog, useReviewWindow, fetchReleaseRequest]
   );
 
-  connectProps;
-  // Silence unused-variable lint for the memo that drives the connect button.
-  void connectProps;
+  const connectProps = {
+    onClick: () => void connect(),
+    disabled: busy,
+  };
 
   // Decide which actions the connected account may take on the currently
   // selected escrow, factoring in any active review window.
