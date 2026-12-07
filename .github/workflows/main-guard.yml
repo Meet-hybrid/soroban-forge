@@ -4,11 +4,14 @@ name: Main Source Guard
 # pull request from develop or a promote/* branch of this repository.
 # Contributor pull requests belong on develop.
 #
-# pull_request_target runs the copy of this file that is already on main,
-# so a pull request cannot change or remove the check. It never checks out
-# or runs pull request code; it only reads the branch names.
+# This used pull_request_target, so a pull request could not edit the check,
+# but GitHub now blocks that trigger on public repositories by default and
+# the guard failed to start. With pull_request the guard runs from the pull
+# request's own copy of this file, so an edit to it shows in the diff that
+# main's required review must approve. It never checks out or runs pull
+# request code; it only reads the branch names.
 on:
-  pull_request_target:
+  pull_request:
     branches: [main]
     types: [opened, reopened, synchronize, edited]
 
