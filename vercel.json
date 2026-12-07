@@ -1,6 +1,6 @@
 {
   "framework": "nextjs",
-  "installCommand": "npm install --ignore-scripts --no-audit --no-fund && npm install --prefix packages/typescript-sdk && npm install --prefix packages/nextjs-example",
+  "installCommand": "npm install --ignore-scripts --no-audit --no-fund && npm ci --prefix packages/typescript-sdk --no-audit --no-fund && npm ci --prefix packages/nextjs-example --no-audit --no-fund",
   "buildCommand": "npm run build --prefix packages/typescript-sdk && npm run build --prefix packages/nextjs-example",
   "outputDirectory": "packages/nextjs-example/.next"
 }
