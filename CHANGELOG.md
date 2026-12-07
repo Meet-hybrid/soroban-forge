@@ -7,34 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-07
+
 ### Added
 - **Milestone-scheduled escrows.** `create_milestone_escrow(buyer, seller, arbiter, token, amounts, timeout)` stores an ordered plan of up to `MAX_MILESTONES` (20) positive amounts with an overflow-checked total. `approve_milestone(escrow_id, index)` is buyer-signed and pays exactly the next unpaid milestone (in order only), emitting `MilestoneReleased`. `get_milestones` reports each milestone's amount and status. A dispute freezes the unpaid milestones, and arbiter resolution, refunds and `refund_expired` settle only the unpaid remainder. Ad-hoc `release`, `release_partial` and `request_release` are closed for these escrows (new action-summary reason `MilestoneSchedule`). A fixed-seed proptest suite checks conservation and in-order payment, and TypeScript clients are regenerated.
 - **TypeScript SDK typed event decoders.** `decodeEscrowEvent`, `decodeVestingEvent`, `decodeMultisigEvent`, `decodeSubscriptionEvent`, `decodeMarketplaceEvent` and `decodeDaoEvent` turn raw events into discriminated unions keyed by event name, return typed errors for unknown or malformed events, and are optionally wired into `createIndexer` via `decoders`. A test keeps them in sync with the ABI fixtures.
 
-### Changed
-- **Escrow release now has a review window (breaking).** The seller asks to be
-  paid with `request_release(escrow_id, amount)` (all or part, for
-  milestones); the buyer can `approve_release` to pay at once or `dispute`
-  during the window; when it ends anyone can `execute_release`. Baskets use
-  `request_release_basket`. The window is set per escrow with
-  `create_escrow_with_review` (60 s to 30 days) or defaults to 3 days. While a
-  request is pending, the buyer cannot refund after the deadline
-  (`ReleasePending`, a new error code 16); requests are only accepted before
-  the deadline, and any payout, refund or dispute clears them.
-  `release`, `release_partial`, `release_basket` and `release_partial_basket`
-  are now **buyer**-signed direct payments; until now they were seller-signed,
-  which let a seller pay themselves before the buyer could dispute.
-  Regenerated TypeScript clients; new tests in `review_tests.rs` and property
-  test P7 (random sequences over the new flow keep funds conserved).
-
-### Fixed
-- **`refund_expired` refunded the full original amount, even after partial
-  releases.** Because every escrow of a token is held by the same contract,
-  the extra was taken from other escrows' funds. It now refunds only the
-  remaining balance (regression test
-  `refund_expired_returns_only_what_is_left_after_partial_releases`).
-
-### Added
 - Multi-signature wallets can confirm up to 16 transactions with one owner authorization.
 - Subscriptions support mutually authorized price changes with prorated credit and a read-only catch-up quote.
 - **Next.js example local demo state tools** (`packages/nextjs-example`):
@@ -158,44 +136,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   version may disagree with the preflight invocations — the script then
   warns and continues rather than failing mid-run.
 
-### Fixed
-- **Security audit is clean without ignores.** `time` was updated to
-  0.3.47 in the lockfile, clearing RUSTSEC-2026-0009 (an earlier note
-  claimed the SDK 27 migration removed it — it did not; the advisory
-  remained and CI correctly failed). The unused direct `rand` dependency
-  was dropped, and the weekly audit workflow's stale ignore was removed.
-  Remaining audit output is warnings only, both transitive and not
-  actionable from this workspace: `paste` (unmaintained, via
-  soroban-sdk) and `rand` 0.8 (unsound edge case, via
-  soroban-env-host's crypto stack); warnings do not fail the gate.
-
-### Changed
-- **Workspace migrated to soroban-sdk 27.0.6 on stable Rust** (was 21.5.1
-  pinned to Rust 1.96.0). Contracts build for `wasm32v1-none` (escrow
-  WASM: ~18 KB). Test registration uses `env.register(Contract, ())`.
-- **Escrow contract rebuilt as the flagship primitive** (v0.1.0's was a
-  state machine only):
-  - Real SEP-41 token settlement — `deposit` pulls from the buyer,
-    `release`/`refund`/`resolve` pay out — with **transfer-before-state
-    ordering** so a failed transfer leaves storage untouched.
-  - **Dispute flow implemented**: `dispute(escrow_id, claimant)` by the
-    buyer or seller, `resolve(escrow_id, in_favor_of_seller)` by the
-    arbiter, final. `Disputed` is now a live state, not reserved.
-  - **Release is seller-confirmed** (the paid party confirms delivery);
-    the v0.1.0 buyer-confirmed semantics are gone.
-  - **Lifecycle events**: `EscrowCreated`, `Deposited`, `Released`,
-    `Refunded`, `Disputed`, `Resolved`, `Cancelled` (escrow id as topic).
-  - **Per-record persistent storage** with TTL bumps on every write and a
-    permissionless `touch_ttl` keeper entrypoint; only the id counter
-    remains in instance storage.
-  - `create_escrow` now takes the `token` address; timeout refund
-    semantics unchanged.
-- Token failures are bucketed as `ForgeError::TokenTransferFailed`
-  (new shared error variant, code 11) rather than forwarding opaque
-  token discriminants.
-- Workspace version bumped to 0.2.0 (path-dependency versions updated).
-
-### Added
 - **Randomized property suite** for the escrow contract (`props.rs`,
   proptest): P1 conservation over random terminal paths, P2 pool
   conservation under storage-tampering adversaries (`env.as_contract`),
@@ -223,12 +163,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `docs/RESUBMISSION.md` (phased plan); `docs/KNOWN-LIMITATIONS.md`
   rewritten to the post-migration state.
 
-### Removed
-- Internal maintainer-process docs (`docs/maintainers/`) and
-  `.github/settings.yml` from the public tree; contributor-facing work remains
-  tracked as labeled [issues](https://github.com/Meet-hybrid/soroban-forge/issues).
-
-### Added
 - **Vesting contract** (implemented): `create_schedule`, `claim`, `claimable`,
   and `get_status` with linear release after a cliff, `require_auth`
   enforcement, checked arithmetic, and 21 in-crate `Env`-based tests covering
@@ -248,12 +182,87 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `get_royalty` with basis-point royalty splits capped at 100%, and 10
   in-crate `Env`-based tests.
 
-### In progress
-- Token settlement (SAC transfers) is out of scope for all contracts; each
-  tracks state, authorisation, and (where applicable) timing. Reserved states
-  (`Disputed`, `Revoked`, `Queued`, `PastDue`, `Rejected`, `Disabled`) and
-  features such as weighted voting, plan management, and multi-recipient
-  royalties land in follow-ups.
+### Changed
+- **soroban-sdk 27.0.6 → 28.0.0 → 29.0.1.** soroban-sdk 28 requires a
+  spec-shaking build, so contracts, CI and the CLI now build WASM with
+  `stellar contract build` (stellar-cli 28.0.0) instead of plain
+  `cargo build --target wasm32v1-none`. README and testnet proof updated for
+  SDK 29. The compiler is pinned to Rust 1.96.0 in `rust-toolchain.toml` so
+  checked-in WASM and generated clients are reproducible.
+
+- **Escrow release now has a review window (breaking).** The seller asks to be
+  paid with `request_release(escrow_id, amount)` (all or part, for
+  milestones); the buyer can `approve_release` to pay at once or `dispute`
+  during the window; when it ends anyone can `execute_release`. Baskets use
+  `request_release_basket`. The window is set per escrow with
+  `create_escrow_with_review` (60 s to 30 days) or defaults to 3 days. While a
+  request is pending, the buyer cannot refund after the deadline
+  (`ReleasePending`, a new error code 16); requests are only accepted before
+  the deadline, and any payout, refund or dispute clears them.
+  `release`, `release_partial`, `release_basket` and `release_partial_basket`
+  are now **buyer**-signed direct payments; until now they were seller-signed,
+  which let a seller pay themselves before the buyer could dispute.
+  Regenerated TypeScript clients; new tests in `review_tests.rs` and property
+  test P7 (random sequences over the new flow keep funds conserved).
+
+- **Workspace migrated to soroban-sdk 27.0.6 on stable Rust** (was 21.5.1
+  pinned to Rust 1.96.0). Contracts build for `wasm32v1-none` (escrow
+  WASM: ~18 KB). Test registration uses `env.register(Contract, ())`.
+- **Escrow contract rebuilt as the flagship primitive** (v0.1.0's was a
+  state machine only):
+  - Real SEP-41 token settlement — `deposit` pulls from the buyer,
+    `release`/`refund`/`resolve` pay out — with **transfer-before-state
+    ordering** so a failed transfer leaves storage untouched.
+  - **Dispute flow implemented**: `dispute(escrow_id, claimant)` by the
+    buyer or seller, `resolve(escrow_id, in_favor_of_seller)` by the
+    arbiter, final. `Disputed` is now a live state, not reserved.
+  - **Release is seller-confirmed** (the paid party confirms delivery);
+    the v0.1.0 buyer-confirmed semantics are gone.
+  - **Lifecycle events**: `EscrowCreated`, `Deposited`, `Released`,
+    `Refunded`, `Disputed`, `Resolved`, `Cancelled` (escrow id as topic).
+  - **Per-record persistent storage** with TTL bumps on every write and a
+    permissionless `touch_ttl` keeper entrypoint; only the id counter
+    remains in instance storage.
+  - `create_escrow` now takes the `token` address; timeout refund
+    semantics unchanged.
+- Token failures are bucketed as `ForgeError::TokenTransferFailed`
+  (new shared error variant, code 11) rather than forwarding opaque
+  token discriminants.
+- Workspace version bumped to 0.2.0 (path-dependency versions updated).
+
+### Removed
+- Internal maintainer-process docs (`docs/maintainers/`) and
+  `.github/settings.yml` from the public tree; contributor-facing work remains
+  tracked as labeled [issues](https://github.com/Meet-hybrid/soroban-forge/issues).
+
+### Fixed
+- **`refund_expired` refunded the full original amount, even after partial
+  releases.** Because every escrow of a token is held by the same contract,
+  the extra was taken from other escrows' funds. It now refunds only the
+  remaining balance (regression test
+  `refund_expired_returns_only_what_is_left_after_partial_releases`).
+
+- **Security audit is clean without ignores.** `time` was updated to
+  0.3.47 in the lockfile, clearing RUSTSEC-2026-0009 (an earlier note
+  claimed the SDK 27 migration removed it — it did not; the advisory
+  remained and CI correctly failed). The unused direct `rand` dependency
+  was dropped, and the weekly audit workflow's stale ignore was removed.
+  Remaining audit output is warnings only, both transitive and not
+  actionable from this workspace: `paste` (unmaintained, via
+  soroban-sdk) and `rand` 0.8 (unsound edge case, via
+  soroban-env-host's crypto stack); warnings do not fail the gate.
+
+### Security
+- `curve25519-dalek` 5.0.0 → 5.1.0 (RUSTSEC-2026-0620) and `serde_json`
+  1.0.154 → 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650).
+- Two advisories are ignored, each with its reason in `.cargo/audit.toml`,
+  because no fix is reachable from this workspace:
+  RUSTSEC-2026-0387 (`crypto-bigint` 0.5.5 via soroban-sdk's
+  `elliptic-curve` 0.13) and RUSTSEC-2026-0620 for the `curve25519-dalek`
+  4.1.3 copy that soroban-sdk 29 still pulls in through `ed25519-dalek` 2.2
+  (its affected AVX-512 backend only builds on nightly Rust).
+- The weekly Security Audit workflow can open advisory issues again
+  (`issues: write`) and no longer passes inputs `audit-check@v2` rejects.
 
 ## [0.1.0] - 2026-08-04
 
@@ -312,5 +321,3 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   transitive dependency of the pinned soroban-sdk 21.x chain, is not
   compiled into the workspace graph, and is ignored in CI with rationale
   until the soroban-sdk 27 migration (issue #14) removes it.
-
-<div id="task-263"></div>
