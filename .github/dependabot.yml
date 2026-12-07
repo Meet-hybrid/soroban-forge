@@ -10,6 +10,19 @@ updates:
       interval: weekly
     allow:
       - dependency-type: direct
+    # Major soroban-sdk versions change generated clients, the provenance
+    # manifest and WASM sizes, so they are done as planned upgrades, not
+    # Dependabot bumps (soroban-sdk 30 was closed in #796/#797). Minor and
+    # patch releases still arrive.
+    ignore:
+      - dependency-name: "soroban-sdk"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "soroban-sdk-macros"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "soroban-sdk-testutils"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "soroban-spec"
+        update-types: ["version-update:semver-major"]
     labels:
       - "dependencies"
       - "rust"
