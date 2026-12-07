@@ -1,0 +1,127 @@
+// Points per Stellar Wave, worked out from GitHub: an issue counts toward a
+// Wave when it was assigned during that Wave, for the points of its
+// complexity label. Assignment history is only available in bulk through
+// GitHub's GraphQL API, which needs GITHUB_TOKEN (read-only, public repos).
+
+import { COMPLEXITY_POINTS, WAVES, WAVE_BUDGET_POINTS } from "../../issues/waves";
+
+const OWNER = "Meet-hybrid";
+const NAME = "soroban-forge";
+const CACHE_SECONDS = 600;
+
+const QUERY = `query($cursor: String) {
+  repository(owner: "${OWNER}", name: "${NAME}") {
+    issues(first: 100, after: $cursor) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        number title url state
+        labels(first: 20) { nodes { name } }
+        timelineItems(first: 30, itemTypes: [ASSIGNED_EVENT]) {
+          nodes { ... on AssignedEvent { createdAt assignee { ... on User { login } } } }
+        }
+      }
+    }
+  }
+}`;
+
+type Node = {
+  number: number;
+  title: string;
+  url: string;
+  state: "OPEN" | "CLOSED";
+  labels: { nodes: Array<{ name: string }> };
+  timelineItems: { nodes: Array<{ createdAt?: string; assignee?: { login?: string } | null } | null> };
+};
+
+export type WaveIssue = {
+  number: number;
+  title: string;
+  url: string;
+  closed: boolean;
+  assignee: string;
+  assignedAt: string;
+  points: number;
+};
+
+export type WaveReport = {
+  number: number;
+  start: string | null;
+  end: string | null;
+  issues: WaveIssue[];
+  unlabelled: WaveIssue[];
+};
+
+async function fetchIssues(token: string): Promise<Node[]> {
+  const all: Node[] = [];
+  let cursor: string | null = null;
+  for (let page = 0; page < 20; page++) {
+    const response: Response = await fetch("https://api.github.com/graphql", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ query: QUERY, variables: { cursor } }),
+      next: { revalidate: CACHE_SECONDS },
+    });
+    if (!response.ok) throw new Error(`GitHub returned ${response.status}`);
+    const body = (await response.json()) as {
+      errors?: Array<{ message: string }>;
+      data: { repository: { issues: { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: Node[] } } };
+    };
+    if (body.errors?.length) throw new Error(body.errors[0].message);
+    const issues = body.data.repository.issues;
+    all.push(...issues.nodes);
+    if (!issues.pageInfo.hasNextPage) break;
+    cursor = issues.pageInfo.endCursor;
+  }
+  return all;
+}
+
+function report(nodes: Node[]): WaveReport[] {
+  return WAVES.map((wave) => {
+    const issues: WaveIssue[] = [];
+    const unlabelled: WaveIssue[] = [];
+    if (wave.start && wave.end) {
+      const start = Date.parse(wave.start);
+      const end = Date.parse(wave.end);
+      for (const node of nodes) {
+        // The last assignment inside the Wave decides who holds the issue.
+        const inWave = node.timelineItems.nodes.filter(
+          (event) => event?.createdAt && event.assignee?.login &&
+            Date.parse(event.createdAt) >= start && Date.parse(event.createdAt) < end
+        );
+        const last = inWave.at(-1);
+        if (!last?.createdAt || !last.assignee?.login) continue;
+        const points = Math.max(0, ...node.labels.nodes.map((label) => COMPLEXITY_POINTS[label.name] ?? 0));
+        const issue = {
+          number: node.number,
+          title: node.title,
+          url: node.url,
+          closed: node.state === "CLOSED",
+          assignee: last.assignee.login,
+          assignedAt: last.createdAt,
+          points,
+        };
+        (points > 0 ? issues : unlabelled).push(issue);
+      }
+    }
+    return { ...wave, issues, unlabelled };
+  });
+}
+
+export async function GET() {
+  const token = process.env.GITHUB_TOKEN;
+  if (!token) {
+    return Response.json(
+      { error: "The Wave budget needs GITHUB_TOKEN set on the server (read-only access to public repositories)." },
+      { status: 503 }
+    );
+  }
+  try {
+    const waves = report(await fetchIssues(token));
+    return Response.json(
+      { budget: WAVE_BUDGET_POINTS, complexityPoints: COMPLEXITY_POINTS, waves, fetchedAt: new Date().toISOString() },
+      { headers: { "Cache-Control": `public, s-maxage=${CACHE_SECONDS}, stale-while-revalidate=1200` } }
+    );
+  } catch (cause) {
+    return Response.json({ error: cause instanceof Error ? cause.message : "GitHub request failed" }, { status: 502 });
+  }
+}
