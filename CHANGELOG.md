@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **All six contracts deployed on testnet.** Vesting, multi-sig wallet, DAO
+  governance, subscription payments and marketplace royalties are deployed
+  from the v0.2.0 release WASMs and run end to end with native XLM
+  (`docs/testnet/contracts-v0.2.0-receipt.json`, produced by
+  `scripts/contracts-testnet-proof.mjs`). The SDK lists every address in
+  `networks.testnet.contracts`; `networks.testnet.contractId` is still the
+  escrow.
+
 ### Changed
 - **Testnet proof deployment is now the v0.2.0 release.** The escrow WASM
   attached to the v0.2.0 release (`b6cf21d1…fc53`) is deployed at
