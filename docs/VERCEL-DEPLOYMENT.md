@@ -27,7 +27,11 @@ The app supports two execution modes:
   (`CAMBKWJEDXBSZ4VNA2OLSQ4GTDR7FGMXVAECJKVLI4XQ6JXDOOXHGGC5`) using Freighter
   or any Stellar Wallets Kit connector.
 
-No secret environment variables are required.
+No secret environment variables are required. Optionally, set `GITHUB_TOKEN`
+(a fine-grained token with read-only access to public repositories) so the
+issue board's server route (`/api/issues`) gets GitHub's authenticated rate
+limit; without it the route still works, because it caches GitHub's answer
+for five minutes.
 
 ## Execution modes and state indicators
 
