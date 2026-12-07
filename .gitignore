@@ -47,3 +47,8 @@ cobertura.xml
 lcov.info
 .pnpm-store/
 .kiro/
+
+# Local test-run output (exit codes and logs)
+/.cargo-exit.txt
+/.cargo-log.txt
+/.tmp-*
