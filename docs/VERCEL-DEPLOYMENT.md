@@ -24,7 +24,7 @@ The app supports two execution modes:
 - **Demo / Local Mode**: Fully simulated in-memory contract execution for testing
   UI and escrow state transitions without a browser wallet or network latency.
 - **Live Testnet Mode**: Connects to the deployed Stellar Testnet escrow contract
-  (`CC227UDF6WBLRTOKKVRIJN7BGSBK67ZGV6IDARJ2AMATGSQ7UZNBZHSB`) using Freighter
+  (`CAMBKWJEDXBSZ4VNA2OLSQ4GTDR7FGMXVAECJKVLI4XQ6JXDOOXHGGC5`) using Freighter
   or any Stellar Wallets Kit connector.
 
 No secret environment variables are required.

@@ -242,6 +242,13 @@ a 60-second window, from `scripts/review-window-proof.py`:
 The contract held nothing extra afterwards. The earlier escrow deployment
 (`CC227UDF…NBZHSB`) predates review windows and keeps seller-confirmed release.
 
+The v0.2.0 release artifact, now the README's proof deployment
+(`CAMBKWJEDXBSZ4VNA2OLSQ4GTDR7FGMXVAECJKVLI4XQ6JXDOOXHGGC5`), repeated the
+window rounds on 7 December 2026: early execution refused with
+`DeadlineReached`, a third party executing after the window, and a buyer
+approving at once. See
+[`docs/testnet/escrow-v0.2.0-receipt.json`](../testnet/escrow-v0.2.0-receipt.json).
+
 ## Partial Release
 
 `release_partial(escrow_id, amount)` lets the buyer pay the seller part of the

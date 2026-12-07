@@ -13,8 +13,8 @@
 # never creates, funds, prints, or commits keys.
 #
 # The WASM checked is the one deployed at ESCROW_ID, fetched from the network,
-# not a local build: the current source no longer builds the deployed bytes
-# (see "Reproduce the deployed artifact" in the README).
+# not a local build. The proof deployment runs the escrow WASM attached to the
+# v0.2.0 GitHub release (see "Reproduce the deployed artifact" in the README).
 # ---------------------------------------------------------------------------
 set -euo pipefail
 
@@ -22,7 +22,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 # The escrow deployed for the README's proof table.
-PROOF_ESCROW_ID="CC227UDF6WBLRTOKKVRIJN7BGSBK67ZGV6IDARJ2AMATGSQ7UZNBZHSB"
+PROOF_ESCROW_ID="CAMBKWJEDXBSZ4VNA2OLSQ4GTDR7FGMXVAECJKVLI4XQ6JXDOOXHGGC5"
 WASM="${WASM:-artifacts/deployed-escrow.wasm}"
 HASH_EVIDENCE="${HASH_EVIDENCE:-docs/testnet/escrow-wasm.sha256}"
 NETWORK="${NETWORK:-testnet}"
@@ -190,36 +190,16 @@ identity_address() {
 invoke() {
   local id="$1" source="$2"
   shift 2
-  local output parsed
-  output="$(stellar contract invoke --id "$id" --source-account "$source" --rpc-url "$RPC_URL" --network-passphrase "$NETWORK_PASSPHRASE" --send yes --output json -- "$@" 2>&1)" \
-    || fail "contract invocation failed ($source $*): $output"
-  parsed="$(printf '%s' "$output" | python3 -c '
-import json
-import re
-import sys
-
-value = json.load(sys.stdin)
-hash_value = ""
-result_value = ""
-
-def walk(node):
-    global hash_value, result_value
-    if isinstance(node, dict):
-        for key, item in node.items():
-            if key in ("hash", "tx_hash", "transaction_hash") and isinstance(item, str) and re.fullmatch(r"[0-9a-fA-F]{64}", item):
-                hash_value = item
-            if key in ("result", "return_value", "value", "u64", "i64", "u32", "i32", "symbol", "string") and not isinstance(item, (dict, list)):
-                result_value = str(item)
-            walk(item)
-    elif isinstance(node, list):
-        for item in node:
-            walk(item)
-
-walk(value)
-print(hash_value)
-print(result_value)
-')" || fail "Stellar CLI returned non-JSON output: $output"
-  printf '%s\n' "$parsed"
+  local stdout stderr_file hash_value result_value
+  stderr_file="$(mktemp)"
+  # stellar-cli 28 prints the return value on stdout and the submitted
+  # transaction (as an explorer link or "Transaction hash is ...") on stderr.
+  stdout="$(stellar contract invoke --id "$id" --source-account "$source" --rpc-url "$RPC_URL" --network-passphrase "$NETWORK_PASSPHRASE" --send yes -- "$@" 2>"$stderr_file")" \
+    || { local err; err="$(cat "$stderr_file")"; rm -f "$stderr_file"; fail "contract invocation failed ($source $*): $err"; }
+  hash_value="$(grep -oE '(tx/|[Tt]ransaction hash is )[0-9a-fA-F]{64}' "$stderr_file" | tail -1 | grep -oE '[0-9a-fA-F]{64}$' || true)"
+  rm -f "$stderr_file"
+  result_value="$(printf '%s\n' "$stdout" | tail -1 | tr -d '"[:space:]')"
+  printf '%s\n%s\n' "$hash_value" "$result_value"
 }
 
 assert_receipt_events() {
@@ -289,7 +269,7 @@ live_run() {
   deposit_result="$(invoke "$ESCROW_ID" "$BUYER_IDENTITY" deposit --escrow_id "$ESCROW_NUMBER")"
   DEPOSIT_HASH="$(printf '%s\n' "$deposit_result" | sed -n '1p')"
   [[ "$DEPOSIT_HASH" =~ ^[0-9a-fA-F]{64}$ ]] || fail "deposit did not return a transaction hash"
-  release_result="$(invoke "$ESCROW_ID" "$SELLER_IDENTITY" release --escrow_id "$ESCROW_NUMBER")"
+  release_result="$(invoke "$ESCROW_ID" "$BUYER_IDENTITY" release --escrow_id "$ESCROW_NUMBER")"
   RELEASE_HASH="$(printf '%s\n' "$release_result" | sed -n '1p')"
   [[ "$RELEASE_HASH" =~ ^[0-9a-fA-F]{64}$ ]] || fail "release did not return a transaction hash"
 
