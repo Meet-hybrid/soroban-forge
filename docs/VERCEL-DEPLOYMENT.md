@@ -27,11 +27,17 @@ The app supports two execution modes:
   (`CAMBKWJEDXBSZ4VNA2OLSQ4GTDR7FGMXVAECJKVLI4XQ6JXDOOXHGGC5`) using Freighter
   or any Stellar Wallets Kit connector.
 
-No secret environment variables are required. Optionally, set `GITHUB_TOKEN`
-(a fine-grained token with read-only access to public repositories) so the
-issue board's server route (`/api/issues`) gets GitHub's authenticated rate
-limit; without it the route still works, because it caches GitHub's answer
-for five minutes.
+The escrow demo needs no secrets. The issue board uses `GITHUB_TOKEN`, a
+fine-grained token with read-only access to public repositories:
+
+- `/api/issues` works without it, because it caches GitHub's answer for five
+  minutes; the token only raises its rate limit.
+- `/api/waves` (the Stellar Wave budget panel) needs it: assignment history
+  is only available in bulk through GitHub's GraphQL API, which requires a
+  token. Without it the panel says so and the rest of the board still works.
+
+Wave dates live in `packages/nextjs-example/src/app/issues/waves.ts`. When
+Drips announces a Wave, add its start and end there.
 
 ## Execution modes and state indicators
 

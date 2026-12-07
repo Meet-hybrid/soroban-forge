@@ -30,6 +30,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   page (contracts, the testnet proof with transaction links, tooling) and the
   escrow demo moved to `/escrow`. All pages share one header and footer.
 
+### Added
+- **Stellar Wave budget panel** on the issue board. For each Wave (9, 10 and
+  11 with their Drips dates; 12 until it is announced) it shows the 25,000
+  point budget, the points assigned, the points remaining and how many more
+  high, medium or trivial issues fit, plus each contributor's issues and
+  points. An issue counts toward a Wave when it was assigned during that
+  Wave, for the points of its complexity label; assigned issues without one
+  are listed. It needs `GITHUB_TOKEN` and reads `/api/waves`.
+
 ### Fixed
 - The issue board (`/issues`) showed 43 closed issues instead of 408: it read
   a single page of 100 items, most of them pull requests. It now lists every
