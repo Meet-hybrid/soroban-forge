@@ -12,6 +12,11 @@
 //   node scripts/contracts-testnet-proof.mjs --wasm-dir /tmp/forge-wasm \
 //       --receipt docs/testnet/contracts-v0.2.0-receipt.json
 //
+// For an unreleased build, pass what it is and run only what changed:
+//
+//   node scripts/contracts-testnet-proof.mjs --wasm-dir target/wasm32v1-none/release \
+//       --release develop@<commit> --only vesting --receipt docs/testnet/<file>.json
+//
 // Needs the Stellar CLI and funded testnet identities <prefix>-deployer,
 // -buyer, -seller, -arbiter and -executor (default prefix sf-v020). The
 // royalty settlement needs two signatures in one transaction (collection and
@@ -39,12 +44,26 @@ const { values: opts } = parseArgs({
     "wasm-dir": { type: "string" },
     receipt: { type: "string" },
     prefix: { type: "string", default: "sf-v020" },
+    // What the WASMs are: a release tag, or e.g. "develop@<commit>" for an
+    // unreleased build. Recorded in the receipt as is.
+    release: { type: "string", default: "v0.2.0" },
+    // Comma-separated subset of sections to run (default: all five).
+    only: { type: "string" },
   },
 });
 if (!opts["wasm-dir"] || !opts.receipt) {
-  console.error("usage: contracts-testnet-proof.mjs --wasm-dir DIR --receipt FILE [--prefix sf-v020]");
+  console.error("usage: contracts-testnet-proof.mjs --wasm-dir DIR --receipt FILE [--prefix sf-v020] [--release v0.2.0] [--only vesting,...]");
   process.exit(2);
 }
+const SECTIONS = ["vesting", "multi_sig_wallet", "dao_governance", "subscription_payments", "marketplace_royalties"];
+const only = opts.only ? opts.only.split(",").map((name) => name.trim()) : SECTIONS;
+for (const name of only) {
+  if (!SECTIONS.includes(name)) {
+    console.error(`--only: unknown section ${name} (one of ${SECTIONS.join(", ")})`);
+    process.exit(2);
+  }
+}
+const run = (name) => only.includes(name);
 
 const PASSPHRASE = "Test SDF Network ; September 2015";
 const RPC_URL = "https://soroban-testnet.stellar.org";
@@ -111,7 +130,7 @@ function unwrap(result) {
 const receipt = {
   network: "testnet",
   date: new Date().toISOString().slice(0, 10),
-  release: "v0.2.0",
+  release: opts.release,
   token: { asset: "native XLM", contract: TOKEN },
   roles: addr,
   contracts: {},
@@ -161,17 +180,19 @@ function section(name, deployment) {
 }
 
 // ---------------------------------------------------------------- vesting
-{
+if (run("vesting")) {
   const id = section("vesting", deploy("vesting"));
   const amount = 100n * XLM;
-  const scheduleId = await step("vesting", "create a 60 s schedule with a 20 s cliff", vesting, id, "buyer",
-    "create_schedule", { funder: addr.deployer, beneficiary: addr.buyer, token: TOKEN, total_amount: amount, cliff: 20n, duration: 60n });
-  const funding = spawnSync("stellar", ["contract", "invoke", "--id", TOKEN, "--source", `${opts.prefix}-deployer`,
-    "--network", "testnet", "--", "transfer", "--from", addr.deployer, "--to", id, "--amount", amount.toString()], { encoding: "utf8" });
-  if (funding.status !== 0) throw new Error(`vesting funding: ${funding.stderr.slice(-600)}`);
-  receipt.contracts.vesting.steps.push({ step: "funder transfers 100 XLM into the contract", by: "deployer",
-    call: "token transfer", tx: (funding.stderr.match(/tx\/([0-9a-f]{64})/) ?? [])[1] });
-  receipt.contracts.vesting.balances.after_funding = balance(id).toString();
+  // Creation is the deposit: the funder co-signs and the contract pulls the
+  // total from it in the same transaction (needs the funder-pays fix, #822;
+  // the v0.2.0 WASM does not pull and fails the balance check below).
+  const scheduleId = await step("vesting", "create a 60 s schedule with a 20 s cliff (funder pays 100 XLM in)", vesting, id, "buyer",
+    "create_schedule", { funder: addr.deployer, beneficiary: addr.buyer, token: TOKEN, total_amount: amount, cliff: 20n, duration: 60n },
+    { cosigners: ["deployer"] });
+  receipt.contracts.vesting.balances.after_create = balance(id).toString();
+  if (BigInt(receipt.contracts.vesting.balances.after_create) !== amount) {
+    throw new Error(`vesting: contract holds ${receipt.contracts.vesting.balances.after_create} after creation, expected ${amount}`);
+  }
   const early = await step("vesting", "claim before the cliff pays 0", vesting, id, "buyer", "claim", { schedule_id: scheduleId });
   if (String(early) !== "0") throw new Error(`vesting: claim before the cliff paid ${early}`);
   await sleep(70);
@@ -180,7 +201,7 @@ function section(name, deployment) {
 }
 
 // ------------------------------------------------------- multi-sig wallet
-{
+if (run("multi_sig_wallet")) {
   const id = section("multi_sig_wallet", deploy("multi_sig_wallet"));
   await step("multi_sig_wallet", "initialize: 3 owners, threshold 2", multisig, id, "deployer", "initialize",
     { owners: [addr.buyer, addr.seller, addr.arbiter], threshold: 2 });
@@ -202,7 +223,7 @@ function section(name, deployment) {
 }
 
 // ----------------------------------------------------------- DAO governance
-{
+if (run("dao_governance")) {
   const id = section("dao_governance", deploy("dao_governance"));
   const bond = 10n * XLM;
   const action = Buffer.from("soroban-forge testnet proof");
@@ -233,7 +254,7 @@ function section(name, deployment) {
 }
 
 // ---------------------------------------------------- subscription payments
-{
+if (run("subscription_payments")) {
   const id = section("subscription_payments", deploy("subscription_payments"));
   const subId = await step("subscription_payments", "subscribe: 5 XLM every 30 s", subscription, id, "buyer", "subscribe",
     { subscriber: addr.buyer, provider: addr.seller, token: TOKEN, amount: 5n * XLM, period: 30n });
@@ -253,7 +274,7 @@ function section(name, deployment) {
 }
 
 // ---------------------------------------------------- marketplace royalties
-{
+if (run("marketplace_royalties")) {
   const id = section("marketplace_royalties", deploy("marketplace_royalties"));
   const before = { seller: balance(addr.seller), recipient: balance(addr.executor) };
   await step("marketplace_royalties", "collection sets a 5% royalty", marketplace, id, "arbiter", "set_royalty",
