@@ -100,15 +100,15 @@ creation so they can act later.
 ## Vesting
 
 Crate `crates/vesting` (`soroban-forge-vesting`); generated client
-`packages/typescript-sdk/src/clients/vesting.ts`. Single schedules record a
-funder who does not sign creation; only the batch path pulls tokens at creation.
+`packages/typescript-sdk/src/clients/vesting.ts`. Every creation path has the
+funder sign and pulls the schedule's total into custody before recording it.
 
 ### Mutating entrypoints
 
 | Entrypoint | Required signer(s) | Failure behavior | Token transfer authority |
 | --- | --- | --- | --- |
-| `create_schedule` | beneficiary (the `funder` argument is recorded, not authorized) | `InvalidInput` (non-positive amount, zero duration, cliff after duration, funder equals beneficiary); `ArithmeticOverflow` (id counter) | none; the grant must be funded into custody out of band |
-| `create_tranche_schedule` | beneficiary | `InvalidInput` (empty table, more than 32 tranches, non-positive amount, non-increasing offsets); `ArithmeticOverflow` | none; the grant must be funded into custody out of band |
+| `create_schedule` | beneficiary and funder | `InvalidInput` (non-positive amount, zero duration, cliff after duration, funder equals beneficiary); `ArithmeticOverflow` (id counter); `TokenTransferFailed` | funder → contract, `total_amount` before the schedule is recorded |
+| `create_tranche_schedule` | beneficiary and funder | `InvalidInput` (empty table, more than 32 tranches, non-positive amount, non-increasing offsets); `ArithmeticOverflow`; `TokenTransferFailed` | funder → contract, the table's total before the schedule is recorded |
 | `create_schedules_batch` | funder | `InvalidInput` (empty or more than 10 entries, mixed tokens, invalid entry); `ArithmeticOverflow` (aggregate); `TokenTransferFailed` | funder → contract, aggregate transfer before any record is written |
 | `revoke` | funder recorded on the linear schedule | `NotFound` (unknown or tranche id); `InvalidInput` (already `Completed` or `Revoked`); authorization failure for a non-funder | none; freezes the vested amount only |
 | `refund_revoked` | funder recorded on the linear schedule | `NotFound`; `InvalidInput` (not `Revoked`); `ArithmeticOverflow`; `TokenTransferFailed` | contract → funder, unvested remainder |
@@ -346,7 +346,7 @@ settlement. One payer signature covers every nested token transfer in a batch.
 | Custody model | Contracts | Who can move tokens out | Authority source |
 | --- | --- | --- | --- |
 | Escrow holds the funded amount | `crates/escrow` | buyer, arbiter, or a permissionless post-deadline keeper | buyer on `deposit` and direct releases; arbiter on `resolve*`; no signer on `refund_expired` and `execute_release` |
-| Vesting holds granted tokens | `crates/vesting` | current or former beneficiary, and funder on a revoked refund | beneficiary on `claim`/`claim_for`; funder on `refund_revoked`; funder on `create_schedules_batch` for the initial pull |
+| Vesting holds granted tokens | `crates/vesting` | current or former beneficiary, and funder on a revoked refund | beneficiary on `claim`/`claim_for`; funder on `refund_revoked`; funder on `create_schedule`, `create_tranche_schedule` and `create_schedules_batch` for the initial pull |
 | Wallet holds arbitrary SEP-41 balances | `crates/multi-sig-wallet` | threshold-approved withdrawal only | any depositor signs `deposit`; `execute` is permissionless but enforces the current threshold and withdrawal limit |
 | DAO holds proposal bonds | `crates/dao-governance` | proposer on success or cancel, treasury on defeat | proposer on `propose`; `execute` and `cancel_proposal` settle custody |
 | Subscription holds optional prepaid balances | `crates/subscription-payments` | provider on charge, subscriber on withdraw or provider-initiated cancel | provider on `charge`/`charge_catchup`; subscriber on `deposit`, `withdraw_balance`, and opt-in |

@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- **Vesting: a schedule must be paid for by its funder.** Through v0.2.0,
+  `create_schedule` and `create_tranche_schedule` needed only the
+  beneficiary's signature. The funder was recorded without signing and no
+  tokens moved, while `claim` paid from the contract's shared balance. So
+  anyone could create a schedule for themselves, name any funder, and claim
+  tokens deposited for other schedules. Both calls now require the funder's
+  signature and transfer the schedule's total from the funder into the
+  contract before recording it, as `create_schedules_batch` already did.
+  Integrations that topped up the contract separately must stop doing so:
+  the creation call is now the deposit. The v0.2.0 release WASM and its
+  testnet deployment keep the old behaviour; do not hold real value in
+  them.
+
 ### Added
 - **All six contracts deployed on testnet.** Vesting, multi-sig wallet, DAO
   governance, subscription payments and marketplace royalties are deployed
