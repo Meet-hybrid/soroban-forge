@@ -31,6 +31,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   escrow.
 
 ### Changed
+- **Testnet vesting runs the fixed contract.** The funder-pays vesting build
+  (`develop@17f8f9e`, WASM `bfb598b9…7f58`) is deployed at
+  `CDGZGADUTF7MZZBD5ST55FVEQBMA3WYLTKPAJL5Z6O5W6JPSJS5YD3ZJ` and proven end to
+  end: one `create_schedule` co-signed by the funder moved 100 XLM in, a claim
+  before the cliff paid 0, and the full claim emptied the contract
+  (`docs/testnet/vesting-develop-17f8f9e-receipt.json`).
+  `networks.testnet.contracts.vesting`, the README and the example site point
+  to it. `scripts/contracts-testnet-proof.mjs` funds vesting through creation
+  (no separate transfer) and takes `--only` and `--release`.
 - **Example site: one plain style throughout.** The escrow demo and the issue
   board now use the home page's neutral design: one primary button style,
   no coloured backgrounds or gradient banner, a light transaction log, and

@@ -46,10 +46,11 @@ const rounds = [
   ["5", "Seller requests release; buyer approves at once", "Paid to seller", "7126c3f402ceb724ec9de50c9ce1eace434cda237eef0341cbeb549109c73add"],
 ];
 
-// v0.2.0 release WASMs deployed on testnet; each run end to end, see the receipts.
+// Deployed on testnet and run end to end, see the receipts. All v0.2.0 release
+// WASMs except vesting, which is develop@17f8f9e (the funder-pays fix, #822).
 const deployments = [
   ["Escrow", "CAMBKWJEDXBSZ4VNA2OLSQ4GTDR7FGMXVAECJKVLI4XQ6JXDOOXHGGC5", "Five escrows: release, both dispute outcomes, review window", "escrow-v0.2.0-receipt.json"],
-  ["Vesting", "CBUEGEOJCCURTKSYUGDZ3RLVS5LZYE7626OEKACDSLMHLSGYGGBB4AP4", "Funded, 0 claimable before the cliff, fully claimed after", "contracts-v0.2.0-receipt.json"],
+  ["Vesting", "CDGZGADUTF7MZZBD5ST55FVEQBMA3WYLTKPAJL5Z6O5W6JPSJS5YD3ZJ", "Funded by its creation, 0 claimable before the cliff, fully claimed after", "vesting-develop-17f8f9e-receipt.json"],
   ["Multi-sig wallet", "CAS6LBSU7DTO3FKXCXAI6CTNYJ5DX4NFXRL2WSR76RVWVSD4HD3S7IIO", "Payout refused at 1 of 2 confirmations, paid at 2", "contracts-v0.2.0-receipt.json"],
   ["DAO governance", "CCOWENEHEFBZCSQZNADCLY46Q5T6ATYPNFYSBR6C4MWVJE72L5YKHBSO", "Bonds forfeited, refunded and held by outcome", "contracts-v0.2.0-receipt.json"],
   ["Subscription payments", "CCOFLDBVI2ZHW7FSCFJG3HYBTBCY6A2NAAVOZJ5UUHXV4MNHOA4QDE3U", "Prepaid, charged twice, paused, cancelled with refund", "contracts-v0.2.0-receipt.json"],
