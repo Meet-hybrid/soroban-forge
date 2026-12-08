@@ -46,10 +46,7 @@ fn vesting_claim_pays_subscription_until_funds_run_out() {
     let funder_has_supply = [TOTAL_VESTED, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     assert_balances(&token, TOTAL_VESTED, &holders, &funder_has_supply);
 
-    token.transfer(&accounts.deployer, &vesting_id, &TOTAL_VESTED);
-    let vesting_funded = [0, 0, 0, 0, 0, 0, 0, 0, TOTAL_VESTED, 0];
-    assert_balances(&token, TOTAL_VESTED, &holders, &vesting_funded);
-
+    // Creating the schedule pulls its total from the funder into vesting.
     let schedule_id = vesting.create_schedule(
         &accounts.deployer,
         &accounts.user1,
@@ -62,6 +59,7 @@ fn vesting_claim_pays_subscription_until_funds_run_out() {
         vesting.get_schedule(&schedule_id).status,
         VestingStatus::Vesting
     );
+    let vesting_funded = [0, 0, 0, 0, 0, 0, 0, 0, TOTAL_VESTED, 0];
     assert_balances(&token, TOTAL_VESTED, &holders, &vesting_funded);
 
     env.ledger().set_timestamp(START + BILLING_PERIOD);
