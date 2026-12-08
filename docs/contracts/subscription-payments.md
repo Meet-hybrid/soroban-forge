@@ -40,6 +40,9 @@ fn plan_count() -> u64
 
 - `subscribe` requires the subscriber and returns a stable, monotonic id.
 - `charge` requires the provider and settles at most one full period per call.
+  In pull mode it moves the subscriber's tokens with `transfer_from` under the
+  allowance the subscriber granted this contract, so the subscriber does not
+  sign charges (see [Pull mode and the allowance](#pull-mode-and-the-allowance)).
 - `deposit` requires the subscriber. The first successful deposit opts that
   subscription into prepaid mode; deposits pull the exact amount into contract
   custody before writing the new balance. `get_subscription` exposes
@@ -207,6 +210,34 @@ Cancellation is allowed from `Active`, `Paused`, and `PastDue`; `Cancelled` is
 terminal. Pausing records the ledger timestamp, and resuming shifts the next
 charge window by the elapsed pause duration.
 
+## Pull mode and the allowance
+
+A subscription that has never received a `deposit` is billed straight from
+the subscriber's account. Before the first charge, the subscriber grants this
+contract an allowance with the token's own SEP-41 `approve`:
+
+```text
+token.approve(subscriber, <subscription contract>, amount, expiration_ledger)
+```
+
+`charge`, `charge_catchup` and prepaid auto-topup then pull with
+`transfer_from`, the contract acting as spender. Only the provider signs a
+charge.
+
+- The contract still bounds every pull: one derived period amount per due
+  period, never early, never while paused or cancelled.
+- The allowance caps the total and is per (subscriber, contract, token), so it
+  is shared by all of the subscriber's subscriptions in this contract billed in
+  that token. Approve enough for all of them, until a ledger far enough ahead.
+- A missing, expired or too-small allowance makes the token reject the pull:
+  nothing moves, `charge` takes the arrears path (`PastDue`, then auto-cancel
+  after three failures), and `charge_catchup` returns `TokenTransferFailed`.
+- The subscriber stops pulls by setting the allowance to `0`, pausing, or
+  cancelling.
+
+Before this, pull-mode transfers used `transfer` and needed the subscriber's
+own signature inside every provider charge, so a provider could not bill alone.
+
 ## Prepaid money flow
 
 Only a successful `deposit` opts in. Subscriptions that never deposit retain
@@ -214,7 +245,7 @@ the existing pull flow and `prepaid_balance == None`.
 
 | State / operation | Token movement | Balance effect |
 |---|---|---|
-| Pull mode `charge` | subscriber → provider, exact derived period amount | no prepaid balance |
+| Pull mode `charge` | subscriber → provider via `transfer_from` under the allowance, exact derived period amount | no prepaid balance |
 | Prepaid `deposit` | subscriber → contract, exact requested amount | add amount after transfer succeeds |
 | Prepaid `charge`, sufficient balance | contract → provider, exact derived period amount | subtract amount after transfer succeeds |
 | Prepaid `charge`, insufficient balance | none | unchanged; retry state advances to `PastDue` or retry-limit cancellation |
@@ -230,7 +261,7 @@ Every successful deposit, period debit, and refund emits `Deposited`,
 
 Prepaid mode introduces a custody trust surface: deposited tokens stay in the
 contract until periods are charged or the subscriber withdraws/cancels. The
-pull mode remains direct subscriber-to-provider settlement. The subscription
+pull mode remains direct subscriber-to-provider settlement under the allowance. The subscription
 record gains an optional `prepaid_balance` field; ABI clients must be regenerated
 for this record shape change.
 
@@ -241,7 +272,7 @@ the existing pull flow and `prepaid_balance == None`.
 
 | State / operation | Token movement | Balance effect |
 |---|---|---|
-| Pull mode `charge` | subscriber → provider, exact derived period amount | no prepaid balance |
+| Pull mode `charge` | subscriber → provider via `transfer_from` under the allowance, exact derived period amount | no prepaid balance |
 | Prepaid `deposit` | subscriber → contract, exact requested amount | add amount after transfer succeeds |
 | Prepaid `charge`, sufficient balance | contract → provider, exact derived period amount | subtract amount after transfer succeeds |
 | Prepaid `charge`, insufficient balance | none | unchanged; retry state advances to `PastDue` or retry-limit cancellation |
@@ -257,7 +288,7 @@ Every successful deposit, period debit, and refund emits `Deposited`,
 
 Prepaid mode introduces a custody trust surface: deposited tokens stay in the
 contract until periods are charged or the subscriber withdraws/cancels. The
-pull mode remains direct subscriber-to-provider settlement. The subscription
+pull mode remains direct subscriber-to-provider settlement under the allowance. The subscription
 record gains an optional `prepaid_balance` field; ABI clients must be regenerated
 for this record shape change.
 
@@ -265,7 +296,8 @@ for this record shape change.
 
 `configure_auto_topup(subscription_id, trigger_threshold, topup_amount)`
 requires the subscriber and authorizes the contract to pull `topup_amount`
-from the subscriber into custody during billing. It validates
+from the subscriber into custody during billing, spending the subscriber's
+allowance (see [Pull mode and the allowance](#pull-mode-and-the-allowance)). It validates
 `topup_amount > 0` and `trigger_threshold >= 0`, rejects a `Cancelled`
 subscription, and replaces any earlier setting. `disable_auto_topup` (also
 subscriber-only, idempotent) removes it; `get_auto_topup` reads it.
@@ -274,7 +306,7 @@ subscriber-only, idempotent) removes it; `get_auto_topup` reads it.
 |---|---|---|
 | `prepaid_balance < period_amount` or `< trigger_threshold`, top-up succeeds | subscriber → contract `topup_amount`, then contract → provider period amount | `AutoTopupTriggered { amount, balance_after }`, then the normal debit |
 | Topped-up balance still below the period amount | subscriber → contract `topup_amount` only | credited; usual `PastDue` / retry-limit cancellation (which refunds the whole balance) |
-| Top-up rejected (insufficient funds, deauthorized account) | none | nothing written by the top-up; debit if the old balance still covers the period, otherwise `PastDue` exactly as without auto-topup |
+| Top-up rejected (insufficient funds or allowance, deauthorized account) | none | nothing written by the top-up; debit if the old balance still covers the period, otherwise `PastDue` exactly as without auto-topup |
 
 At most one top-up runs per charge, and it runs before the debit transfer
 and before the subscription is stored (transfer before state). Pull mode and

@@ -31,6 +31,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   escrow.
 
 ### Changed
+- **Subscriptions: pull-mode charges spend an allowance, so the provider can
+  bill alone.** `charge`, `charge_catchup` and prepaid auto-topup moved the
+  subscriber's tokens with `transfer`, which needs the subscriber's signature
+  inside every provider charge; a provider charging alone failed and the
+  subscription went past due. They now use `transfer_from` with the contract
+  as spender. **Breaking:** before the first pull-mode charge (or auto-topup)
+  the subscriber calls the token's `approve(subscriber, <subscription
+  contract>, amount, expiration_ledger)`; co-signing charges no longer
+  works. The allowance is shared by all of a subscriber's subscriptions in
+  the contract for that token. Prepaid charges are unchanged. See
+  `docs/contracts/subscription-payments.md`.
 - **Testnet vesting runs the fixed contract.** The funder-pays vesting build
   (`develop@17f8f9e`, WASM `bfb598b9…7f58`) is deployed at
   `CDGZGADUTF7MZZBD5ST55FVEQBMA3WYLTKPAJL5Z6O5W6JPSJS5YD3ZJ` and proven end to

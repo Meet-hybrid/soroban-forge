@@ -39,6 +39,7 @@ fn setup() -> World {
     let provider = Address::generate(&env);
     StellarAssetClient::new(&env, &token).mint(&subscriber, &MINTED);
     let contract_id = env.register(SubscriptionPayments, ());
+    crate::approve_pulls(&env, &token, &subscriber, &contract_id);
     let id = SorobanForgeSubscriptionPaymentsClient::new(&env, &contract_id).subscribe(
         &subscriber,
         &provider,

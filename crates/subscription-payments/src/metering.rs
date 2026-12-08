@@ -98,6 +98,7 @@ macro_rules! setup {
         let accounts = soroban_forge_test_utils::TestAccounts::generate(&env);
 
         token_admin.mint(&accounts.user1, &10_000_000_i128);
+        crate::approve_pulls(&env, &token, &accounts.user1, &contract_id);
         let subscription_id = client.subscribe(
             &accounts.user1,
             &accounts.validator,
@@ -762,6 +763,12 @@ fn record_usage_is_rejected_once_the_subscription_leaves_active() {
     let broke = Address::generate(&env);
     StellarAssetClient::new(&env, &client.get_subscription(&subscription_id).token)
         .mint(&broke, &10_i128);
+    crate::approve_pulls(
+        &env,
+        &client.get_subscription(&subscription_id).token,
+        &broke,
+        &client.address,
+    );
     let broke_id = client.subscribe(
         &broke,
         &client.get_subscription(&subscription_id).provider,
@@ -947,6 +954,7 @@ fn a_failed_settlement_publishes_no_metering_events() {
     // fail and roll the whole invocation back.
     let broke = Address::generate(&env);
     StellarAssetClient::new(&env, &token).mint(&broke, &AMOUNT);
+    crate::approve_pulls(&env, &token, &broke, &client.address);
     let broke_id = client.subscribe(&broke, &accounts.validator, &token, &AMOUNT, &PERIOD);
     client.set_quotas(&broke_id, &calls_and_bytes(&env));
     client.record_usage(&broke_id, &Symbol::new(&env, CALLS), &11_001);
@@ -1184,6 +1192,7 @@ fn failed_transfer_preserves_balances_and_meters_for_the_arrears_retry() {
     // Exactly the base: any overage makes the transfer fail.
     let broke = Address::generate(&env);
     StellarAssetClient::new(&env, &token).mint(&broke, &AMOUNT);
+    crate::approve_pulls(&env, &token, &broke, &client.address);
     let broke_id = client.subscribe(&broke, &accounts.validator, &token, &AMOUNT, &PERIOD);
     client.set_quotas(&broke_id, &calls_and_bytes(&env));
     client.record_usage(&broke_id, &Symbol::new(&env, CALLS), &11_001);
