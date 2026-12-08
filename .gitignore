@@ -52,3 +52,7 @@ lcov.info
 /.cargo-exit.txt
 /.cargo-log.txt
 /.tmp-*
+
+# Written by `next dev` for coding agents; local tooling, not project docs.
+packages/nextjs-example/AGENTS.md
+packages/nextjs-example/CLAUDE.md
