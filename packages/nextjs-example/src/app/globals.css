@@ -221,6 +221,10 @@ h3 { font-size: 15px; font-weight: 600; margin: 0; }
 .small{font-size:12px}
 .kv dt{color:var(--text-muted)}
 .kv dd{margin:0 0 6px}
+.progress{position:relative;height:8px;border-radius:4px;background:var(--bg-subtle);border:1px solid var(--border);overflow:hidden}
+.progress-vested,.progress-claimed{position:absolute;left:0;top:0;bottom:0}
+.progress-vested{background:var(--border)}
+.progress-claimed{background:var(--text-muted)}
 .log{max-height:18rem;overflow-y:auto;border:1px solid var(--border);border-radius:6px;padding:12px;background:var(--bg-subtle);font-family:var(--font-mono);font-size:12px}
 .log-line{margin:0 0 4px;word-break:break-all;color:var(--text)}
 .log-error{color:#b42318}

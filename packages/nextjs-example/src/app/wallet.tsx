@@ -3,8 +3,7 @@
 // Wallet connection, signing and the activity log shared by the contract pages.
 
 import { useCallback, useEffect, useState } from "react";
-import { Networks, nativeToScVal } from "@stellar/stellar-sdk";
-import { AssembledTransaction } from "@stellar/stellar-sdk/contract";
+import { Networks } from "@stellar/stellar-sdk";
 import { StellarWalletsKit } from "@creit.tech/stellar-wallets-kit/sdk";
 import { defaultModules } from "@creit.tech/stellar-wallets-kit/modules/utils";
 import { networks } from "@soroban-forge/escrow-client";
@@ -64,22 +63,6 @@ export function clientOptions(contractId: string, account: string | null) {
         }
       : {}),
   };
-}
-
-// A SEP-41 `transfer` from the connected account, for contracts that are funded
-// by a plain token transfer (vesting).
-export async function transferToken(token: string, from: string, to: string, amount: bigint) {
-  const tx = await AssembledTransaction.build({
-    ...clientOptions(token, from),
-    method: "transfer",
-    args: [
-      nativeToScVal(from, { type: "address" }),
-      nativeToScVal(to, { type: "address" }),
-      nativeToScVal(amount, { type: "i128" }),
-    ],
-    parseResultXdr: () => null,
-  });
-  return tx.signAndSend();
 }
 
 export type LogEntry = { id: number; time: string; text: string; error: boolean };
