@@ -341,7 +341,7 @@ export default function SubscriptionsPage() {
               {formatXlm(facts.amount)} every {describePeriod(facts.period)}
             </Fact>
             <Fact label="Prepaid balance">
-              {facts.prepaid === null ? "none (pull mode: charges cannot be paid)" : formatXlm(facts.prepaid)}
+              {facts.prepaid === null ? "none (pull mode: each charge also needs the subscriber's signature)" : formatXlm(facts.prepaid)}
             </Fact>
             {facts.status !== "Cancelled" && facts.status !== "Paused" && (
               <Fact label="Next charge due">

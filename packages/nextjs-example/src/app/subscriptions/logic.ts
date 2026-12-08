@@ -9,8 +9,9 @@ export function isAccount(value: string): boolean {
 }
 
 // The first problem with a new subscription, or null when it is fine.
-// A prepayment is required: in pull mode charge has no way to move the
-// subscriber's tokens (only the provider signs it), so every charge fails.
+// A prepayment is required: in pull mode each charge moves the subscriber's
+// tokens directly, so it needs the subscriber's signature as well as the
+// provider's, and a provider charging alone fails.
 export function createProblem(input: {
   provider: string;
   amount: bigint;
