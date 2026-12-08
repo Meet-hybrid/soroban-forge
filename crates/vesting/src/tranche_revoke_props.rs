@@ -72,8 +72,10 @@ impl World {
         TokenClient::new(&self.env, &self.token)
     }
 
-    fn mint_to_contract(&self, amount: i128) {
-        StellarAssetClient::new(&self.env, &self.token).mint(&self.vesting, &amount);
+    // The funder pays a schedule's total in at creation, so funding a
+    // schedule means giving its funder the tokens.
+    fn mint_to_funder(&self, amount: i128) {
+        StellarAssetClient::new(&self.env, &self.token).mint(&self.funder, &amount);
     }
 
     fn balance(&self, account: &Address) -> i128 {
@@ -235,7 +237,7 @@ proptest! {
         let w = setup_world();
         let client = w.client();
         let total = table_total(&table);
-        w.mint_to_contract(total);
+        w.mint_to_funder(total);
 
         let id = client.create_tranche_schedule(
             &w.funder,
@@ -424,7 +426,7 @@ proptest! {
         let client = w.client();
         let tranche_total = table_total(&table);
         let pool_total = tranche_total + linear_total;
-        w.mint_to_contract(pool_total);
+        w.mint_to_funder(pool_total);
 
         let linear_beneficiary_1 = Address::generate(&w.env);
         let linear_beneficiary_2 = Address::generate(&w.env);

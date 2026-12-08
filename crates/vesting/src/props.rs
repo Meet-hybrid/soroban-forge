@@ -128,8 +128,10 @@ impl World {
         TokenClient::new(&self.env, &self.token)
     }
 
-    fn mint_to_contract(&self, amount: i128) {
-        StellarAssetClient::new(&self.env, &self.token).mint(&self.vesting, &amount);
+    // The funder pays a schedule's total in at creation, so funding a
+    // schedule means giving its funder the tokens.
+    fn mint_to_funder(&self, amount: i128) {
+        StellarAssetClient::new(&self.env, &self.token).mint(&self.funder, &amount);
     }
 
     fn create(&self, amount: i128, cliff: u64, duration: u64) -> u64 {
@@ -146,7 +148,7 @@ impl World {
     /// Create a tranche schedule, funding custody with the table total first
     /// (same mint-then-create shape as the linear fixture helpers).
     fn create_tranche(&self, tranches: &soroban_sdk::Vec<Tranche>, total_amount: i128) -> u64 {
-        self.mint_to_contract(total_amount);
+        self.mint_to_funder(total_amount);
         self.vesting_client().create_tranche_schedule(
             &self.funder,
             &self.beneficiary,
@@ -329,7 +331,7 @@ proptest! {
         time_offsets.sort_unstable();
 
         let w = setup_world();
-        w.mint_to_contract(total_amount);
+        w.mint_to_funder(total_amount);
         let id = w.create(total_amount, cliff, duration);
 
         let initial_pool = w.pool_total();
@@ -415,7 +417,7 @@ proptest! {
 
         // Claim before revocation, then claim the frozen remainder later.
         let revoked_after_claim = setup_world();
-        revoked_after_claim.mint_to_contract(total_amount);
+        revoked_after_claim.mint_to_funder(total_amount);
         let revoked_after_claim_id =
             revoked_after_claim.create(total_amount, cliff, duration);
 
@@ -504,7 +506,7 @@ proptest! {
         // Revoke first, then advance beyond the original schedule: only the
         // frozen value can ever be claimed.
         let revoked_before_claim = setup_world();
-        revoked_before_claim.mint_to_contract(total_amount);
+        revoked_before_claim.mint_to_funder(total_amount);
         let revoked_before_claim_id =
             revoked_before_claim.create(total_amount, cliff, duration);
         revoked_before_claim
@@ -549,7 +551,7 @@ proptest! {
         // Reassignment preserves the old beneficiary's claimed and vested
         // amounts while leaving only the future remainder to the new one.
         let reassigned = setup_world();
-        reassigned.mint_to_contract(total_amount);
+        reassigned.mint_to_funder(total_amount);
         let reassigned_id = reassigned.create(total_amount, cliff, duration);
         let new_beneficiary = Address::generate(&reassigned.env);
 
@@ -638,7 +640,7 @@ proptest! {
         offsets.sort_unstable();
 
         let w = setup_world();
-        w.mint_to_contract(total_amount);
+        w.mint_to_funder(total_amount);
         let id = w.create(total_amount, cliff, duration);
 
         let mut prev_claimable = 0i128;
@@ -696,7 +698,7 @@ proptest! {
         actions.sort_by_key(|(offset, _)| *offset);
 
         let w = setup_world();
-        w.mint_to_contract(total_amount);
+        w.mint_to_funder(total_amount);
         let id = w.create(total_amount, cliff, duration);
 
         let mut cumulative_claimed = 0i128;
@@ -766,7 +768,7 @@ proptest! {
         mutations in prop::collection::vec((0u8..=3, -10_000i128..=10_000i128), 0..=4),
     ) {
         let w = setup_world();
-        w.mint_to_contract(total_amount);
+        w.mint_to_funder(total_amount);
         let id = w.create(total_amount, cliff, duration);
 
         for (kind, delta) in mutations {
@@ -952,30 +954,29 @@ proptest! {
         prop_assert_eq!(stored.claimed, cumulative_claimed, "stored claimed must equal cumulative paid");
         prop_assert_eq!(stored.total_amount, total_amount, "stored total must equal the table sum");
 
-        // Failed transfers leave state untouched: custody now holds exactly
-        // the never-unlocking remainder, so a TGE schedule asking for one
-        // token more than the contract owns must fail the SEP-41 transfer
-        // (same bucketing as P4) without touching either record.
+        // An unfunded schedule cannot be created to drain custody: custody
+        // now holds exactly the never-unlocking remainder, and a TGE schedule
+        // whose funder holds nothing must fail at creation without moving
+        // the pool or recording a schedule.
         let pool_before_probe = w.pool_total();
         let probe_amount = total_amount - unlockable_total(&table) + 1;
         let probe_table = [(0u64, probe_amount)];
-        let probe_id = w.vesting_client().create_tranche_schedule(
+        prop_assert_eq!(w.balance(&w.funder), 0, "the funder paid everything in at creation");
+        let probe_result = w.vesting_client().try_create_tranche_schedule(
             &w.funder,
             &w.beneficiary,
             &w.token,
             &to_tranche_vec(&w.env, &probe_table),
         );
-        let probe_before = w.vesting_client().get_tranche_schedule(&probe_id);
-
-        let probe_result = w.vesting_client().try_claim(&probe_id);
         prop_assert!(
             matches!(probe_result, Err(Ok(ForgeError::TokenTransferFailed))),
-            "over-custody claim must fail with TokenTransferFailed"
+            "an unfunded schedule must be rejected with TokenTransferFailed"
         );
-        prop_assert_eq!(w.pool_total(), pool_before_probe, "failed transfer must not move the pool");
-        let probe_after = w.vesting_client().get_tranche_schedule(&probe_id);
-        prop_assert_eq!(probe_after.claimed, probe_before.claimed, "failed transfer must not touch claimed");
-        prop_assert_eq!(probe_after.status, probe_before.status, "failed transfer must not touch status");
+        prop_assert_eq!(w.pool_total(), pool_before_probe, "a rejected creation must not move the pool");
+        prop_assert!(
+            w.vesting_client().try_get_tranche_schedule(&(id + 1)).is_err(),
+            "a rejected creation must not record a schedule"
+        );
     }
 }
 
@@ -1360,7 +1361,7 @@ fn claim_and_repeat(
 /// Drive one reassignment chain end to end against the model.
 fn run_reassignment_chain(case: &ChainCase) -> Result<(), TestCaseError> {
     let w = setup_world();
-    w.mint_to_contract(case.total_amount);
+    w.mint_to_funder(case.total_amount);
     let id = w.create(case.total_amount, case.cliff, case.duration);
     let client = w.vesting_client();
 
