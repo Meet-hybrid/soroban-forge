@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- **Vesting: a schedule must be paid for by its funder.** Through v0.2.0,
+  `create_schedule` and `create_tranche_schedule` needed only the
+  beneficiary's signature. The funder was recorded without signing and no
+  tokens moved, while `claim` paid from the contract's shared balance. So
+  anyone could create a schedule for themselves, name any funder, and claim
+  tokens deposited for other schedules. Both calls now require the funder's
+  signature and transfer the schedule's total from the funder into the
+  contract before recording it, as `create_schedules_batch` already did.
+  Integrations that topped up the contract separately must stop doing so:
+  the creation call is now the deposit. The v0.2.0 release WASM and its
+  testnet deployment keep the old behaviour; do not hold real value in
+  them.
+
 ### Added
 - **All six contracts deployed on testnet.** Vesting, multi-sig wallet, DAO
   governance, subscription payments and marketplace royalties are deployed
@@ -17,6 +31,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   escrow.
 
 ### Changed
+- **Testnet vesting runs the fixed contract.** The funder-pays vesting build
+  (`develop@17f8f9e`, WASM `bfb598b9…7f58`) is deployed at
+  `CDGZGADUTF7MZZBD5ST55FVEQBMA3WYLTKPAJL5Z6O5W6JPSJS5YD3ZJ` and proven end to
+  end: one `create_schedule` co-signed by the funder moved 100 XLM in, a claim
+  before the cliff paid 0, and the full claim emptied the contract
+  (`docs/testnet/vesting-develop-17f8f9e-receipt.json`).
+  `networks.testnet.contracts.vesting`, the README and the example site point
+  to it. `scripts/contracts-testnet-proof.mjs` funds vesting through creation
+  (no separate transfer) and takes `--only` and `--release`.
+- **Example site: one plain style throughout.** The escrow demo and the issue
+  board now use the home page's neutral design: one primary button style,
+  no coloured backgrounds or gradient banner, a light transaction log, and
+  dark mode. The board's copy is plain ("Open queue" instead of slogans).
+  The home page's testnet section lists all six deployed contracts.
 - **Testnet proof deployment is now the v0.2.0 release.** The escrow WASM
   attached to the v0.2.0 release (`b6cf21d1…fc53`) is deployed at
   `CAMBKWJEDXBSZ4VNA2OLSQ4GTDR7FGMXVAECJKVLI4XQ6JXDOOXHGGC5` and proven live in
@@ -40,6 +68,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are listed. It needs `GITHUB_TOKEN` and reads `/api/waves`.
 
 ### Fixed
+- **Escrow demo: "Connect wallet" works again.** #685 removed the effect that
+  marks the page as mounted, so the button stayed disabled on "Loading Stellar
+  wallet connectors…" for everyone. The effect is back.
 - The issue board (`/issues`) showed 43 closed issues instead of 408: it read
   a single page of 100 items, most of them pull requests. It now lists every
   open issue, takes the closed total from GitHub search, and says when the

@@ -64,11 +64,17 @@ The addresses are in the SDK as `networks.testnet.contracts`.
 
 | Contract | Address | What ran | Contract balance |
 | --- | --- | --- | --- |
-| Vesting | [`CBUEGEOJ…BB4AP4`](https://stellar.expert/explorer/testnet/contract/CBUEGEOJCCURTKSYUGDZ3RLVS5LZYE7626OEKACDSLMHLSGYGGBB4AP4) | Funder pays 100 XLM in; a claim before the 20 s cliff pays 0; after 60 s the beneficiary claims all 100 [tx](https://stellar.expert/explorer/testnet/tx/3b18ec3d7a0939939437758edec6622835ca403ef452ab08489fdd640ca70956) | 100 → 0 |
+| Vesting¹ | [`CDGZGADU…S5YD3ZJ`](https://stellar.expert/explorer/testnet/contract/CDGZGADUTF7MZZBD5ST55FVEQBMA3WYLTKPAJL5Z6O5W6JPSJS5YD3ZJ) | Creating the schedule is the deposit: the funder co-signs and 100 XLM moves in the same transaction [tx](https://stellar.expert/explorer/testnet/tx/036bea419a1eb6efb494235023a449c27abb43482049bdf8954dc92a3f58824e); a claim before the 20 s cliff pays 0; after 60 s the beneficiary claims all 100 [tx](https://stellar.expert/explorer/testnet/tx/d3c3eb9671bb1e0e8110e0e608db7ff0fbdfbeafd5308159d0865afaa6d97662) | 0 → 100 → 0 |
 | Multi-sig wallet | [`CAS6LBSU…3S7IIO`](https://stellar.expert/explorer/testnet/contract/CAS6LBSU7DTO3FKXCXAI6CTNYJ5DX4NFXRL2WSR76RVWVSD4HD3S7IIO) | 3 owners, threshold 2: executing with 1 confirmation is refused (`#3`); with 2, 40 XLM [tx](https://stellar.expert/explorer/testnet/tx/80579bb519994a819f95a9cd9d6c3dc0c0e819f7990735ee0ff34646e8aaa68c) and then 60 XLM [tx](https://stellar.expert/explorer/testnet/tx/dca923d01a7df711cb79633e10519c825b2ba171facf5220bed32d04f6e9c6b2) are paid out | 100 → 0 |
 | DAO governance | [`CCOWENEH…YKHBSO`](https://stellar.expert/explorer/testnet/contract/CCOWENEHEFBZCSQZNADCLY46Q5T6ATYPNFYSBR6C4MWVJE72L5YKHBSO) | 10 XLM bonds: A is voted down and its bond goes to the treasury [tx](https://stellar.expert/explorer/testnet/tx/ff522c2a3e19e089157907d64c881180eb8bc73daae9da223c61d89a443ab16b); B is cancelled before voting and refunded [tx](https://stellar.expert/explorer/testnet/tx/cce19aaf67a5aa75a93d0ce82a3ac08670b94a3520ae1ad6e3e8d3bfcfb2553e); C passes [tx](https://stellar.expert/explorer/testnet/tx/20b45551274a8a1dfea80010cb311471a2dbf185ff233e6689f77cd3e90b3591) | 30 → 10 (C's bond, held until its action runs) |
 | Subscription payments | [`CCOFLDBV…4QDE3U`](https://stellar.expert/explorer/testnet/contract/CCOFLDBVI2ZHW7FSCFJG3HYBTBCY6A2NAAVOZJ5UUHXV4MNHOA4QDE3U) | 20 XLM prepaid; a charge before the period pays 0; two 5 XLM charges [tx](https://stellar.expert/explorer/testnet/tx/6790262bc6784b2d65c25f64324f6a18c455d47b9f639af3e68066b8f5411e00); a charge while paused is refused (`#3`); cancel refunds the 10 XLM left [tx](https://stellar.expert/explorer/testnet/tx/80f2b430cc2a4a288b0ec086a91fb6e542414b31d6dbdef8fe3e0b58759d9b63) | 20 → 0 |
 | Marketplace royalties | [`CDEQLFL4…6RMJVB`](https://stellar.expert/explorer/testnet/contract/CDEQLFL4FXN7Z3YERJKBKZEYQERPLU5YXIEXP3DKOIIKCZT4ZK6RMJVB) | 5% royalty; a 100 XLM sale signed by payer and collection pays the seller exactly 95 and the recipient exactly 5 [tx](https://stellar.expert/explorer/testnet/tx/4c6e72170ab8548426fe5dad3c1f6f1042e697f06431af7ad7286fbed02fc54f) | never holds funds |
+
+¹ Vesting is not the v0.2.0 WASM: it is `develop@17f8f9e`, with the
+funder-pays fix (#822), proven in
+[docs/testnet/vesting-develop-17f8f9e-receipt.json](docs/testnet/vesting-develop-17f8f9e-receipt.json).
+The v0.2.0 vesting contract (`CBUEGEOJ…BB4AP4`) lets anyone create an unfunded
+schedule and claim other schedules' deposits; do not use it.
 
 DAO proposal C passed but its action was not run: executing a passed proposal
 calls `execute(Bytes)` on a target contract, and none of the six contracts is

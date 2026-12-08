@@ -218,9 +218,10 @@ atomically in the same call.
 
 ## Authorization
 
-- `create_schedule` and `create_tranche_schedule` require the beneficiary;
-  the `funder` argument is recorded on the schedule without authorizing
-  (mirroring escrow's non-consenting parties).
+- `create_schedule` and `create_tranche_schedule` require the beneficiary
+  and the funder, and transfer the schedule's total from the funder into the
+  contract before recording it. Every schedule is backed by its own funder's
+  tokens.
 - `revoke`, `refund_revoked`, and `revoke_tranche_schedule` require the funder
   recorded at creation.
 - `reassign_beneficiary` requires the funder recorded at creation.

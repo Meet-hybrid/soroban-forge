@@ -409,10 +409,8 @@ impl ModelDriver<VestingLifecycleModel> for VestingModelDriver {
                 );
                 match res {
                     Ok(Ok(id)) => {
+                        // Creation itself pulled the amount from the funder.
                         self.schedule_id = Some(id);
-                        // Funder deposits grant amount into contract custody
-                        let tc = self.token_client(env);
-                        tc.transfer(&self.accounts.user1, &self.contract_id, amount);
                         Ok(())
                     }
                     Ok(Err(_)) => Err("conversion error".into()),

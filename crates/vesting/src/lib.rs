@@ -69,11 +69,11 @@
 //! *Revocation* and *Tranche revocation* below).
 //!
 //! Authorization model:
-//! - `create_schedule` requires the beneficiary; its `funder` argument is
-//!   recorded on the linear schedule without authorizing (mirroring escrow's
-//!   non-consenting parties). `create_tranche_schedule` follows the same
-//!   convention: it requires its beneficiary and records `funder` without
-//!   authorizing.
+//! - `create_schedule` and `create_tranche_schedule` require both the
+//!   beneficiary and the funder, and pull the schedule's total from the
+//!   funder into the contract before anything is recorded. Every schedule is
+//!   therefore backed by tokens its own funder paid in: a schedule can never
+//!   be claimed out of tokens deposited for another one.
 //! - `revoke`, `refund_revoked`, and `revoke_tranche_schedule` require the
 //!   funder recorded at creation.
 //! - `reassign_beneficiary` requires the funder recorded at creation.
@@ -236,8 +236,9 @@ pub trait SorobanForgeVesting {
     /// `cliff` and `duration` are seconds measured from creation
     /// (`cliff <= duration`, `duration > 0`, `total_amount > 0`, and
     /// `funder != beneficiary`). Returns the stable schedule id. The
-    /// beneficiary is authorized at creation time; `funder` is recorded on
-    /// the schedule without authorizing and is the only party that may
+    /// beneficiary and the funder are both authorized at creation time, and
+    /// `total_amount` is transferred from the funder into the contract before
+    /// the schedule is recorded. The funder is the only party that may
     /// later [`revoke`](Self::revoke) or
     /// [`reassign_beneficiary`](Self::reassign_beneficiary) it.
     fn create_schedule(
@@ -284,9 +285,10 @@ pub trait SorobanForgeVesting {
     /// Create a new tranche (discrete unlock) vesting schedule for
     /// `beneficiary`.
     ///
-    /// `funder` is the party that funded the grant; it is recorded without
-    /// authorizing (mirroring the linear `create_schedule` convention) and
-    /// is the only address that may later call
+    /// `funder` is the party that funds the grant: it authorizes the call,
+    /// the table's total is transferred from it into the contract before the
+    /// schedule is recorded (mirroring `create_schedule`), and it is the only
+    /// address that may later call
     /// [`revoke_tranche_schedule`](Self::revoke_tranche_schedule).
     ///
     /// `tranches` is the unlock table: an ordered list of [`Tranche`]s, each
@@ -724,7 +726,7 @@ pub struct CreateScheduleArgs {
 #[derive(Clone, Debug)]
 pub struct TrancheSchedule {
     /// Party that funded the grant; the only address that may call
-    /// `revoke_tranche_schedule`. Recorded at creation without authorizing,
+    /// `revoke_tranche_schedule`. Authorizes creation and pays the total in,
     /// mirroring the linear `funder` convention.
     pub funder: Address,
     /// Recipient of the unlocked tokens.
@@ -799,10 +801,11 @@ impl Vesting {
     /// Create a new vesting schedule and return its stable id.
     ///
     /// Requires `total_amount > 0`, `duration > 0`, `cliff <= duration`, and
-    /// `funder != beneficiary`. The beneficiary is authorized at creation
-    /// time; `funder` is recorded without authorizing (mirroring escrow's
-    /// non-consenting parties) and is the only party that may later revoke or
-    /// reassign the schedule.
+    /// `funder != beneficiary`. The beneficiary and the funder are both
+    /// authorized, and `total_amount` is transferred from the funder into the
+    /// contract before the schedule is recorded (transfer before state, as in
+    /// `create_schedules_batch`). The funder is the only party that may later
+    /// revoke or reassign the schedule.
     pub fn create_schedule(
         env: Env,
         funder: Address,
@@ -825,6 +828,8 @@ impl Vesting {
             return Err(ForgeError::InvalidInput);
         }
         beneficiary.require_auth();
+        funder.require_auth();
+        transfer_to_contract(&env, &token, &funder, total_amount)?;
 
         let id = Self::next_id(&env)?;
         let start = env.ledger().timestamp();
@@ -854,8 +859,10 @@ impl Vesting {
 
     /// Create a new tranche vesting schedule and return its stable id.
     ///
-    /// `funder` is recorded without authorizing (mirroring `create_schedule`)
-    /// and is the only address that may later revoke the schedule.
+    /// The funder authorizes the call and the table's total is transferred
+    /// from it into the contract before anything is recorded (mirroring
+    /// `create_schedule`); it is the only address that may later revoke the
+    /// schedule.
     /// `tranches` is the unlock table, ordered by strictly increasing
     /// `unlock_at` offsets in seconds from the creation timestamp. Requires a
     /// non-empty table of at most [`MAX_TRANCHES`] entries, every
@@ -878,6 +885,8 @@ impl Vesting {
         }
         let total_amount = Self::validate_tranches(&tranches)?;
         beneficiary.require_auth();
+        funder.require_auth();
+        transfer_to_contract(&env, &token, &funder, total_amount)?;
 
         let id = Self::next_id(&env)?;
         let start = env.ledger().timestamp();
