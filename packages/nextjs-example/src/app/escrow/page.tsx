@@ -93,7 +93,14 @@ export default function Home() {
       setLog((prev) => [{ id: logId++, time: ts(), text, kind }, ...prev]);
     },
     []
-  );  // Initialize the wallet kit after hydration.
+  );
+
+  // The wallet kit touches window, so it may only load after hydration.
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  // Initialize the wallet kit after hydration.
   useEffect(() => {
     if (!mounted) return;
     StellarWalletsKit.init({ modules: defaultModules() });

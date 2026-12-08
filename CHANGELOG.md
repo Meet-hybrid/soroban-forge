@@ -45,6 +45,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are listed. It needs `GITHUB_TOKEN` and reads `/api/waves`.
 
 ### Fixed
+- **Escrow demo: "Connect wallet" works again.** #685 removed the effect that
+  marks the page as mounted, so the button stayed disabled on "Loading Stellar
+  wallet connectors…" for everyone. The effect is back.
 - The issue board (`/issues`) showed 43 closed issues instead of 408: it read
   a single page of 100 items, most of them pull requests. It now lists every
   open issue, takes the closed total from GitHub search, and says when the
