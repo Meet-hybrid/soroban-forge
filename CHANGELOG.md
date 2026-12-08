@@ -17,6 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   escrow.
 
 ### Changed
+- **Example site: one plain style throughout.** The escrow demo and the issue
+  board now use the home page's neutral design: one primary button style,
+  no coloured backgrounds or gradient banner, a light transaction log, and
+  dark mode. The board's copy is plain ("Open queue" instead of slogans).
+  The home page's testnet section lists all six deployed contracts.
 - **Testnet proof deployment is now the v0.2.0 release.** The escrow WASM
   attached to the v0.2.0 release (`b6cf21d1…fc53`) is deployed at
   `CAMBKWJEDXBSZ4VNA2OLSQ4GTDR7FGMXVAECJKVLI4XQ6JXDOOXHGGC5` and proven live in

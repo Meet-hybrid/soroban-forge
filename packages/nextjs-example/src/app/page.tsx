@@ -46,6 +46,16 @@ const rounds = [
   ["5", "Seller requests release; buyer approves at once", "Paid to seller", "7126c3f402ceb724ec9de50c9ce1eace434cda237eef0341cbeb549109c73add"],
 ];
 
+// v0.2.0 release WASMs deployed on testnet; each run end to end, see the receipts.
+const deployments = [
+  ["Escrow", "CAMBKWJEDXBSZ4VNA2OLSQ4GTDR7FGMXVAECJKVLI4XQ6JXDOOXHGGC5", "Five escrows: release, both dispute outcomes, review window", "escrow-v0.2.0-receipt.json"],
+  ["Vesting", "CBUEGEOJCCURTKSYUGDZ3RLVS5LZYE7626OEKACDSLMHLSGYGGBB4AP4", "Funded, 0 claimable before the cliff, fully claimed after", "contracts-v0.2.0-receipt.json"],
+  ["Multi-sig wallet", "CAS6LBSU7DTO3FKXCXAI6CTNYJ5DX4NFXRL2WSR76RVWVSD4HD3S7IIO", "Payout refused at 1 of 2 confirmations, paid at 2", "contracts-v0.2.0-receipt.json"],
+  ["DAO governance", "CCOWENEHEFBZCSQZNADCLY46Q5T6ATYPNFYSBR6C4MWVJE72L5YKHBSO", "Bonds forfeited, refunded and held by outcome", "contracts-v0.2.0-receipt.json"],
+  ["Subscription payments", "CCOFLDBVI2ZHW7FSCFJG3HYBTBCY6A2NAAVOZJ5UUHXV4MNHOA4QDE3U", "Prepaid, charged twice, paused, cancelled with refund", "contracts-v0.2.0-receipt.json"],
+  ["Marketplace royalties", "CDEQLFL4FXN7Z3YERJKBKZEYQERPLU5YXIEXP3DKOIIKCZT4ZK6RMJVB", "A 100 XLM sale paid 95 to the seller and 5 in royalty", "contracts-v0.2.0-receipt.json"],
+];
+
 function short(value: string) {
   return `${value.slice(0, 8)}…${value.slice(-6)}`;
 }
@@ -100,11 +110,44 @@ cargo test --workspace --locked`}</code>
         <div className="section-head">
           <h2>Testnet proof</h2>
           <p>
-            The escrow contract from the v0.2.0 release is deployed on Stellar testnet. Five
-            escrows were run end to end on 7 December 2026. The contract held nothing before
-            the first and nothing after the last: every deposit was paid out or refunded.
+            All six contracts from the v0.2.0 release are deployed on Stellar testnet and were
+            run end to end with real token transfers. Each contract ended holding exactly what
+            it should.
           </p>
         </div>
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Contract</th>
+                <th>Address</th>
+                <th>What ran</th>
+                <th>Receipt</th>
+              </tr>
+            </thead>
+            <tbody>
+              {deployments.map(([name, id, what, receipt]) => (
+                <tr key={id}>
+                  <td>{name}</td>
+                  <td>
+                    <a href={`${EXPLORER}/contract/${id}`} className="mono-link">
+                      {short(id)}
+                    </a>
+                  </td>
+                  <td>{what}</td>
+                  <td>
+                    <a href={`${REPO}/blob/develop/docs/testnet/${receipt}`}>JSON</a>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <h3 className="proof-subhead">Escrow in detail</h3>
+        <p className="note">
+          Five escrows run on 7 December 2026. The contract held nothing before the first and
+          nothing after the last: every deposit was paid out or refunded.
+        </p>
         <dl className="facts">
           <div>
             <dt>Contract</dt>
