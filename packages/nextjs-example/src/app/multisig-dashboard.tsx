@@ -103,57 +103,57 @@ export default function MultisigDashboard({ account, mounted }: Props) {
   const pending = transactions.filter((tx) => tx.status.tag === "Pending");
 
   return (
-    <section className="mt-6 rounded-xl border border-gray-300 p-4">
+    <section className="card">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-semibold">Multi-sig console</h2>
-          <p className="text-sm text-gray-500">Inspect proposals, collect approvals, and execute threshold-approved transactions.</p>
+          <h2 className="card-title">Multi-sig console</h2>
+          <p className="muted">Inspect proposals, collect approvals, and execute threshold-approved transactions.</p>
         </div>
-        <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-xs text-indigo-800">testnet</span>
+        <span className="badge">testnet</span>
       </div>
       <div className="mt-3 flex flex-wrap gap-2">
         <input
           value={contractId}
           onChange={(event) => setContractId(event.target.value)}
           placeholder="Multi-sig wallet contract ID (C…)"
-          className="min-w-72 flex-1 rounded border border-gray-300 px-2 py-1.5 font-mono text-sm"
+          className="input min-w-72 flex-1"
         />
-        <button onClick={() => void refresh()} disabled={!mounted || loading} className="rounded bg-indigo-600 px-4 py-1.5 text-sm text-white hover:bg-indigo-700 disabled:opacity-50">
+        <button onClick={() => void refresh()} disabled={!mounted || loading} className="btn btn-primary">
           {loading ? "Loading…" : "Load wallet"}
         </button>
       </div>
-      {!account && <p className="mt-2 text-sm text-amber-700">Connect a wallet first. Read and write operations use the connected account.</p>}
-      {error && <p role="alert" className="mt-3 rounded bg-red-50 p-2 text-sm text-red-700">{error}</p>}
-      {notice && !error && <p className="mt-3 rounded bg-green-50 p-2 text-sm text-green-700">{notice}</p>}
+      {!account && <p className="note">Connect a wallet first. Read and write operations use the connected account.</p>}
+      {error && <p role="alert" className="notice notice-error mt-3">{error}</p>}
+      {notice && !error && <p className="notice mt-3">{notice}</p>}
 
       {threshold !== null && (
         <>
-          {!isOwner && <p className="mt-3 rounded bg-amber-50 p-2 text-sm text-amber-800">The connected account is not an owner. You can inspect this wallet, but cannot confirm or reject proposals.</p>}
+          {!isOwner && <p className="notice mt-3">The connected account is not an owner. You can inspect this wallet, but cannot confirm or reject proposals.</p>}
           <div className="mt-4 grid gap-3 sm:grid-cols-3">
-            <div className="rounded border border-gray-200 p-3"><p className="text-xs uppercase text-gray-500">Threshold</p><p className="text-2xl font-semibold">{threshold}</p></div>
-            <div className="rounded border border-gray-200 p-3"><p className="text-xs uppercase text-gray-500">Owners</p><p className="text-2xl font-semibold">{owners.length}</p></div>
-            <div className="rounded border border-gray-200 p-3"><p className="text-xs uppercase text-gray-500">Pending</p><p className="text-2xl font-semibold">{pending.length}</p></div>
+            <div className="subcard"><p className="label">Threshold</p><p className="figure">{threshold}</p></div>
+            <div className="subcard"><p className="label">Owners</p><p className="figure">{owners.length}</p></div>
+            <div className="subcard"><p className="label">Pending</p><p className="figure">{pending.length}</p></div>
           </div>
-          <div className="mt-3 rounded border border-gray-200 p-3">
+          <div className="subcard mt-3">
             <h3 className="font-medium">Active owners</h3>
-            {owners.length === 0 ? <p className="mt-1 text-sm text-gray-500">No owners returned; the wallet may be uninitialized.</p> : <ul className="mt-2 space-y-1">{owners.map((owner) => <li key={owner} className="break-all font-mono text-xs">{owner}</li>)}</ul>}
+            {owners.length === 0 ? <p className="muted mt-1">No owners returned; the wallet may be uninitialized.</p> : <ul className="mt-2 space-y-1">{owners.map((owner) => <li key={owner} className="mono break-all small">{owner}</li>)}</ul>}
           </div>
           <div className="mt-4 space-y-3">
             <h3 className="font-medium">Pending transactions</h3>
-            {pending.length === 0 ? <p className="text-sm text-gray-500">No pending transactions.</p> : pending.map((tx) => {
+            {pending.length === 0 ? <p className="muted">No pending transactions.</p> : pending.map((tx) => {
               const txId = BigInt(tx.tx_id);
               const ready = tx.confirmations.length >= threshold;
               const expired = tx.expiry !== null && tx.expiry !== undefined && Number(tx.expiry) < Math.floor(Date.now() / 1000);
-              return <article key={tx.tx_id.toString()} className="rounded border border-gray-200 p-3">
+              return <article key={tx.tx_id.toString()} className="subcard">
                 <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div><p className="font-medium">Transaction #{tx.tx_id.toString()}</p><p className="break-all text-xs text-gray-500">Target: {tx.target}</p><p className="text-sm">{kindLabel(tx.kind)}</p></div>
-                  <span className={expired ? "rounded bg-red-100 px-2 py-0.5 text-xs text-red-700" : "rounded bg-yellow-100 px-2 py-0.5 text-xs text-yellow-800"}>{expired ? "Expired" : statusLabel(tx.status)}</span>
+                  <div><p className="font-medium">Transaction #{tx.tx_id.toString()}</p><p className="hint break-all">Target: {tx.target}</p><p className="text-sm">{kindLabel(tx.kind)}</p></div>
+                  <span className={expired ? "badge badge-alert" : "badge"}>{expired ? "Expired" : statusLabel(tx.status)}</span>
                 </div>
                 <p className="mt-2 text-sm">Confirmations: {tx.confirmations.length}/{threshold} · Rejections: {tx.rejections.length}</p>
                 <div className="mt-2 flex flex-wrap gap-2">
-                  <button disabled={!isOwner || expired || action !== null} onClick={() => void mutate(txId, "confirm")} className="rounded border border-green-600 px-3 py-1 text-sm text-green-700 disabled:opacity-50">{action === `confirm:${txId}` ? "Confirming…" : "Confirm"}</button>
-                  <button disabled={!isOwner || expired || action !== null} onClick={() => void mutate(txId, "reject")} className="rounded border border-red-600 px-3 py-1 text-sm text-red-700 disabled:opacity-50">{action === `reject:${txId}` ? "Rejecting…" : "Reject"}</button>
-                  <button disabled={!ready || expired || action !== null} onClick={() => void mutate(txId, "execute")} className="rounded bg-blue-600 px-3 py-1 text-sm text-white disabled:opacity-50">{action === `execute:${txId}` ? "Executing…" : "Execute"}</button>
+                  <button disabled={!isOwner || expired || action !== null} onClick={() => void mutate(txId, "confirm")} className="btn btn-sm">{action === `confirm:${txId}` ? "Confirming…" : "Confirm"}</button>
+                  <button disabled={!isOwner || expired || action !== null} onClick={() => void mutate(txId, "reject")} className="btn btn-sm btn-danger">{action === `reject:${txId}` ? "Rejecting…" : "Reject"}</button>
+                  <button disabled={!ready || expired || action !== null} onClick={() => void mutate(txId, "execute")} className="btn btn-primary btn-sm">{action === `execute:${txId}` ? "Executing…" : "Execute"}</button>
                 </div>
               </article>;
             })}
