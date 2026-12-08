@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **All six contracts deployed on testnet.** Vesting, multi-sig wallet, DAO
+  governance, subscription payments and marketplace royalties are deployed
+  from the v0.2.0 release WASMs and run end to end with native XLM
+  (`docs/testnet/contracts-v0.2.0-receipt.json`, produced by
+  `scripts/contracts-testnet-proof.mjs`). The SDK lists every address in
+  `networks.testnet.contracts`; `networks.testnet.contractId` is still the
+  escrow.
+
 ### Changed
 - **Testnet proof deployment is now the v0.2.0 release.** The escrow WASM
   attached to the v0.2.0 release (`b6cf21d1…fc53`) is deployed at
@@ -20,6 +29,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Example site redesign.** The Next.js example now opens on a plain home
   page (contracts, the testnet proof with transaction links, tooling) and the
   escrow demo moved to `/escrow`. All pages share one header and footer.
+
+### Added
+- **Stellar Wave budget panel** on the issue board. For each Wave (9, 10 and
+  11 with their Drips dates; 12 until it is announced) it shows the 25,000
+  point budget, the points assigned, the points remaining and how many more
+  high, medium or trivial issues fit, plus each contributor's issues and
+  points. An issue counts toward a Wave when it was assigned during that
+  Wave, for the points of its complexity label; assigned issues without one
+  are listed. It needs `GITHUB_TOKEN` and reads `/api/waves`.
 
 ### Fixed
 - The issue board (`/issues`) showed 43 closed issues instead of 408: it read

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import WaveBudget from "./wave-budget";
 
 type Issue = {
   number: number;
@@ -184,6 +185,7 @@ export default function IssuesPage() {
         <div className="issue-pulse-metrics"><div><strong>{counts.attention}</strong><span>needs attention</span></div><div><strong>{counts.stale}</strong><span>stale &gt; 14 days</span></div><div><strong>{counts.contributors}</strong><span>assigned on open issues</span></div></div>
       </section>
       {counts.open > 0 && <section className="issue-next"><div className="issue-section-heading"><div><div className="issue-eyebrow">Recommended next</div><h2>Good places to contribute now</h2></div><button className="issue-link-button" onClick={() => setFilter("needs")}>See all unassigned ↗</button></div><div className="issue-next-grid">{issues.filter((issue) => issue.state === "open" && isWave(issue) && issue.assignees.length === 0).slice(0, 3).map((issue) => <a className="issue-next-card" href={issue.html_url} target="_blank" rel="noreferrer" key={issue.number}><span>#{issue.number} · {complexity(issue)}</span><strong>{issue.title}</strong><small>{priority(issue)} priority · available on GitHub ↗</small></a>)}{issues.filter((issue) => issue.state === "open" && isWave(issue) && issue.assignees.length === 0).length === 0 && <div className="issue-next-empty">All Wave-labeled issues are currently assigned. Explore the full queue for the next opportunity.</div>}</div></section>}
+      <WaveBudget />
       {error && <div className="issue-error">{error}</div>}
       <div className="issue-controls"><div className="issue-tabs">{tabs.map(([id, label, count]) => <button key={id} className={`issue-tab ${filter === id ? "selected" : ""}`} onClick={() => setFilter(id)}>{label} <span>{count}</span></button>)}</div><input className="issue-search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search title, issue number, contributor" /></div>
       <section className={`issue-board ${filter === "people" ? "people" : filter === "closed" ? "single" : filter === "all" ? "four" : ""}`}>
