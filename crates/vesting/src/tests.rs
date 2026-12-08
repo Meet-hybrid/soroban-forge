@@ -30,9 +30,9 @@ macro_rules! setup {
         let contract_id = env.register(Vesting, ());
         let client = SorobanForgeVestingClient::new(&env, &contract_id);
         let accounts = TestAccounts::generate(&env);
-        // Fund the schedule contract up front with the full allocation,
-        // the way a deployment is topped up before schedules run.
-        sac.mint(&contract_id, TOTAL);
+        // Give the funder the allocation: creating a schedule pulls the
+        // total from the funder into the contract.
+        sac.mint(&accounts.deployer, TOTAL);
         (env, token, token_client, contract_id, client, accounts)
     }};
 }
@@ -65,7 +65,9 @@ fn create_schedule_succeeds_and_is_locked() {
 
 #[test]
 fn create_schedule_assigns_distinct_ids() {
-    let (_env, token, _tc, _cid, client, accounts) = setup!();
+    let (env, token, _tc, _cid, client, accounts) = setup!();
+    // A second schedule needs its own funding.
+    StellarAssetClient::new(&env, &token).mint(&accounts.deployer, &TOTAL);
     let id1 = create(&client, &token, &accounts);
     let id2 = create(&client, &token, &accounts);
     assert_ne!(id1, id2);
@@ -73,11 +75,11 @@ fn create_schedule_assigns_distinct_ids() {
 
 #[test]
 fn create_schedule_without_cliff_starts_vesting() {
-    let (_env, _token, _tc, _cid, client, accounts) = setup!();
+    let (_env, token, _tc, _cid, client, accounts) = setup!();
     let id = client.create_schedule(
         &accounts.deployer,
         &accounts.user1,
-        &accounts.validator,
+        &token,
         &TOTAL,
         &0_u64,
         &DURATION,
@@ -87,12 +89,12 @@ fn create_schedule_without_cliff_starts_vesting() {
 
 #[test]
 fn create_schedule_rejects_zero_total() {
-    let (_env, _token, _tc, _cid, client, accounts) = setup!();
+    let (_env, token, _tc, _cid, client, accounts) = setup!();
     let err = client
         .try_create_schedule(
             &accounts.deployer,
             &accounts.user1,
-            &accounts.validator,
+            &token,
             &0_i128,
             &CLIFF,
             &DURATION,
@@ -104,12 +106,12 @@ fn create_schedule_rejects_zero_total() {
 
 #[test]
 fn create_schedule_rejects_zero_duration() {
-    let (_env, _token, _tc, _cid, client, accounts) = setup!();
+    let (_env, token, _tc, _cid, client, accounts) = setup!();
     let err = client
         .try_create_schedule(
             &accounts.deployer,
             &accounts.user1,
-            &accounts.validator,
+            &token,
             &TOTAL,
             &CLIFF,
             &0_u64,
@@ -121,12 +123,12 @@ fn create_schedule_rejects_zero_duration() {
 
 #[test]
 fn create_schedule_rejects_cliff_after_duration() {
-    let (_env, _token, _tc, _cid, client, accounts) = setup!();
+    let (_env, token, _tc, _cid, client, accounts) = setup!();
     let err = client
         .try_create_schedule(
             &accounts.deployer,
             &accounts.user1,
-            &accounts.validator,
+            &token,
             &TOTAL,
             &5_000_u64,
             &4_000_u64,
@@ -229,11 +231,11 @@ fn claim_after_end_completes_status() {
 
 #[test]
 fn claim_without_cliff_vests_from_start() {
-    let (env, _token, _tc, _cid, client, accounts) = setup!();
+    let (env, token, _tc, _cid, client, accounts) = setup!();
     let id = client.create_schedule(
         &accounts.deployer,
         &accounts.user1,
-        &accounts.validator,
+        &token,
         &TOTAL,
         &0_u64,
         &DURATION,
@@ -244,11 +246,11 @@ fn claim_without_cliff_vests_from_start() {
 
 #[test]
 fn cliff_equals_duration_vests_at_once() {
-    let (env, _token, _tc, _cid, client, accounts) = setup!();
+    let (env, token, _tc, _cid, client, accounts) = setup!();
     let id = client.create_schedule(
         &accounts.deployer,
         &accounts.user1,
-        &accounts.validator,
+        &token,
         &TOTAL,
         &DURATION,
         &DURATION,
@@ -282,13 +284,14 @@ fn get_status_missing_schedule_is_not_found() {
 
 #[test]
 fn claimable_overflow_is_reported() {
-    let (env, _token, _tc, _cid, client, accounts) = setup!();
+    let (env, token, _tc, _cid, client, accounts) = setup!();
+    StellarAssetClient::new(&env, &token).mint(&accounts.deployer, &(i128::MAX - TOTAL));
     // A huge total with a non-trivial elapsed time overflows the
     // intermediate `total * elapsed` product.
     let id = client.create_schedule(
         &accounts.deployer,
         &accounts.user1,
-        &accounts.validator,
+        &token,
         &i128::MAX,
         &0_u64,
         &1_000_u64,
@@ -372,25 +375,27 @@ fn repeated_claims_settle_token_balances_each_time() {
 #[test]
 fn failed_transfer_leaves_claim_unchanged() {
     let (env, token, tc, contract_id, client, accounts) = setup!();
-    // Schedule promises double what the contract actually holds.
     let id = client.create_schedule(
         &accounts.deployer,
         &accounts.user1,
         &token,
-        &(TOTAL * 2),
+        &TOTAL,
         &0_u64,
         &DURATION,
     );
+    // Custody shrinks after creation (for example an issuer clawback), so
+    // the contract now holds less than the schedule owes.
+    tc.transfer(&contract_id, &accounts.user2, &(TOTAL / 2));
     env.ledger().set_timestamp(START + DURATION + 1);
-    assert_eq!(client.claimable(&id), TOTAL * 2);
+    assert_eq!(client.claimable(&id), TOTAL);
 
     let err = client.try_claim(&id).unwrap_err().unwrap();
     assert_eq!(err, ForgeError::TokenTransferFailed);
 
     // Nothing moved, nothing recorded: balances and schedule unchanged.
     assert_eq!(tc.balance(&accounts.user1), 0);
-    assert_eq!(tc.balance(&contract_id), TOTAL);
-    assert_eq!(client.claimable(&id), TOTAL * 2);
+    assert_eq!(tc.balance(&contract_id), TOTAL / 2);
+    assert_eq!(client.claimable(&id), TOTAL);
     assert_eq!(client.get_status(&id), VestingStatus::Vesting);
 }
 
@@ -555,11 +560,12 @@ fn timestamp_u64_max_edge_case() {
 
 #[test]
 fn total_amount_i128_max_at_duration_succeeds() {
-    let (env, _token, _tc, _cid, client, accounts) = setup!();
+    let (env, token, _tc, _cid, client, accounts) = setup!();
+    StellarAssetClient::new(&env, &token).mint(&accounts.deployer, &(i128::MAX - TOTAL));
     let id = client.create_schedule(
         &accounts.deployer,
         &accounts.user1,
-        &accounts.validator,
+        &token,
         &i128::MAX,
         &0_u64,
         &1_000_u64,
@@ -575,13 +581,13 @@ fn total_amount_i128_max_at_duration_succeeds() {
 
 #[test]
 fn start_plus_duration_u64_overflow_reported() {
-    let (env, _token, _tc, _cid, client, accounts) = setup!();
+    let (env, token, _tc, _cid, client, accounts) = setup!();
     // Creating a schedule above MAX_VESTING_DURATION is rejected at creation.
     let err = client
         .try_create_schedule(
             &accounts.deployer,
             &accounts.user1,
-            &accounts.validator,
+            &token,
             &TOTAL,
             &0_u64,
             &u64::MAX,
@@ -596,7 +602,7 @@ fn start_plus_duration_u64_overflow_reported() {
     let id = client.create_schedule(
         &accounts.deployer,
         &accounts.user1,
-        &accounts.validator,
+        &token,
         &TOTAL,
         &0_u64,
         &1_000_u64,
@@ -612,6 +618,8 @@ fn start_plus_duration_u64_overflow_reported() {
 #[test]
 fn create_schedule_validates_max_duration_and_exposes_cliff_in_status_queries() {
     let (env, token, tc, contract_id, client, accounts) = setup!();
+    // A second schedule needs its own funding.
+    StellarAssetClient::new(&env, &token).mint(&accounts.deployer, &TOTAL);
 
     // Above MAX_VESTING_DURATION is rejected.
     let err = client
@@ -681,7 +689,8 @@ fn create_schedule_validates_max_duration_and_exposes_cliff_in_status_queries() 
     assert_eq!(completed.claimed, TOTAL);
     assert_eq!(completed.claimable, 0);
     assert_eq!(tc.balance(&accounts.user1), TOTAL);
-    assert_eq!(tc.balance(&contract_id), 0);
+    // Only the untouched MAX_VESTING_DURATION schedule's total remains.
+    assert_eq!(tc.balance(&contract_id), TOTAL);
 }
 
 #[test]
@@ -1166,6 +1175,8 @@ fn reassignment_splits_claims_at_the_exact_ledger_boundary() {
 #[test]
 fn reassignment_claim_accounting_is_scoped_to_schedule_id() {
     let (env, token, _tc, _cid, client, accounts) = setup!();
+    // A second schedule needs its own funding.
+    StellarAssetClient::new(&env, &token).mint(&accounts.deployer, &TOTAL);
     let first_id = create(&client, &token, &accounts);
     let second_id = client.create_schedule(
         &accounts.deployer,
@@ -1246,6 +1257,8 @@ fn reassignment_composes_with_revocation_without_moving_prior_entitlement() {
 #[test]
 fn reassignment_rejects_unknown_tranche_and_completed_schedules() {
     let (env, token, _tc, _cid, client, accounts) = setup!();
+    // A second schedule needs its own funding.
+    StellarAssetClient::new(&env, &token).mint(&accounts.deployer, &TOTAL);
     let err = client
         .try_reassign_beneficiary(&999, &accounts.user2)
         .unwrap_err()
@@ -1584,6 +1597,8 @@ fn refund_revoked_failed_transfer_records_nothing() {
 #[test]
 fn refund_revoked_requires_a_revoked_linear_schedule() {
     let (env, token, tc, contract_id, client, accounts) = setup!();
+    // A second schedule needs its own funding.
+    StellarAssetClient::new(&env, &token).mint(&accounts.deployer, &1_000);
     let id = create(&client, &token, &accounts);
 
     // Locked and Vesting schedules have not been revoked.
@@ -1623,8 +1638,9 @@ fn refund_revoked_requires_a_revoked_linear_schedule() {
         client.try_refund_revoked(&tranche_id).unwrap_err().unwrap(),
         ForgeError::NotFound
     );
+    // No refund was paid: the contract still holds the tranche schedule.
     assert_eq!(tc.balance(&accounts.deployer), 0);
-    assert_eq!(tc.balance(&contract_id), 0);
+    assert_eq!(tc.balance(&contract_id), 1_000);
 }
 // Batch schedule creation (issue #641)
 // -------------------------------------------------------------------
@@ -1661,8 +1677,8 @@ fn create_schedules_batch_succeeds_and_uses_sequential_ids() {
     assert_eq!(s1.total_amount, TOTAL);
     assert_eq!(s2.total_amount, TOTAL);
 
-    // Aggregate custody: the contract received 2 * TOTAL on top of the setup mint.
-    assert_eq!(_tc.balance(&_cid), TOTAL * 3);
+    // Aggregate custody: the contract holds exactly the two schedules' totals.
+    assert_eq!(_tc.balance(&_cid), TOTAL * 2);
 }
 
 /// The aggregate token amount across the batch is transferred from the funder
@@ -1695,7 +1711,7 @@ fn create_schedules_batch_transfers_aggregate_amount() {
     let after = tc.balance(&accounts.deployer);
 
     assert_eq!(before - after, TOTAL + TOTAL * 2);
-    assert_eq!(tc.balance(&_cid), TOTAL * 4);
+    assert_eq!(tc.balance(&_cid), TOTAL * 3);
     assert_eq!(ids.len(), 2);
 }
 
@@ -1815,7 +1831,7 @@ fn create_schedules_batch_rolls_back_on_invalid_entry() {
             .unwrap_or(0)),
         0
     );
-    assert_eq!(_tc.balance(&cid), TOTAL);
+    assert_eq!(_tc.balance(&cid), 0);
 }
 
 /// Each schedule in a successful batch emits a ScheduleCreated event.

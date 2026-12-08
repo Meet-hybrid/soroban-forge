@@ -6,6 +6,7 @@ use crate::{SorobanForgeVestingClient, Vesting};
 use serde_json::Value;
 use soroban_forge_test_utils::TestAccounts;
 use soroban_sdk::testutils::Events as _;
+use soroban_sdk::token::StellarAssetClient;
 use soroban_sdk::xdr::{self, WriteXdr};
 use soroban_sdk::{Address, Env};
 use std::format;
@@ -54,11 +55,16 @@ fn generate() -> Value {
     let beneficiary = accounts.user2;
     let new_beneficiary = accounts.user3;
 
+    let token = env
+        .register_stellar_asset_contract_v2(accounts.deployer.clone())
+        .address();
+    // The funder pays the schedule's total in at creation.
+    StellarAssetClient::new(&env, &token).mint(&funder, &1_000_i128);
+
     let schedule_id = client.create_schedule(
         &funder,
         &beneficiary,
-        &env.register_stellar_asset_contract_v2(accounts.deployer.clone())
-            .address(),
+        &token,
         &1_000_i128,
         &100_u64,
         &1_000_u64,

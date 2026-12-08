@@ -57,8 +57,8 @@ macro_rules! setup {
         let client = SorobanForgeVestingClient::new(&env, &contract_id);
 
         let accounts = soroban_forge_test_utils::TestAccounts::generate(&env);
-        // Mint tokens to vesting contract to back schedules
-        token_admin.mint(&contract_id, &TOTAL);
+        // The funder pays a schedule's total in at creation.
+        token_admin.mint(&accounts.deployer, &TOTAL);
 
         (env, token, token_client, contract_id, client, accounts)
     }};
@@ -80,27 +80,41 @@ macro_rules! assert_auth_abort {
 // -----------------------------------------------------------------------
 
 #[test]
-fn create_schedule_accepts_beneficiary_signature_with_matching_args() {
-    let (env, token, _tc, contract_id, client, accounts) = setup!();
+fn create_schedule_accepts_beneficiary_and_funder_signatures_with_matching_args() {
+    let (env, token, tc, contract_id, client, accounts) = setup!();
     let beneficiary = &accounts.user1;
+    let funder = &accounts.deployer;
+    let create_args: soroban_sdk::Vec<soroban_sdk::Val> =
+        (funder, beneficiary, &token, TOTAL, CLIFF, DURATION).into_val(&env);
+    let transfer_args: soroban_sdk::Vec<soroban_sdk::Val> =
+        (funder, &contract_id, TOTAL).into_val(&env);
+    let transfer = MockAuthInvoke {
+        contract: &token,
+        fn_name: "transfer",
+        args: transfer_args,
+        sub_invokes: &[],
+    };
 
-    env.mock_auths(&[MockAuth {
-        address: beneficiary,
-        invoke: &MockAuthInvoke {
-            contract: &contract_id,
-            fn_name: "create_schedule",
-            args: (
-                &accounts.deployer,
-                beneficiary,
-                &token,
-                TOTAL,
-                CLIFF,
-                DURATION,
-            )
-                .into_val(&env),
-            sub_invokes: &[],
+    env.mock_auths(&[
+        MockAuth {
+            address: beneficiary,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "create_schedule",
+                args: create_args.clone(),
+                sub_invokes: &[],
+            },
         },
-    }]);
+        MockAuth {
+            address: funder,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "create_schedule",
+                args: create_args,
+                sub_invokes: core::slice::from_ref(&transfer),
+            },
+        },
+    ]);
 
     let id = client
         .try_create_schedule(
@@ -115,6 +129,32 @@ fn create_schedule_accepts_beneficiary_signature_with_matching_args() {
         .expect("contract ok");
     assert_eq!(id, 1);
     assert_eq!(client.get_status(&id), VestingStatus::Locked);
+    assert_eq!(tc.balance(funder), 0);
+    assert_eq!(tc.balance(&contract_id), TOTAL);
+}
+
+#[test]
+fn create_schedule_rejects_missing_funder_signature() {
+    let (env, token, tc, contract_id, client, accounts) = setup!();
+    let beneficiary = &accounts.user1;
+    let funder = &accounts.deployer;
+
+    // Only the beneficiary signs: naming a funder must not be enough to
+    // record a schedule or move the funder's tokens.
+    env.mock_auths(&[MockAuth {
+        address: beneficiary,
+        invoke: &MockAuthInvoke {
+            contract: &contract_id,
+            fn_name: "create_schedule",
+            args: (funder, beneficiary, &token, TOTAL, CLIFF, DURATION).into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
+
+    let res = client.try_create_schedule(funder, beneficiary, &token, &TOTAL, &CLIFF, &DURATION);
+    assert_auth_abort!(res);
+    assert_eq!(tc.balance(funder), TOTAL);
+    assert_eq!(tc.balance(&contract_id), 0);
 }
 
 #[test]
@@ -261,7 +301,7 @@ fn create_schedule_rejects_signature_over_different_token() {
 }
 
 #[test]
-fn create_schedule_authorization_tree_is_beneficiary_root() {
+fn create_schedule_authorization_tree_has_beneficiary_and_funder_roots() {
     let (env, token, _tc, contract_id, client, accounts) = setup!();
     let beneficiary = &accounts.user1;
 
@@ -276,25 +316,53 @@ fn create_schedule_authorization_tree_is_beneficiary_root() {
 
     assert_eq!(
         env.auths(),
-        [(
-            beneficiary.clone(),
-            AuthorizedInvocation {
-                function: AuthorizedFunction::Contract((
-                    contract_id.clone(),
-                    Symbol::new(&env, "create_schedule"),
-                    (
-                        &accounts.deployer,
-                        beneficiary,
-                        &token,
-                        TOTAL,
-                        CLIFF,
-                        DURATION
-                    )
-                        .into_val(&env),
-                )),
-                sub_invocations: std::vec![],
-            },
-        )],
+        [
+            (
+                beneficiary.clone(),
+                AuthorizedInvocation {
+                    function: AuthorizedFunction::Contract((
+                        contract_id.clone(),
+                        Symbol::new(&env, "create_schedule"),
+                        (
+                            &accounts.deployer,
+                            beneficiary,
+                            &token,
+                            TOTAL,
+                            CLIFF,
+                            DURATION
+                        )
+                            .into_val(&env),
+                    )),
+                    sub_invocations: std::vec![],
+                },
+            ),
+            (
+                accounts.deployer.clone(),
+                AuthorizedInvocation {
+                    function: AuthorizedFunction::Contract((
+                        contract_id.clone(),
+                        Symbol::new(&env, "create_schedule"),
+                        (
+                            &accounts.deployer,
+                            beneficiary,
+                            &token,
+                            TOTAL,
+                            CLIFF,
+                            DURATION
+                        )
+                            .into_val(&env),
+                    )),
+                    sub_invocations: std::vec![AuthorizedInvocation {
+                        function: AuthorizedFunction::Contract((
+                            token.clone(),
+                            Symbol::new(&env, "transfer"),
+                            (&accounts.deployer, &contract_id, TOTAL).into_val(&env),
+                        )),
+                        sub_invocations: std::vec![],
+                    }],
+                },
+            )
+        ],
     );
     assert_eq!(id, 1);
 }
@@ -373,6 +441,8 @@ fn claim_rejects_signature_from_non_beneficiary() {
 #[test]
 fn claim_rejects_signature_replayed_for_different_schedule_id() {
     let (env, token, tc, contract_id, client, accounts) = setup!();
+    // The second schedule needs its own funding.
+    StellarAssetClient::new(&env, &token).mint(&accounts.deployer, &TOTAL);
     let beneficiary = &accounts.user1;
     let id1 = client.create_schedule(
         &accounts.deployer,
@@ -533,6 +603,8 @@ fn revoke_rejects_signature_from_beneficiary() {
 #[test]
 fn revoke_rejects_signature_over_different_schedule_id() {
     let (env, token, _tc, contract_id, client, accounts) = setup!();
+    // The second schedule needs its own funding.
+    StellarAssetClient::new(&env, &token).mint(&accounts.deployer, &TOTAL);
     let funder = &accounts.deployer;
     let beneficiary = &accounts.user1;
     let id1 = client.create_schedule(funder, beneficiary, &token, &TOTAL, &CLIFF, &DURATION);
@@ -904,6 +976,8 @@ fn cancel_reassignment_rejects_pending_old_and_outsider() {
 #[test]
 fn revoke_rejects_signature_replayed_for_unrelated_schedule_id() {
     let (env, token, _tc, contract_id, client, accounts) = setup!();
+    // The second schedule needs its own funding.
+    StellarAssetClient::new(&env, &token).mint(&accounts.deployer, &TOTAL);
     let funder = &accounts.deployer;
     let beneficiary = &accounts.user1;
     let id1 = client.create_schedule(funder, beneficiary, &token, &TOTAL, &CLIFF, &DURATION);
@@ -1136,6 +1210,8 @@ fn revoke_tranche_schedule_rejects_beneficiary_and_outsider_signatures() {
 #[test]
 fn revoke_tranche_schedule_rejects_signature_over_different_schedule_id() {
     let (env, token, tc, contract_id, client, accounts) = setup!();
+    // The second schedule needs its own funding.
+    StellarAssetClient::new(&env, &token).mint(&accounts.deployer, &TOTAL);
     let funder = &accounts.deployer;
     let beneficiary = &accounts.user1;
     let id1 = create_tranche_for_authz(&env, &client, funder, beneficiary, &token);
