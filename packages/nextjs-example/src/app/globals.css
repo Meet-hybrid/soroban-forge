@@ -46,7 +46,7 @@ code, .mono { font-family: var(--font-mono); font-size: 0.9em; }
 
 .site-header { border-bottom: 1px solid var(--border); }
 .site-header-inner { display: flex; align-items: center; justify-content: space-between; gap: 24px; height: 60px; }
-.site-wordmark { color: var(--text); font-weight: 600; letter-spacing: -0.01em; }
+.site-wordmark { color: var(--text); font-weight: 600; letter-spacing: -0.01em; white-space: nowrap; }
 .site-wordmark:hover { text-decoration: none; }
 .site-nav { display: flex; gap: 24px; font-size: 14px; overflow-x: auto; }
 .site-nav a { color: var(--text-muted); white-space: nowrap; }
@@ -98,8 +98,13 @@ h3 { font-size: 15px; font-weight: 600; margin: 0; }
 .tool-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px; }
 .tool-grid p { color: var(--text-muted); margin: 4px 0 16px; }
 
-@media (max-width: 720px) {
+/* The nav needs about 1000px on one row with the wordmark; stack it below that. */
+@media (max-width: 1000px) {
   .site-header-inner { height: auto; padding-top: 14px; padding-bottom: 14px; flex-direction: column; align-items: flex-start; gap: 10px; }
+  .site-nav { max-width: 100%; }
+}
+
+@media (max-width: 720px) {
   .home-intro { padding-top: 48px; }
   .contract-list li { flex-direction: column; gap: 8px; }
   .facts div { grid-template-columns: 1fr; gap: 2px; }

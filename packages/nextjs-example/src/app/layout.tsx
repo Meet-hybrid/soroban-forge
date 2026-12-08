@@ -27,6 +27,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               <Link href="/escrow">Escrow demo</Link>
               <Link href="/vesting">Vesting</Link>
               <Link href="/multisig">Multi-sig</Link>
+              <Link href="/subscriptions">Subscriptions</Link>
               <Link href="/issues">Issues</Link>
               <a href={REPO}>GitHub</a>
             </nav>
