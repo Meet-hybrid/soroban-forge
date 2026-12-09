@@ -20,13 +20,17 @@ import {
 import { UNITS, toSeconds, type Unit } from "../vesting/logic";
 import {
   actionsFor,
+  capProblem,
   createProblem,
   describePeriod,
+  isPull,
   nextDue,
   type Action,
+  type PayMode,
   type Status,
   type SubscriptionFacts,
 } from "./logic";
+import { readAllowance, setAllowance } from "./token";
 
 const CONTRACT_ID = CONTRACTS.subscription;
 const PAGE_SIZE = 50;
@@ -63,6 +67,7 @@ const ACTION_LABEL: Record<Action, string> = {
   charge: "Charge this period",
   deposit: "Add to balance",
   withdraw: "Withdraw from balance",
+  setCap: "Set spending cap",
   pause: "Pause",
   resume: "Resume",
   cancel: "Cancel and refund balance",
@@ -78,12 +83,15 @@ export default function SubscriptionsPage() {
   const [amount, setAmount] = useState("1");
   const [period, setPeriod] = useState("1");
   const [periodUnit, setPeriodUnit] = useState<Unit>("minutes");
-  const [prepay, setPrepay] = useState("3");
+  const [mode, setMode] = useState<PayMode>("prepaid");
+  const [upfrontText, setUpfrontText] = useState("3");
 
   const [lookup, setLookup] = useState("");
   const [subId, setSubId] = useState<bigint | null>(null);
   const [facts, setFacts] = useState<SubscriptionFacts | null>(null);
   const [failed, setFailed] = useState(0);
+  // Pull mode only: what the subscriber still lets the contract spend.
+  const [capLeft, setCapLeft] = useState<bigint | null>(null);
   const [mine, setMine] = useState<{ paying: bigint[]; paid: bigint[] } | null>(null);
   const [moveAmount, setMoveAmount] = useState("1");
   const [busy, setBusy] = useState(false);
@@ -99,7 +107,9 @@ export default function SubscriptionsPage() {
       setBusy(true);
       try {
         const s = unwrap(await client(null).get_subscription({ subscription_id: id }));
-        setFacts(toFacts(s));
+        const next = toFacts(s);
+        setCapLeft(isPull(next) ? await readAllowance(next.subscriber, CONTRACT_ID) : null);
+        setFacts(next);
         setFailed(s.failed_attempts);
         setSubId(id);
         setLookup(id.toString());
@@ -139,12 +149,12 @@ export default function SubscriptionsPage() {
     try {
       perPeriod = xlmToStroops(amount);
       seconds = toSeconds(period, periodUnit);
-      upfront = xlmToStroops(prepay);
+      upfront = xlmToStroops(upfrontText);
     } catch (cause) {
       push(errorText(cause), true);
       return;
     }
-    const problem = createProblem({ provider, amount: perPeriod, period: seconds, prepay: upfront });
+    const problem = createProblem({ provider, amount: perPeriod, period: seconds, mode, upfront });
     if (problem) {
       push(problem, true);
       return;
@@ -162,11 +172,16 @@ export default function SubscriptionsPage() {
       ).signAndSend();
       const id = unwrap(sub);
       push(`Subscription #${id} created. Tx ${txHash(sub)}`);
-      // The prepayment switches the subscription to prepaid mode; charges are
-      // paid from this balance.
-      const dep = await (await client(account).deposit({ subscription_id: id, amount: upfront })).signAndSend();
-      unwrap(dep);
-      push(`Prepaid ${formatXlm(upfront)} into subscription #${id}. Tx ${txHash(dep)}`);
+      if (mode === "prepaid") {
+        // The first deposit switches the subscription to prepaid mode; charges
+        // are paid from this balance.
+        const dep = await (await client(account).deposit({ subscription_id: id, amount: upfront })).signAndSend();
+        unwrap(dep);
+        push(`Prepaid ${formatXlm(upfront)} into subscription #${id}. Tx ${txHash(dep)}`);
+      } else {
+        const cap = await setAllowance(account, CONTRACT_ID, upfront);
+        push(`Spending cap set: the contract may charge up to ${formatXlm(upfront)} from your account. Tx ${txHash(cap)}`);
+      }
       await open(id);
       await loadMine();
     } catch (cause) {
@@ -179,7 +194,7 @@ export default function SubscriptionsPage() {
   async function act(action: Action) {
     if (!account || subId === null) return;
     let stroops = BigInt(0);
-    if (action === "deposit" || action === "withdraw") {
+    if (action === "deposit" || action === "withdraw" || action === "setCap") {
       try {
         stroops = xlmToStroops(moveAmount);
       } catch (cause) {
@@ -188,6 +203,19 @@ export default function SubscriptionsPage() {
       }
     }
     setBusy(true);
+    if (action === "setCap") {
+      // A token call, not a subscription call: it returns nothing to unwrap.
+      try {
+        const sent = await setAllowance(account, CONTRACT_ID, stroops);
+        push(`Spending cap set to ${formatXlm(stroops)}. Tx ${txHash(sent)}`);
+        await open(subId);
+      } catch (cause) {
+        push(`${ACTION_LABEL[action]} failed: ${errorText(cause)}`, true);
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     try {
       const c = client(account);
       const args = { subscription_id: subId };
@@ -222,15 +250,16 @@ export default function SubscriptionsPage() {
   }
 
   const actions = facts ? actionsFor(facts, account, now) : [];
-  const moves = actions.includes("deposit") || actions.includes("withdraw");
+  const moves = actions.includes("deposit") || actions.includes("withdraw") || actions.includes("setCap");
+  const capWarning = facts && capLeft !== null ? capProblem(facts, capLeft) : null;
 
   return (
     <main className="site-container app-page">
       <h1 className="page-title">Subscriptions</h1>
       <p className="page-sub">
-        Pay someone a fixed amount of XLM every period, on Stellar testnet. The subscriber prepays a balance into the
-        contract; each period the provider charges one period&apos;s amount from it. The subscriber can pause, top up,
-        withdraw, or cancel and get the rest back.
+        Pay someone a fixed amount of XLM every period, on Stellar testnet. Each period the provider charges one
+        period&apos;s amount, either from a balance the subscriber prepaid into the contract, or straight from the
+        subscriber&apos;s account up to a spending cap they set. The subscriber can pause or cancel at any time.
         <br />
         Contract{" "}
         <a className="mono-link break" href={`${EXPLORER}/contract/${CONTRACT_ID}`}>
@@ -274,14 +303,24 @@ export default function SubscriptionsPage() {
               </span>
             </label>
             <label className="field">
-              Prepay now (XLM)
-              <input value={prepay} onChange={(e) => setPrepay(e.target.value)} className="input" />
+              How to pay
+              <select value={mode} onChange={(e) => setMode(e.target.value as PayMode)} className="input">
+                <option value="prepaid">Prepay a balance into the contract</option>
+                <option value="pull">Charge my account each period, up to a cap</option>
+              </select>
+            </label>
+            <label className="field">
+              {mode === "prepaid" ? "Prepay now (XLM)" : "Spending cap (XLM)"}
+              <input value={upfrontText} onChange={(e) => setUpfrontText(e.target.value)} className="input" />
             </label>
             <span className="hint">
-              Two signatures: one to subscribe, one to prepay. The first charge is due one period from now.
+              {mode === "prepaid"
+                ? "Two signatures: one to subscribe, one to prepay. Unused balance comes back when you cancel."
+                : "Two signatures: one to subscribe, one to let the contract charge up to the cap from your account for about 30 days. The XLM stays in your account until each charge."}{" "}
+              The first charge is due one period from now.
             </span>
             <button onClick={() => void create()} disabled={!account || busy} className="btn btn-primary btn-block">
-              {account ? "Subscribe and prepay" : "Connect a wallet to subscribe"}
+              {!account ? "Connect a wallet to subscribe" : mode === "prepaid" ? "Subscribe and prepay" : "Subscribe and set cap"}
             </button>
           </div>
         </section>
@@ -340,9 +379,14 @@ export default function SubscriptionsPage() {
             <Fact label="Price">
               {formatXlm(facts.amount)} every {describePeriod(facts.period)}
             </Fact>
-            <Fact label="Prepaid balance">
-              {facts.prepaid === null ? "none (pull mode: each charge also needs the subscriber's signature)" : formatXlm(facts.prepaid)}
-            </Fact>
+            {isPull(facts) ? (
+              <Fact label="Paid from">
+                the subscriber&apos;s account, up to a spending cap
+                {capLeft !== null && <> · {formatXlm(capLeft)} left (shared by their pull subscriptions here)</>}
+              </Fact>
+            ) : (
+              <Fact label="Prepaid balance">{formatXlm(facts.prepaid ?? BigInt(0))}</Fact>
+            )}
             {facts.status !== "Cancelled" && facts.status !== "Paused" && (
               <Fact label="Next charge due">
                 {formatTime(nextDue(facts))}
@@ -374,7 +418,7 @@ export default function SubscriptionsPage() {
                   onChange={(e) => setMoveAmount(e.target.value)}
                   className="input"
                   style={{ width: "8rem" }}
-                  aria-label="XLM to add or withdraw"
+                  aria-label={actions.includes("setCap") ? "New spending cap in XLM" : "XLM to add or withdraw"}
                 />
               )}
               {actions.map((action) => (

@@ -31,6 +31,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   escrow.
 
 ### Changed
+- **The subscriptions page offers pull mode.** When subscribing, choose to
+  prepay a balance or to be charged from your account up to a spending cap
+  (a token `approve` the page sends, lasting about 30 days). A pull-mode
+  subscription shows the cap left and warns when it no longer covers a
+  period; the subscriber can raise or lower it.
 - **Testnet subscriptions run the allowance build.** `develop@779981f`
   (WASM `d73055d7…1967`) is deployed at
   `CD3XFBRIGBMC2A3LECXSUXY5YSCKKWAK2FVQ26IV2GFD7QTHWGFO2X3B`. The proof reruns
