@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-09
+
+Two fixes that change how callers use the contracts; read them before
+upgrading. Vesting: the funder now signs schedule creation and pays in the
+same call. Subscriptions: pull-mode charges need the subscriber's token
+allowance instead of their signature. The other four contracts are
+unchanged apart from the version number.
+
 ### Security
 - **Vesting: a schedule must be paid for by its funder.** Through v0.2.0,
   `create_schedule` and `create_tranche_schedule` needed only the

@@ -1,12 +1,12 @@
 {
   "schema": "soroban-forge-generated-clients-v1",
-  "generatedAt": "2026-12-08T17:36:09.080Z",
-  "generationCommit": "88bd6625ba3da89ffa91ab86f54d463fb051b755",
+  "generatedAt": "2026-12-09T01:26:01.699Z",
+  "generationCommit": "21873305c1384e9652a510d30cd15bee8489f52a",
   "contracts": [
     {
       "crateName": "soroban-forge-escrow",
       "clientModule": "escrow",
-      "contractVersion": "0.2.0",
+      "contractVersion": "0.2.1",
       "generatedFiles": {
         "src/clients/escrow.ts": "2d01f4a8bd3fad70a1db76a4cec9495597e0c075b9d15659fc7e3927d92665a5"
       }
@@ -14,7 +14,7 @@
     {
       "crateName": "soroban-forge-vesting",
       "clientModule": "vesting",
-      "contractVersion": "0.2.0",
+      "contractVersion": "0.2.1",
       "generatedFiles": {
         "src/clients/vesting.ts": "a8285c91612a1ab05dac1364eea454ebfefe2ead9bdc9a89f7385219b645a076"
       },
@@ -23,7 +23,7 @@
     {
       "crateName": "soroban-forge-multi-sig-wallet",
       "clientModule": "multisig",
-      "contractVersion": "0.2.0",
+      "contractVersion": "0.2.1",
       "generatedFiles": {
         "src/clients/multisig.ts": "5cdbc57e6e965e88ed0a0b8eb2a8b1b5ef3e465bee66441723eae374cf87a0a8"
       },
@@ -32,7 +32,7 @@
     {
       "crateName": "soroban-forge-marketplace-royalties",
       "clientModule": "marketplace",
-      "contractVersion": "0.2.0",
+      "contractVersion": "0.2.1",
       "generatedFiles": {
         "src/clients/marketplace.ts": "07c69443f562535e9126f63d17090f7375a6523ac07434a949c2c2512235e41c"
       },
@@ -41,7 +41,7 @@
     {
       "crateName": "soroban-forge-subscription-payments",
       "clientModule": "subscription",
-      "contractVersion": "0.2.0",
+      "contractVersion": "0.2.1",
       "generatedFiles": {
         "src/clients/subscription.ts": "7bd3683a4812d002e89c60537c63c4778e747a27c8fb49ed096ba2b5b9119108"
       },
@@ -50,7 +50,7 @@
     {
       "crateName": "soroban-forge-dao-governance",
       "clientModule": "dao",
-      "contractVersion": "0.2.0",
+      "contractVersion": "0.2.1",
       "generatedFiles": {
         "src/clients/dao.ts": "0447488963d32e02a2e59adaf7243ba6343a0acdb8124315fa25196361cba270"
       },
