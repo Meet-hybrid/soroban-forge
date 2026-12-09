@@ -31,6 +31,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   escrow.
 
 ### Changed
+- **Testnet subscriptions run the allowance build.** `develop@779981f`
+  (WASM `d73055d7…1967`) is deployed at
+  `CD3XFBRIGBMC2A3LECXSUXY5YSCKKWAK2FVQ26IV2GFD7QTHWGFO2X3B`. The proof reruns
+  the prepaid flow, then pull mode: a provider charge with no allowance moves
+  nothing and goes past due, and after the subscriber's `approve` the provider
+  alone charges the period
+  (`docs/testnet/subscription-payments-develop-779981f-receipt.json`).
+  `networks.testnet.contracts.subscription`, the README and the example site
+  point to it.
 - **Subscriptions: pull-mode charges spend an allowance, so the provider can
   bill alone.** `charge`, `charge_catchup` and prepaid auto-topup moved the
   subscriber's tokens with `transfer`, which needs the subscriber's signature
@@ -38,7 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   subscription went past due. They now use `transfer_from` with the contract
   as spender. **Breaking:** before the first pull-mode charge (or auto-topup)
   the subscriber calls the token's `approve(subscriber, <subscription
-  contract>, amount, expiration_ledger)`; co-signing charges no longer
+  contract>, amount, live_until_ledger)`; co-signing charges no longer
   works. The allowance is shared by all of a subscriber's subscriptions in
   the contract for that token. Prepaid charges are unchanged. See
   `docs/contracts/subscription-payments.md`.

@@ -173,6 +173,25 @@ async function step(section, label, mod, id, role, method, args, { cosigners = [
   return record.result;
 }
 
+// The subscriber's one-time SEP-41 approve that lets a contract pull from it.
+// The token is the native asset contract, which the generated clients do not
+// cover, so this goes through the CLI.
+async function approve(sectionName, label, role, spender, amount) {
+  const latest = await fetch(RPC_URL, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getLatestLedger" }),
+  }).then((res) => res.json());
+  const expiration = latest.result.sequence + 50_000;
+  const run = spawnSync("stellar", ["contract", "invoke", "--id", TOKEN, "--source", `${opts.prefix}-${role}`,
+    "--network", "testnet", "--send=yes", "--", "approve", "--from", addr[role], "--spender", spender,
+    "--amount", amount.toString(), "--live_until_ledger", String(expiration)], { encoding: "utf8" });
+  if (run.status !== 0) throw new Error(`${sectionName} / ${label}: ${run.stderr.slice(-600)}`);
+  const tx = (run.stderr.match(/[0-9a-f]{64}/g) ?? []).pop();
+  receipt.contracts[sectionName].steps.push({ step: label, by: role, call: "token approve", result: amount.toString(), tx });
+  console.error(`${sectionName} · ${label}: ${tx}`);
+}
+
 function section(name, deployment) {
   receipt.contracts[name] = { ...deployment, steps: [], balances: {} };
   receipt.contracts[name].balances.start = balance(deployment.contract_id).toString();
@@ -270,6 +289,27 @@ if (run("subscription_payments")) {
   await sleep(35);
   await step("subscription_payments", "provider charges period 2", subscription, id, "seller", "charge", { subscription_id: subId });
   await step("subscription_payments", "subscriber cancels (prepaid remainder refunded)", subscription, id, "buyer", "cancel", { subscription_id: subId });
+
+  // Pull mode: no deposit. The provider charges alone (only the seller signs
+  // these transactions), spending the allowance the subscriber granted.
+  const pullId = await step("subscription_payments", "pull mode: subscribe 2 XLM every 20 s, no deposit", subscription, id, "buyer", "subscribe",
+    { subscriber: addr.buyer, provider: addr.seller, token: TOKEN, amount: 2n * XLM, period: 20n });
+  await sleep(25);
+  const unapproved = await step("subscription_payments", "provider charges with no allowance: nothing moves, past due", subscription, id, "seller", "charge", { subscription_id: pullId });
+  const pastDue = unwrap((await client(subscription, id, "buyer").get_subscription({ subscription_id: pullId })).result);
+  if (String(unapproved) !== "0" || pastDue.status.tag !== "PastDue") {
+    throw new Error(`subscription: unapproved charge took ${unapproved}, status ${pastDue.status.tag}`);
+  }
+  await approve("subscription_payments", "subscriber approves the contract to pull up to 10 XLM", "buyer", id, 10n * XLM);
+  const sellerBefore = balance(addr.seller);
+  const pulled = await step("subscription_payments", "provider alone charges the period from the allowance", subscription, id, "seller", "charge", { subscription_id: pullId });
+  if (String(pulled) !== String(2n * XLM)) throw new Error(`subscription: pull charge took ${pulled}`);
+  receipt.contracts.subscription_payments.pull_mode = {
+    // The provider also pays the network fee for its charge transaction.
+    provider_balance_change_net_of_fee: (balance(addr.seller) - sellerBefore).toString(),
+    status_after_charge: unwrap((await client(subscription, id, "buyer").get_subscription({ subscription_id: pullId })).result).status.tag,
+  };
+  await step("subscription_payments", "pull mode: subscriber cancels", subscription, id, "buyer", "cancel", { subscription_id: pullId });
   receipt.contracts.subscription_payments.balances.end = balance(id).toString();
 }
 
