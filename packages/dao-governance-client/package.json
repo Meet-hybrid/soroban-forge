@@ -1,5 +1,5 @@
 {
-  "version": "0.2.0",
+  "version": "0.2.1",
   "name": "@soroban-forge/dao-governance-client",
   "description": "Generated TypeScript client for the Soroban Forge DAO governance contract",
   "license": "MIT OR Apache-2.0",

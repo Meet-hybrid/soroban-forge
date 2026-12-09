@@ -2492,7 +2492,7 @@ dependencies = [
 
 [[package]]
 name = "soroban-forge-cli"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -2515,7 +2515,7 @@ dependencies = [
 
 [[package]]
 name = "soroban-forge-composition-tests"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "proptest",
  "soroban-forge-dao-governance",
@@ -2531,7 +2531,7 @@ dependencies = [
 
 [[package]]
 name = "soroban-forge-dao-governance"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "proptest",
  "serde_json",
@@ -2542,11 +2542,11 @@ dependencies = [
 
 [[package]]
 name = "soroban-forge-docs"
-version = "0.2.0"
+version = "0.2.1"
 
 [[package]]
 name = "soroban-forge-escrow"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "proptest",
  "serde",
@@ -2558,7 +2558,7 @@ dependencies = [
 
 [[package]]
 name = "soroban-forge-marketplace-royalties"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "proptest",
  "serde_json",
@@ -2569,7 +2569,7 @@ dependencies = [
 
 [[package]]
 name = "soroban-forge-multi-sig-wallet"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "proptest",
  "serde_json",
@@ -2580,14 +2580,14 @@ dependencies = [
 
 [[package]]
 name = "soroban-forge-shared-utils"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "soroban-sdk",
 ]
 
 [[package]]
 name = "soroban-forge-subscription-payments"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "proptest",
  "serde_json",
@@ -2598,7 +2598,7 @@ dependencies = [
 
 [[package]]
 name = "soroban-forge-test-utils"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "soroban-forge-shared-utils",
  "soroban-sdk",
@@ -2606,7 +2606,7 @@ dependencies = [
 
 [[package]]
 name = "soroban-forge-vesting"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "proptest",
  "serde_json",
