@@ -18,7 +18,7 @@ const config: DiagnosticsConfig = {
   networkName: "Stellar Testnet",
   networkPassphrase: "Test SDF Network ; September 2015",
   rpcUrl: "https://soroban-testnet.stellar.org",
-  contractId: "CAMBKWJEDXBSZ4VNA2OLSQ4GTDR7FGMXVAECJKVLI4XQ6JXDOOXHGGC5",
+  contractId: "CBYCNDVIYDPVJ4BH24NCUISNOBVBVB4FQWAYSN6MXYP35BRR43APNAIS",
 };
 
 const CHECKED_AT = 1_800_000_000_000;
@@ -131,7 +131,7 @@ test("missing contract deployment is distinguished from RPC failure", async () =
     snapshot.contract.nextStep ?? "",
     /Deploy the escrow contract on Testnet/,
   );
-  assert.match(snapshot.contract.nextStep ?? "", /CAMBKWJE…XHGGC5/);
+  assert.match(snapshot.contract.nextStep ?? "", /CBYCNDVI…APNAIS/);
 });
 
 test("diagnostics never echo endpoint credentials, keys, or tokens", async () => {

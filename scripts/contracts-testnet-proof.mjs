@@ -1,16 +1,15 @@
 #!/usr/bin/env node
-// Live testnet proof for the five v0.2.0 contracts besides escrow (escrow has
-// its own proof in docs/testnet/escrow-v0.2.0-receipt.json).
+// Live testnet proof for all six contracts.
 //
-// Deploys vesting, multi-sig wallet, DAO governance, subscription payments and
-// marketplace royalties from the release WASMs, runs each one end to end with
+// Deploys escrow, vesting, multi-sig wallet, DAO governance, subscription
+// payments and marketplace royalties from the release WASMs, runs each one end to end with
 // native XLM through the generated TypeScript clients, checks what every
 // contract holds at the end, and writes a JSON receipt.
 //
-//   gh release download v0.2.0 --dir /tmp/forge-wasm
+//   gh release download v0.2.1 --dir /tmp/forge-wasm
 //   (cd packages/typescript-sdk && npm ci && npm run build)
 //   node scripts/contracts-testnet-proof.mjs --wasm-dir /tmp/forge-wasm \
-//       --receipt docs/testnet/contracts-v0.2.0-receipt.json
+//       --release v0.2.1 --receipt docs/testnet/contracts-v0.2.1-receipt.json
 //
 // For an unreleased build, pass what it is and run only what changed:
 //
@@ -32,6 +31,7 @@ import { parseArgs } from "node:util";
 import {
   Keypair,
   contract,
+  escrow,
   vesting,
   multisig,
   dao,
@@ -46,16 +46,16 @@ const { values: opts } = parseArgs({
     prefix: { type: "string", default: "sf-v020" },
     // What the WASMs are: a release tag, or e.g. "develop@<commit>" for an
     // unreleased build. Recorded in the receipt as is.
-    release: { type: "string", default: "v0.2.0" },
-    // Comma-separated subset of sections to run (default: all five).
+    release: { type: "string", default: "v0.2.1" },
+    // Comma-separated subset of sections to run (default: all six).
     only: { type: "string" },
   },
 });
 if (!opts["wasm-dir"] || !opts.receipt) {
-  console.error("usage: contracts-testnet-proof.mjs --wasm-dir DIR --receipt FILE [--prefix sf-v020] [--release v0.2.0] [--only vesting,...]");
+  console.error("usage: contracts-testnet-proof.mjs --wasm-dir DIR --receipt FILE [--prefix sf-v020] [--release v0.2.1] [--only vesting,...]");
   process.exit(2);
 }
-const SECTIONS = ["vesting", "multi_sig_wallet", "dao_governance", "subscription_payments", "marketplace_royalties"];
+const SECTIONS = ["escrow", "vesting", "multi_sig_wallet", "dao_governance", "subscription_payments", "marketplace_royalties"];
 const only = opts.only ? opts.only.split(",").map((name) => name.trim()) : SECTIONS;
 for (const name of only) {
   if (!SECTIONS.includes(name)) {
@@ -196,6 +196,64 @@ function section(name, deployment) {
   receipt.contracts[name] = { ...deployment, steps: [], balances: {} };
   receipt.contracts[name].balances.start = balance(deployment.contract_id).toString();
   return deployment.contract_id;
+}
+
+// ----------------------------------------------------------------- escrow
+if (run("escrow")) {
+  const id = section("escrow", deploy("escrow"));
+  const amount = 5n * XLM;
+  const status = async (escrowId) =>
+    unwrap((await client(escrow, id, "buyer").get_escrow({ escrow_id: escrowId })).result).status.tag;
+  const open = async (round) => {
+    const escrowId = await step("escrow", `${round}: buyer creates a 5 XLM escrow`, escrow, id, "buyer", "create_escrow",
+      { buyer: addr.buyer, seller: addr.seller, arbiter: addr.arbiter, token: TOKEN, amount, timeout: 86_400n });
+    await step("escrow", `${round}: buyer deposits`, escrow, id, "buyer", "deposit", { escrow_id: escrowId });
+    return escrowId;
+  };
+  const outcomes = {};
+
+  const a = await open("A");
+  receipt.contracts.escrow.balances.held_after_deposit_A = balance(id).toString();
+  await step("escrow", "A: buyer releases to the seller", escrow, id, "buyer", "release", { escrow_id: a });
+  outcomes.A = await status(a);
+
+  const b = await open("B");
+  await step("escrow", "B: buyer disputes", escrow, id, "buyer", "dispute", { escrow_id: b, claimant: addr.buyer });
+  await step("escrow", "B: release during the dispute is refused", escrow, id, "buyer", "release", { escrow_id: b }, { expectError: true });
+  await step("escrow", "B: arbiter resolves for the seller", escrow, id, "arbiter", "resolve", { escrow_id: b, in_favor_of_seller: true });
+  outcomes.B = await status(b);
+
+  const c = await open("C");
+  await step("escrow", "C: seller disputes", escrow, id, "seller", "dispute", { escrow_id: c, claimant: addr.seller });
+  await step("escrow", "C: arbiter resolves for the buyer (refund)", escrow, id, "arbiter", "resolve", { escrow_id: c, in_favor_of_seller: false });
+  outcomes.C = await status(c);
+
+  // Review window: the seller asks to be paid; it pays out after the window
+  // unless the buyer disputes, or at once if the buyer approves.
+  const review = async (round) => {
+    const escrowId = await step("escrow", `${round}: buyer creates a 5 XLM escrow with a 60 s review window (the minimum)`, escrow, id, "buyer",
+      "create_escrow_with_review",
+      { buyer: addr.buyer, seller: addr.seller, arbiter: addr.arbiter, token: TOKEN, amount, timeout: 86_400n, review_period: 60n });
+    await step("escrow", `${round}: buyer deposits`, escrow, id, "buyer", "deposit", { escrow_id: escrowId });
+    await step("escrow", `${round}: seller requests release`, escrow, id, "seller", "request_release", { escrow_id: escrowId, amount });
+    return escrowId;
+  };
+  const d = await review("D");
+  await step("escrow", "D: executing before the window ends is refused", escrow, id, "arbiter", "execute_release", { escrow_id: d }, { expectError: true });
+  await sleep(70);
+  await step("escrow", "D: after the window anyone executes it (here the arbiter)", escrow, id, "arbiter", "execute_release", { escrow_id: d });
+  outcomes.D = await status(d);
+
+  const e = await review("E");
+  await step("escrow", "E: buyer approves at once", escrow, id, "buyer", "approve_release", { escrow_id: e });
+  outcomes.E = await status(e);
+
+  if (outcomes.A !== "Completed" || outcomes.B !== "Completed" || outcomes.C !== "Refunded" ||
+      outcomes.D !== "Completed" || outcomes.E !== "Completed") {
+    throw new Error(`escrow: unexpected outcomes ${JSON.stringify(outcomes)}`);
+  }
+  receipt.contracts.escrow.outcomes = outcomes;
+  receipt.contracts.escrow.balances.end = balance(id).toString();
 }
 
 // ---------------------------------------------------------------- vesting

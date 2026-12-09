@@ -62,7 +62,7 @@ const FIXTURE_TOKEN =
 
 /** The authoritative testnet contract ID embedded in the generated client. */
 const EXPECTED_CONTRACT_ID =
-  "CAMBKWJEDXBSZ4VNA2OLSQ4GTDR7FGMXVAECJKVLI4XQ6JXDOOXHGGC5";
+  "CBYCNDVIYDPVJ4BH24NCUISNOBVBVB4FQWAYSN6MXYP35BRR43APNAIS";
 
 /** The Stellar testnet network passphrase. */
 const TESTNET_PASSPHRASE = "Test SDF Network ; September 2015";

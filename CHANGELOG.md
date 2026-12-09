@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Testnet runs the v0.2.1 release.** All six contracts are deployed from
+  the v0.2.1 release WASMs and proven in one run
+  (`docs/testnet/contracts-v0.2.1-receipt.json`); the proof script now
+  covers escrow too, including the review window. The SDK's
+  `networks.testnet`, the README, the example site and
+  `scripts/demo-testnet.sh` point to the new addresses, and the
+  unreleased-build footnotes are gone. All six WASMs were rebuilt outside CI
+  and match the release assets byte for byte.
+
 ## [0.2.1] - 2026-12-09
 
 Two fixes that change how callers use the contracts; read them before

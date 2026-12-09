@@ -181,7 +181,7 @@ contributions have landed yet.
   with no window, which let a seller pay themselves before the buyer could
   dispute; purely buyer-confirmed release (v0.1.0) let a silent buyer hold
   the money. The window protects both. The testnet deployment listed in the
-  README (the v0.2.0 release, deployed 2026-12-07) has the review window;
+  README (the v0.2.1 release, deployed 2026-12-09) has the review window;
   the earlier `CC227UDF…BZHSB` deployment predates it.
 - **Contract self-authorization is implicit**: the Soroban host
   auto-approves `require_auth` when the demand comes from the currently

@@ -20,67 +20,54 @@ a dispute and vesting, with every token accounted for. See
 
 ## Proof at a glance
 
-The escrow contract from the **v0.2.0 release is deployed and verified on Stellar
-testnet**. Every step below was executed live on 2026-12-07. Check the deployed
-bytes yourself with `bash scripts/demo-testnet.sh --verify-deployed` (read-only,
-no keys); every transaction is listed in
-[docs/testnet/escrow-v0.2.0-receipt.json](docs/testnet/escrow-v0.2.0-receipt.json),
-and the [walkthrough](docs/WALKTHROUGH.md) shows each step with expected output.
+All six contracts from the **v0.2.1 release are deployed and run end to end on
+Stellar testnet**, each from the release asset whose SHA-256 is in the
+release's `provenance-manifest.json`. Every step below was executed live on
+2026-12-09 with native XLM through the generated TypeScript clients, and every
+transaction is in
+[docs/testnet/contracts-v0.2.1-receipt.json](docs/testnet/contracts-v0.2.1-receipt.json);
+rerun it with [scripts/contracts-testnet-proof.mjs](scripts/contracts-testnet-proof.mjs).
+Check the deployed escrow bytes yourself with
+`bash scripts/demo-testnet.sh --verify-deployed` (read-only, no keys), and see the
+[walkthrough](docs/WALKTHROUGH.md) for each step with expected output.
 
 | Artifact        | Value                                                                                         |
 | --------------- | --------------------------------------------------------------------------------------------- |
 | Network         | Stellar Testnet (`Test SDF Network ; September 2015`)                                         |
-| Escrow contract | `CAMBKWJEDXBSZ4VNA2OLSQ4GTDR7FGMXVAECJKVLI4XQ6JXDOOXHGGC5`                                    |
-| WASM sha256     | `b6cf21d16c45271939d2907398e3b26ee1c10ad55ef7968d5d46aac9bf67fc53`                            |
-| Built from      | [v0.2.0 release](https://github.com/Meet-hybrid/soroban-forge/releases/tag/v0.2.0) asset · commit `86112ca` · soroban-sdk 29.0.1 · rustc 1.96.0 · 74,769 bytes |
-| Deployed        | [upload](https://stellar.expert/explorer/testnet/tx/c58e4688417b1a222d0a996629994c63765e8e1c665ca189bc21c640489ec2bc) · [deploy](https://stellar.expert/explorer/testnet/tx/1611cf873b83acf8bc9a94806ce0468028c18df91e16335d83a9399b7c166149) |
-| Token           | native XLM (SAC `CDLZFC3S…CYSC`), 50 XLM per escrow                                            |
+| Escrow contract | `CBYCNDVIYDPVJ4BH24NCUISNOBVBVB4FQWAYSN6MXYP35BRR43APNAIS`                                    |
+| WASM sha256     | `d532340f0ddaeb0faaafbdab3913a48a7715ffd2bcff8b36b739195f6da401a4`                            |
+| Built from      | [v0.2.1 release](https://github.com/Meet-hybrid/soroban-forge/releases/tag/v0.2.1) asset · commit `645c9d2` · soroban-sdk 29.0.1 · rustc 1.96.0 · 74,769 bytes |
+| Deployed        | [deploy](https://stellar.expert/explorer/testnet/tx/b82ddee026eeeddcda310862f0d803998918bd95ba328353f75a640afc27b736) |
+| Token           | native XLM (SAC `CDLZFC3S…CYSC`), 5 XLM per escrow                                             |
 
-| Round | Flow                                                                         | Result                                                                                                                       |
-| ----- | ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| 1     | create → deposit → release (buyer pays the seller)                           | Completed · [release](https://stellar.expert/explorer/testnet/tx/7caa28bf292b5476980dd5edd86f1d236b446c85334dd89d6eb44a12bad761f0)                                 |
-| 2     | create → deposit → dispute (buyer) → arbiter resolves for the seller         | Completed · [resolve](https://stellar.expert/explorer/testnet/tx/adc7764758bc4e80a8587cc1809c35910fd6fc4322fe7b84fbec48ca0a5e2f10)                                 |
-| 3     | create → deposit → dispute (seller) → arbiter resolves for the buyer         | Refunded · [resolve](https://stellar.expert/explorer/testnet/tx/0389ac0db71bd0d2b81ec69fc81ea09241d35e9bd299f643b42bb8496f8943bb)                                  |
-| 4     | review window: seller requests → execute refused early → anyone executes    | Completed · early execute refused (`DeadlineReached`) · [execute](https://stellar.expert/explorer/testnet/tx/ef1d4f2c0b75e8255611c10fbd2ea9272b2f22e320f43c372dec3962429ceff5) after 60 s |
-| 5     | review window: seller requests → buyer approves at once                      | Completed · [approve](https://stellar.expert/explorer/testnet/tx/7126c3f402ceb724ec9de50c9ce1eace434cda237eef0341cbeb549109c73add)                                 |
+| Round | Flow                                                                         | Result |
+| ----- | ---------------------------------------------------------------------------- | ------ |
+| A     | create → deposit → release (buyer pays the seller)                           | Completed · [release](https://stellar.expert/explorer/testnet/tx/7e1f466d5b0bb6d756203563fb87fe6fbebef45b1e56ec7d63f7d461c39f8b36) |
+| B     | create → deposit → dispute (buyer) → release refused (`#3`) → arbiter resolves for the seller | Completed · [resolve](https://stellar.expert/explorer/testnet/tx/1f83e19643f63d006ec7a1178056cd4eae483c7b2e792b98aaf12fd788ce9eb2) |
+| C     | create → deposit → dispute (seller) → arbiter resolves for the buyer         | Refunded · [resolve](https://stellar.expert/explorer/testnet/tx/313808efb28f0eac9eee7ae19f6d6c627591802665b247109888bc9f9e27fe17) |
+| D     | 60 s review window: seller requests → execute refused early (`#7`, `DeadlineReached`) → executed after the window | Completed · [execute](https://stellar.expert/explorer/testnet/tx/b5ab2e5abf8eeaacbd3dd677a2dce93641777c59220d919d23f038fbf1659399) |
+| E     | 60 s review window: seller requests → buyer approves at once                 | Completed · [approve](https://stellar.expert/explorer/testnet/tx/d1f7575a3f06f3b96b7c439ac93652739ebb47d86212ec3720dcfee091f7beeb) |
 
-The contract held 0 before the first round, 50 XLM while each escrow was funded,
+The contract held 0 before the first round, 5 XLM while an escrow was funded,
 and **0 after all five**: everything deposited was paid out or refunded,
-matching the in-repo conservation property test. The scripted smoke check
-(`scripts/demo-testnet.sh`, live mode) also passed against this deployment with
-a test asset: buyer 99,500 + seller 500 = 100,000 minted, contract 0, and the
-`escrow_created`, `deposited` and `released` events confirmed in the
-transaction receipts.
+matching the in-repo conservation property test.
 
-### The other five contracts on testnet
-
-The remaining v0.2.0 release WASMs are deployed on testnet too, each from the
-release asset whose SHA-256 is in the release's `provenance-manifest.json`, and
-were run end to end on 2026-12-08 with native XLM through the generated
-TypeScript clients. Every transaction is in
-[docs/testnet/contracts-v0.2.0-receipt.json](docs/testnet/contracts-v0.2.0-receipt.json);
-rerun with [scripts/contracts-testnet-proof.mjs](scripts/contracts-testnet-proof.mjs).
-The addresses are in the SDK as `networks.testnet.contracts`.
+### The other five contracts
 
 | Contract | Address | What ran | Contract balance |
 | --- | --- | --- | --- |
-| Vesting¹ | [`CDGZGADU…S5YD3ZJ`](https://stellar.expert/explorer/testnet/contract/CDGZGADUTF7MZZBD5ST55FVEQBMA3WYLTKPAJL5Z6O5W6JPSJS5YD3ZJ) | Creating the schedule is the deposit: the funder co-signs and 100 XLM moves in the same transaction [tx](https://stellar.expert/explorer/testnet/tx/036bea419a1eb6efb494235023a449c27abb43482049bdf8954dc92a3f58824e); a claim before the 20 s cliff pays 0; after 60 s the beneficiary claims all 100 [tx](https://stellar.expert/explorer/testnet/tx/d3c3eb9671bb1e0e8110e0e608db7ff0fbdfbeafd5308159d0865afaa6d97662) | 0 → 100 → 0 |
-| Multi-sig wallet | [`CAS6LBSU…3S7IIO`](https://stellar.expert/explorer/testnet/contract/CAS6LBSU7DTO3FKXCXAI6CTNYJ5DX4NFXRL2WSR76RVWVSD4HD3S7IIO) | 3 owners, threshold 2: executing with 1 confirmation is refused (`#3`); with 2, 40 XLM [tx](https://stellar.expert/explorer/testnet/tx/80579bb519994a819f95a9cd9d6c3dc0c0e819f7990735ee0ff34646e8aaa68c) and then 60 XLM [tx](https://stellar.expert/explorer/testnet/tx/dca923d01a7df711cb79633e10519c825b2ba171facf5220bed32d04f6e9c6b2) are paid out | 100 → 0 |
-| DAO governance | [`CCOWENEH…YKHBSO`](https://stellar.expert/explorer/testnet/contract/CCOWENEHEFBZCSQZNADCLY46Q5T6ATYPNFYSBR6C4MWVJE72L5YKHBSO) | 10 XLM bonds: A is voted down and its bond goes to the treasury [tx](https://stellar.expert/explorer/testnet/tx/ff522c2a3e19e089157907d64c881180eb8bc73daae9da223c61d89a443ab16b); B is cancelled before voting and refunded [tx](https://stellar.expert/explorer/testnet/tx/cce19aaf67a5aa75a93d0ce82a3ac08670b94a3520ae1ad6e3e8d3bfcfb2553e); C passes [tx](https://stellar.expert/explorer/testnet/tx/20b45551274a8a1dfea80010cb311471a2dbf185ff233e6689f77cd3e90b3591) | 30 → 10 (C's bond, held until its action runs) |
-| Subscription payments² | [`CD3XFBRI…FO2X3B`](https://stellar.expert/explorer/testnet/contract/CD3XFBRIGBMC2A3LECXSUXY5YSCKKWAK2FVQ26IV2GFD7QTHWGFO2X3B) | 20 XLM prepaid; a charge before the period pays 0; two 5 XLM charges [tx](https://stellar.expert/explorer/testnet/tx/0eb2c949f01d5af800a9fa828ad1d21f0eb5b653d72a77ddafee7bb6cf71aa8d); a charge while paused is refused (`#3`); cancel refunds the 10 XLM left [tx](https://stellar.expert/explorer/testnet/tx/6a8675a2a050675506c79f35c116e7caf0b6c8371d19a153f53cc8edc90c5f41). Pull mode, no deposit: the provider's charge with no allowance moves nothing [tx](https://stellar.expert/explorer/testnet/tx/8452a93d14e0040e693b89087dc88c25002fb332d838f0603358b4d85dfb79b7); after the subscriber's `approve` [tx](https://stellar.expert/explorer/testnet/tx/051683f2bff819650658cdc588e30d4bb08c63e8a36335ab1d3c8cff64a7651e), the provider alone charges 2 XLM [tx](https://stellar.expert/explorer/testnet/tx/6a45b0b3c220a9f68c396f0d56e60d29a8b40c40d9c5fe73cf0114feb4f1f57a) | 20 → 0 |
-| Marketplace royalties | [`CDEQLFL4…6RMJVB`](https://stellar.expert/explorer/testnet/contract/CDEQLFL4FXN7Z3YERJKBKZEYQERPLU5YXIEXP3DKOIIKCZT4ZK6RMJVB) | 5% royalty; a 100 XLM sale signed by payer and collection pays the seller exactly 95 and the recipient exactly 5 [tx](https://stellar.expert/explorer/testnet/tx/4c6e72170ab8548426fe5dad3c1f6f1042e697f06431af7ad7286fbed02fc54f) | never holds funds |
+| Vesting | [`CD6WITI5…MEO5WH4`](https://stellar.expert/explorer/testnet/contract/CD6WITI5QWDSD5Y35JVEQHARJUQMZJHSLHQTFKAZC4RQZ62YZMEO5WH4) | Creating the schedule is the deposit: the funder co-signs and 100 XLM moves in the same transaction [tx](https://stellar.expert/explorer/testnet/tx/f23a452d287b3dd67a3f587bffedf597ebbcf100242ffe77cc1147cd4bfc2659); a claim before the 20 s cliff pays 0; after 60 s the beneficiary claims all 100 [tx](https://stellar.expert/explorer/testnet/tx/f315064737e3c4529f2da5c2f2722162461f5399a787b893f58e0bf5e56e6cd7) | 0 → 100 → 0 |
+| Multi-sig wallet | [`CAKJPYC3…ZYHIOV2`](https://stellar.expert/explorer/testnet/contract/CAKJPYC3GBPWN5PS52PJSJP7CBWJ2ERRULW2ZOSTZX5KMKKU7ZYHIOV2) | 3 owners, threshold 2: executing with 1 confirmation is refused (`#3`); with 2, 40 XLM [tx](https://stellar.expert/explorer/testnet/tx/0877d2ac97cf204aa4c17e17247195b2e3fe5b012ddc2c54c9a77ea3c9fef6cf) and then 60 XLM [tx](https://stellar.expert/explorer/testnet/tx/1ed4a26704a32446aa0cedec8ade199c8443c17b9db974422b7569ce05f095d8) are paid out | 100 → 0 |
+| DAO governance | [`CB2CERPP…B2H37N7`](https://stellar.expert/explorer/testnet/contract/CB2CERPP2KVDRJWVUATATMEXDX4QSGYCQFE7WVZDMNWCI6UK4B2H37N7) | 10 XLM bonds: A is voted down and its bond goes to the treasury [tx](https://stellar.expert/explorer/testnet/tx/6564983d7b259f651659547bfc97a3ae669e729f3a052a5d6d66fdd56be8565e); B is cancelled before voting and refunded [tx](https://stellar.expert/explorer/testnet/tx/72f44c47bc655d5717e19b716eab143f0f522e4499084e3ae76c6707aec2b760); C passes [tx](https://stellar.expert/explorer/testnet/tx/d235f22a66a3ed47f5fcc01e008cc36edbf1367962e027f9b70fc31c78ff50b2) | 30 → 10 (C's bond, held until its action runs) |
+| Subscription payments | [`CDA5VN3W…6YSVWZQ`](https://stellar.expert/explorer/testnet/contract/CDA5VN3WTDNZRMWX25SF6TD34IO6GJ7PSGFPFJC5U6AKUNTL56YSVWZQ) | 20 XLM prepaid; a charge before the period pays 0; two 5 XLM charges [tx](https://stellar.expert/explorer/testnet/tx/63a1284fd25fdeb9bc1e13014791041f390fc43ac61f75be97ba332370edd0f8); a charge while paused is refused (`#3`); cancel refunds the 10 XLM left [tx](https://stellar.expert/explorer/testnet/tx/044f7c5b62cd2b902a69927655680bec1bf8e6b7cfd3347dd443bed65b5491c2). Pull mode, no deposit: the provider's charge with no allowance moves nothing [tx](https://stellar.expert/explorer/testnet/tx/44b8eaab86ba0f1a4daf455e1e1b060fd6a2af27f3f706f510e9488dbbdb6c17); after the subscriber's `approve` [tx](https://stellar.expert/explorer/testnet/tx/8533a70e0c9ac09c6040747d411c30b3219292e5ccd4fdf6a8e6f997f519c516), the provider alone charges 2 XLM [tx](https://stellar.expert/explorer/testnet/tx/d6eb34452ed8ed942cd7e5c0b348b337a61487e4197ab8f085498ac7432b5d7c) | 20 → 0 |
+| Marketplace royalties | [`CDESTXLK…EWEXIY3HS`](https://stellar.expert/explorer/testnet/contract/CDESTXLKT5FCNHCFBMFKYT6DB4TBDOLLGCTDFBXDTQXPXIEEWEXIY3HS) | 5% royalty; a 100 XLM sale signed by payer and collection pays the seller exactly 95 and the recipient exactly 5 [tx](https://stellar.expert/explorer/testnet/tx/98ec48c146f5c45b49307d6715bcc2636fded0b08b6a5e4dba8167e608296ec9) | never holds funds |
 
-¹ Vesting is not the v0.2.0 WASM: it is `develop@17f8f9e`, with the
-funder-pays fix (#822), proven in
-[docs/testnet/vesting-develop-17f8f9e-receipt.json](docs/testnet/vesting-develop-17f8f9e-receipt.json).
-The v0.2.0 vesting contract (`CBUEGEOJ…BB4AP4`) lets anyone create an unfunded
-schedule and claim other schedules' deposits; do not use it.
-
-² Subscription payments is not the v0.2.0 WASM: it is `develop@779981f`, where
-pull-mode charges spend the subscriber's token allowance (#826), proven in
-[docs/testnet/subscription-payments-develop-779981f-receipt.json](docs/testnet/subscription-payments-develop-779981f-receipt.json).
-In the v0.2.0 contract (`CCOFLDBV…4QDE3U`) a pull-mode charge needs the
-subscriber's signature, so a provider cannot bill alone; prepaid works.
+**Do not use the v0.2.0 vesting or subscription contracts.** v0.2.0 vesting
+(`CBUEGEOJ…BB4AP4`, and the original release WASM) lets anyone create an
+unfunded schedule and claim other schedules' deposits; v0.2.1 fixes it (#822).
+In v0.2.0 subscriptions a pull-mode charge needs the subscriber's signature, so
+a provider cannot bill alone (#826). Earlier proofs stay in `docs/testnet/` for
+the record.
 
 DAO proposal C passed but its action was not run: executing a passed proposal
 calls `execute(Bytes)` on a target contract, and none of the six contracts is
@@ -96,7 +83,7 @@ but no keys or funds, and writes a machine-readable receipt:
 
 ```bash
 bash scripts/demo-testnet.sh --verify-deployed --receipt artifacts/escrow-smoke-receipt.json
-# verified sha256: b6cf21d1…fc53 (74769 bytes)
+# verified sha256: d532340f…01a4 (74769 bytes)
 ```
 
 `--dry-run` needs nothing at all, but only prints the planned flow and writes a
@@ -114,20 +101,21 @@ receipt. It never creates, funds, prints, or commits keys. See the
 ### Reproduce the deployed artifact
 
 The deployed bytes are the `soroban_forge_escrow.wasm` attached to the
-[v0.2.0 release](https://github.com/Meet-hybrid/soroban-forge/releases/tag/v0.2.0),
+[v0.2.1 release](https://github.com/Meet-hybrid/soroban-forge/releases/tag/v0.2.1),
 built by `release.yml` from the tagged commit and recorded in the release's
 `provenance-manifest.json`:
 
 ```bash
-gh release download v0.2.0 -R Meet-hybrid/soroban-forge -p soroban_forge_escrow.wasm
+gh release download v0.2.1 -R Meet-hybrid/soroban-forge -p soroban_forge_escrow.wasm
 sha256sum soroban_forge_escrow.wasm
-# b6cf21d16c45271939d2907398e3b26ee1c10ad55ef7968d5d46aac9bf67fc53
+# d532340f0ddaeb0faaafbdab3913a48a7715ffd2bcff8b36b739195f6da401a4
 ```
 
-To rebuild it from source, check out `v0.2.0` and run the same build as the
+To rebuild it from source, check out `v0.2.1` and run the same build as the
 release workflow (`stellar contract build --locked --profile release --optimize=false`
-with stellar-cli 28.0.0 and the pinned rustc 1.96.0). A byte-for-byte rebuild
-of this artifact outside CI has not been checked yet.
+with stellar-cli 28.0.0 and the pinned rustc 1.96.0). Built that way on a
+separate Linux machine, all six v0.2.1 WASMs came out byte-for-byte identical
+to the release assets.
 
 To compare any local artifact without network access, use the CLI:
 `soroban-forge inspect --dry-run --wasm <path> --expected <sha256>`.
