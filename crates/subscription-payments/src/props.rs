@@ -46,6 +46,7 @@ fn setup_world(mint_amount: i128) -> World {
     StellarAssetClient::new(&env, &token).mint(&subscriber, &mint_amount);
 
     let contract_id = env.register(SubscriptionPayments, ());
+    crate::approve_pulls(&env, &token, &subscriber, &contract_id);
 
     World {
         env,

@@ -266,18 +266,18 @@ opt-in.
 | `cancel_provider_change` | subscriber | `NotFound`; no error when no proposal exists | none |
 | `accept_provider` | nominated provider | `NotFound`; `InvalidInput` (cancelled or no matching proposal) | none |
 | `set_rollover_cap` | subscriber | `NotFound`; `InvalidInput` (not `Active`, usage recorded, cap overflow, unknown metric) | none |
-| `subscribe` | subscriber | `InvalidInput` (non-positive amount or period) | none at creation; later pulls are subscriber-authorized |
+| `subscribe` | subscriber | `InvalidInput` (non-positive amount or period) | none at creation; later pull-mode charges spend the subscriber's token allowance to this contract |
 | `subscribe_with_trial` | subscriber | `InvalidInput` (non-positive amount or period, zero trial, or a trial longer than 90 days); `ArithmeticOverflow` (trial end overflows) | none at creation; nothing is billed before the trial ends |
 | `authorize_provider` | subscriber | `NotFound`; `Unauthorized` (not the subscriber); idempotent | none; records provider opt-in |
 | `revoke_provider` | subscriber | `NotFound`; `Unauthorized` (not the subscriber); idempotent | none; removes provider opt-in |
-| `subscribe_on_behalf_of` | provider, plus a prior subscriber opt-in for that provider | `Unauthorized` (not the provider or no opt-in); `InvalidInput` (non-positive amount or period) | none at creation; later pulls are subscriber-authorized |
+| `subscribe_on_behalf_of` | provider, plus a prior subscriber opt-in for that provider | `Unauthorized` (not the provider or no opt-in); `InvalidInput` (non-positive amount or period) | none at creation; later pull-mode charges spend the subscriber's token allowance to this contract |
 | `change_plan` | subscriber and provider | `NotFound`; `InvalidInput` (invalid amount or state) | none |
-| `charge` | provider | `NotFound`; `InvalidInput` (not due, paused, cancelled, or past due); `ArithmeticOverflow`; `TokenTransferFailed` | pull mode: subscriber → provider; prepaid mode: contract → provider |
+| `charge` | provider | `NotFound`; `InvalidInput` (not due, paused, cancelled, or past due); `ArithmeticOverflow`; `TokenTransferFailed` | pull mode: subscriber → provider by `transfer_from` under the subscriber's allowance (no subscriber signature); prepaid mode: contract → provider |
 | `deposit` | subscriber | `NotFound`; `InvalidInput` (cancelled or non-positive amount); `ArithmeticOverflow`; `TokenTransferFailed` | subscriber → contract, credited as prepaid balance |
 | `withdraw_balance` | subscriber | `NotFound`; `InsufficientFunds`; `InvalidInput` (non-positive amount); `TokenTransferFailed` | contract → subscriber |
-| `configure_auto_topup` | subscriber | `NotFound`; `Unauthorized`; `InvalidInput` (non-positive topup, negative threshold, cancelled) | none now; authorizes a subscriber → contract pull during a later charge |
+| `configure_auto_topup` | subscriber | `NotFound`; `Unauthorized`; `InvalidInput` (non-positive topup, negative threshold, cancelled) | none now; authorizes a subscriber → contract pull during a later charge, spending the subscriber's allowance |
 | `disable_auto_topup` | subscriber | `NotFound`; `Unauthorized`; idempotent | none |
-| `charge_catchup` | provider | `NotFound`; `InvalidInput` (past due, bad period count, cancelled, paused); `ArithmeticOverflow`; `TokenTransferFailed` | pull mode: subscriber → provider; prepaid mode: contract → provider |
+| `charge_catchup` | provider | `NotFound`; `InvalidInput` (past due, bad period count, cancelled, paused); `ArithmeticOverflow`; `TokenTransferFailed` | pull mode: subscriber → provider by `transfer_from` under the subscriber's allowance (no subscriber signature) |
 | `set_quotas` | subscriber | `NotFound`; `InvalidInput` (not `Active`, usage already recorded, invalid quota); `Unauthorized` | none |
 | `record_usage` | provider | `NotFound`; `InvalidInput` (zero units, not `Active`, undeclared metric); `Unauthorized`; `ArithmeticOverflow` | none |
 | `pause` | subscriber | `NotFound`; `InvalidInput` (not `Active`) | none |

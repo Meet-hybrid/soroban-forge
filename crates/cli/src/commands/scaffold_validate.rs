@@ -97,7 +97,7 @@ mod tests {
         fs::create_dir_all(root.join("src"))?;
         fs::write(
             root.join("Cargo.toml"),
-            "[package]\nname = \"soroban-forge-example\"\nversion = \"0.2.0\"\nedition = \"2021\"\n\n[lib]\ncrate-type = [\"cdylib\"]\n\n[dependencies]\nsoroban-sdk = \"=27.0.6\"\n",
+            "[package]\nname = \"soroban-forge-example\"\nversion = \"0.2.1\"\nedition = \"2021\"\n\n[lib]\ncrate-type = [\"cdylib\"]\n\n[dependencies]\nsoroban-sdk = \"=27.0.6\"\n",
         )?;
         for relative in [
             "README.md",

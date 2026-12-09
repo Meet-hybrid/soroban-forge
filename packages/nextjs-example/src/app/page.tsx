@@ -47,13 +47,14 @@ const rounds = [
 ];
 
 // Deployed on testnet and run end to end, see the receipts. All v0.2.0 release
-// WASMs except vesting, which is develop@17f8f9e (the funder-pays fix, #822).
+// WASMs except vesting, which is develop@17f8f9e (the funder-pays fix, #822),
+// and subscription payments, which is develop@779981f (pull-mode allowance, #826).
 const deployments = [
   ["Escrow", "CAMBKWJEDXBSZ4VNA2OLSQ4GTDR7FGMXVAECJKVLI4XQ6JXDOOXHGGC5", "Five escrows: release, both dispute outcomes, review window", "escrow-v0.2.0-receipt.json"],
   ["Vesting", "CDGZGADUTF7MZZBD5ST55FVEQBMA3WYLTKPAJL5Z6O5W6JPSJS5YD3ZJ", "Funded by its creation, 0 claimable before the cliff, fully claimed after", "vesting-develop-17f8f9e-receipt.json"],
   ["Multi-sig wallet", "CAS6LBSU7DTO3FKXCXAI6CTNYJ5DX4NFXRL2WSR76RVWVSD4HD3S7IIO", "Payout refused at 1 of 2 confirmations, paid at 2", "contracts-v0.2.0-receipt.json"],
   ["DAO governance", "CCOWENEHEFBZCSQZNADCLY46Q5T6ATYPNFYSBR6C4MWVJE72L5YKHBSO", "Bonds forfeited, refunded and held by outcome", "contracts-v0.2.0-receipt.json"],
-  ["Subscription payments", "CCOFLDBVI2ZHW7FSCFJG3HYBTBCY6A2NAAVOZJ5UUHXV4MNHOA4QDE3U", "Prepaid, charged twice, paused, cancelled with refund", "contracts-v0.2.0-receipt.json"],
+  ["Subscription payments", "CD3XFBRIGBMC2A3LECXSUXY5YSCKKWAK2FVQ26IV2GFD7QTHWGFO2X3B", "Prepaid: charged twice, paused, cancelled with refund. Pull: the provider charges alone from an allowance", "subscription-payments-develop-779981f-receipt.json"],
   ["Marketplace royalties", "CDEQLFL4FXN7Z3YERJKBKZEYQERPLU5YXIEXP3DKOIIKCZT4ZK6RMJVB", "A 100 XLM sale paid 95 to the seller and 5 in royalty", "contracts-v0.2.0-receipt.json"],
 ];
 

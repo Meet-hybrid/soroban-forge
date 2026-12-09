@@ -5,7 +5,6 @@ import { Networks } from "@stellar/stellar-sdk";
 import { StellarWalletsKit } from "@creit.tech/stellar-wallets-kit/sdk";
 import { defaultModules } from "@creit.tech/stellar-wallets-kit/modules/utils";
 import { escrow as escrowClient, networks, ForgeError } from "@soroban-forge/escrow-client";
-import MultisigDashboard from "../multisig-dashboard";
 
 const RPC_URL = "https://soroban-testnet.stellar.org";
 // The regenerated escrow client: it includes the review-window methods
@@ -649,8 +648,6 @@ export default function Home() {
           </div>
         )}
       </section>
-
-      <MultisigDashboard account={account} mounted={mounted} />
 
       <div className="grid gap-6 lg:grid-cols-2">
         {/* Create */}

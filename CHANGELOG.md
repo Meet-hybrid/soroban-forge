@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-09
+
+Two fixes that change how callers use the contracts; read them before
+upgrading. Vesting: the funder now signs schedule creation and pays in the
+same call. Subscriptions: pull-mode charges need the subscriber's token
+allowance instead of their signature. The other four contracts are
+unchanged apart from the version number.
+
 ### Security
 - **Vesting: a schedule must be paid for by its funder.** Through v0.2.0,
   `create_schedule` and `create_tranche_schedule` needed only the
@@ -31,6 +39,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   escrow.
 
 ### Changed
+- **The subscriptions page offers pull mode.** When subscribing, choose to
+  prepay a balance or to be charged from your account up to a spending cap
+  (a token `approve` the page sends, lasting about 30 days). A pull-mode
+  subscription shows the cap left and warns when it no longer covers a
+  period; the subscriber can raise or lower it.
+- **Testnet subscriptions run the allowance build.** `develop@779981f`
+  (WASM `d73055d7…1967`) is deployed at
+  `CD3XFBRIGBMC2A3LECXSUXY5YSCKKWAK2FVQ26IV2GFD7QTHWGFO2X3B`. The proof reruns
+  the prepaid flow, then pull mode: a provider charge with no allowance moves
+  nothing and goes past due, and after the subscriber's `approve` the provider
+  alone charges the period
+  (`docs/testnet/subscription-payments-develop-779981f-receipt.json`).
+  `networks.testnet.contracts.subscription`, the README and the example site
+  point to it.
+- **Subscriptions: pull-mode charges spend an allowance, so the provider can
+  bill alone.** `charge`, `charge_catchup` and prepaid auto-topup moved the
+  subscriber's tokens with `transfer`, which needs the subscriber's signature
+  inside every provider charge; a provider charging alone failed and the
+  subscription went past due. They now use `transfer_from` with the contract
+  as spender. **Breaking:** before the first pull-mode charge (or auto-topup)
+  the subscriber calls the token's `approve(subscriber, <subscription
+  contract>, amount, live_until_ledger)`; co-signing charges no longer
+  works. The allowance is shared by all of a subscriber's subscriptions in
+  the contract for that token. Prepaid charges are unchanged. See
+  `docs/contracts/subscription-payments.md`.
 - **Testnet vesting runs the fixed contract.** The funder-pays vesting build
   (`develop@17f8f9e`, WASM `bfb598b9…7f58`) is deployed at
   `CDGZGADUTF7MZZBD5ST55FVEQBMA3WYLTKPAJL5Z6O5W6JPSJS5YD3ZJ` and proven end to

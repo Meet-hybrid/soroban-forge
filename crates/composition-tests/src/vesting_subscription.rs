@@ -71,6 +71,13 @@ fn vesting_claim_pays_subscription_until_funds_run_out() {
     );
     assert_balances(&token, TOTAL_VESTED, &holders, &beneficiary_claimed);
 
+    // Pull mode: the subscriber lets the subscription contract spend for it.
+    token.approve(
+        &accounts.user1,
+        &subscriptions.address,
+        &TOTAL_VESTED,
+        &(env.ledger().sequence() + 1_000),
+    );
     let subscription = subscriptions.subscribe(
         &accounts.user1,
         &accounts.validator,

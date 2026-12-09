@@ -42,6 +42,7 @@ fn setup() -> World {
     StellarAssetClient::new(&env, &token).mint(&subscriber, &MINTED);
 
     let contract_id = env.register(SubscriptionPayments, ());
+    crate::approve_pulls(&env, &token, &subscriber, &contract_id);
     World {
         env,
         token,
@@ -417,6 +418,7 @@ fn failed_charge_at_trial_end_does_not_convert_until_retry_succeeds() {
     let client = w.client();
     let broke_subscriber = Address::generate(&w.env);
     StellarAssetClient::new(&w.env, &w.token).mint(&broke_subscriber, &(AMOUNT - 1));
+    crate::approve_pulls(&w.env, &w.token, &broke_subscriber, &w.contract_id);
 
     let id = client.subscribe_with_trial(
         &broke_subscriber,
@@ -553,6 +555,7 @@ fn charge_catchup_respects_max_periods_and_rolls_back_on_transfer_failure() {
     // Rollback check: subscriber can only cover 1 of 2 due periods.
     let low_user = Address::generate(&w.env);
     StellarAssetClient::new(&w.env, &w.token).mint(&low_user, &(AMOUNT + 1));
+    crate::approve_pulls(&w.env, &w.token, &low_user, &w.contract_id);
     w.env.ledger().set_timestamp(START);
     let id_fail =
         client.subscribe_with_trial(&low_user, &w.provider, &w.token, &AMOUNT, &PERIOD, &TRIAL);

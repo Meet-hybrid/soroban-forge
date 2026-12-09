@@ -494,7 +494,7 @@ fn wallet_subscription_and_settlement_failures_roll_back_atomically() {
 #[test]
 fn wallet_funds_subscription_with_auto_topup_and_provider_settles_into_escrow() {
     let (env, actors) = setup_composition_env(START);
-    let (token_admin_id, token_id, token_admin, _token) = deploy_sac_token(&env);
+    let (token_admin_id, token_id, token_admin, token) = deploy_sac_token(&env);
 
     let wallet_id = env.register(MultiSigWallet, ());
     let wallet = SorobanForgeMultiSigWalletClient::new(&env, &wallet_id);
@@ -533,6 +533,13 @@ fn wallet_funds_subscription_with_auto_topup_and_provider_settles_into_escrow() 
     );
     subscriptions.deposit(&sub_id, &250);
     subscriptions.configure_auto_topup(&sub_id, &200, &300);
+    // Auto-topup pulls from owner1 under this allowance.
+    token.approve(
+        &actors.owner1,
+        &sub_addr,
+        &700,
+        &(env.ledger().sequence() + 1_000),
+    );
     ledger.assert_conservation(
         &env,
         &[("wallet", 300), ("owner1", 450), ("subscription", 250)],
