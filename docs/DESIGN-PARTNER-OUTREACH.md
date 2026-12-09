@@ -11,8 +11,8 @@ under 150 words; every claim links evidence; the ask is one round.
 Hi [name/team] — I maintain Soroban Forge, an open-source escrow
 primitive on Stellar, deployed and receipt-verified on testnet:
 
-- Contract: `CAMBKWJEDXBSZ4VNA2OLSQ4GTDR7FGMXVAECJKVLI4XQ6JXDOOXHGGC5`
-  (the v0.2.0 release artifact)
+- Contract: `CBYCNDVIYDPVJ4BH24NCUISNOBVBVB4FQWAYSN6MXYP35BRR43APNAIS`
+  (the v0.2.1 release artifact)
 - Five live rounds with real SEP-41 movement (release, both dispute
   outcomes, and the review window with early execution refused), the
   contract back to zero afterwards:

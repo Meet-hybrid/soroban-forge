@@ -26,10 +26,10 @@ import {
   type TxStatus,
 } from "./logic";
 
-// The multi-sig wallet code already installed on testnet: the v0.2.0 release
-// build that the demo wallet runs (docs/testnet/contracts-v0.2.0-receipt.json).
+// The multi-sig wallet code already installed on testnet: the v0.2.1 release
+// build that the demo wallet runs (docs/testnet/contracts-v0.2.1-receipt.json).
 // New wallets are fresh instances of it.
-const WASM_HASH = "d1516bc9c7b092c688ed7bdb5df2df9117500e106d4ecaebf1ea33e7c9fd35d1";
+const WASM_HASH = "e73b7999f029f6d4236e3ec93f739074b81ea2acdd3b2dcb793c8f7508251dbf";
 const DEMO_WALLET: string = CONTRACTS.multisig;
 const RECENT_TXS = 20;
 const SAVED_KEY = "soroban-forge:multisig-wallets";
