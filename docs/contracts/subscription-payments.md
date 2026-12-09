@@ -217,7 +217,7 @@ the subscriber's account. Before the first charge, the subscriber grants this
 contract an allowance with the token's own SEP-41 `approve`:
 
 ```text
-token.approve(subscriber, <subscription contract>, amount, expiration_ledger)
+token.approve(subscriber, <subscription contract>, amount, live_until_ledger)
 ```
 
 `charge`, `charge_catchup` and prepaid auto-topup then pull with

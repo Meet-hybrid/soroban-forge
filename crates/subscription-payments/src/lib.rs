@@ -75,7 +75,7 @@
 //!
 //! A subscriber who has not deposited is billed straight from their
 //! account. Before the first charge they call the token's own
-//! `approve(subscriber, <this contract>, amount, expiration_ledger)`. Each
+//! `approve(subscriber, <this contract>, amount, live_until_ledger)`. Each
 //! `charge`, `charge_catchup` and auto-topup then spends from that
 //! allowance with `transfer_from`, the contract acting as spender, so the
 //! provider bills alone and the subscriber never signs a charge.
