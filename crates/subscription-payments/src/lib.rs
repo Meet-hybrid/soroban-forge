@@ -31,13 +31,15 @@
 //! - `subscribe_on_behalf_of` requires the provider **and** an explicit
 //!   opt-in from the subscriber for that provider.
 //! - `charge` requires the provider (who pulls payment) and bills when a
-//!   full period has elapsed since the last charge, executing a SEP-41 token
-//!   transfer from subscriber to provider in pull mode, or from prepaid
-//!   contract custody to provider after a subscriber opts in with `deposit`.
+//!   full period has elapsed since the last charge. In pull mode it moves
+//!   the subscriber's tokens to the provider with SEP-41 `transfer_from`,
+//!   spending the allowance the subscriber granted this contract (see
+//!   "Pull mode and the allowance" below); in prepaid mode it pays from
+//!   contract custody after the subscriber opts in with `deposit`.
 //! - `charge_catchup` requires the provider and atomically bills multiple
-//!   elapsed periods, bounded by [`MAX_CATCHUP_PERIODS`]. It refuses
-//!   `PastDue` subscriptions so arrears retry semantics remain owned by
-//!   `charge`.
+//!   elapsed periods, bounded by [`MAX_CATCHUP_PERIODS`], from the same
+//!   allowance. It refuses `PastDue` subscriptions so arrears retry
+//!   semantics remain owned by `charge`.
 //! - `set_quotas` requires the subscriber: quotas price the overage the
 //!   subscriber is billed, so the account being charged is the one that
 //!   consents to the terms.
@@ -69,12 +71,33 @@
 //! | `cancel`                   | subscriber                         |
 //! | read methods               | none                               |
 //!
+//! ## Pull mode and the allowance
+//!
+//! A subscriber who has not deposited is billed straight from their
+//! account. Before the first charge they call the token's own
+//! `approve(subscriber, <this contract>, amount, expiration_ledger)`. Each
+//! `charge`, `charge_catchup` and auto-topup then spends from that
+//! allowance with `transfer_from`, the contract acting as spender, so the
+//! provider bills alone and the subscriber never signs a charge.
+//!
+//! - The contract still bounds every pull: one period's derived amount per
+//!   due period, never before it is due, never while paused or cancelled.
+//! - The allowance caps the total. It belongs to the (subscriber, contract)
+//!   pair, so it is shared by all of the subscriber's subscriptions in this
+//!   contract that bill the same token; approve enough for all of them.
+//! - Without a sufficient, unexpired allowance the token rejects the
+//!   transfer: nothing moves, and the charge takes the arrears path
+//!   (`PastDue`, then auto-cancel) like any other failed charge.
+//! - The subscriber can stop pulls at any time by setting the allowance to
+//!   `0`, by pausing, or by cancelling.
+//!
 //! ## Prepaid auto-topup
 //!
 //! A prepaid subscription lapses to `PastDue` when its balance cannot cover
 //! the period. `configure_auto_topup(subscription_id, trigger_threshold,
 //! topup_amount)` lets the subscriber authorize the contract to pull
-//! `topup_amount` from their account into custody during billing instead:
+//! `topup_amount` from their account into custody during billing instead,
+//! spending the allowance described above:
 //!
 //! - **Trigger.** On a due `charge` in prepaid mode, before the debit, the
 //!   contract tops up once when `prepaid_balance < period_amount` (the
@@ -87,9 +110,10 @@
 //!   runs before the debit transfer and before the subscription is written,
 //!   and emits `AutoTopupTriggered` with the amount and resulting balance.
 //! - **Safe fallback.** A top-up the token rejects (insufficient subscriber
-//!   funds, a deauthorized account) moves nothing and writes nothing; the
-//!   charge then proceeds on the unchanged balance — a debit when it still
-//!   covers the period, otherwise `PastDue` exactly as without auto-topup.
+//!   funds or allowance, a deauthorized account) moves nothing and writes
+//!   nothing; the charge then proceeds on the unchanged balance — a debit
+//!   when it still covers the period, otherwise `PastDue` exactly as without
+//!   auto-topup.
 //!   A top-up that would overflow the balance is skipped the same way.
 //! - **Validation.** `topup_amount > 0` and `trigger_threshold >= 0`; a
 //!   cancelled subscription cannot be configured. The configuration lives
@@ -1237,15 +1261,39 @@ impl SubscriptionPayments {
     }
 
     fn transfer_charge(env: &Env, sub: &Subscription, payer: &Address, amount: i128) -> bool {
-        amount == 0
-            || matches!(
+        if amount == 0 {
+            return true;
+        }
+        if *payer == env.current_contract_address() {
+            return matches!(
                 token::TokenClient::new(env, &sub.token).try_transfer(
                     payer,
                     &sub.provider,
                     &amount
                 ),
                 Ok(Ok(()))
-            )
+            );
+        }
+        Self::pull_from_subscriber(env, sub, &sub.provider, amount)
+    }
+
+    /// Move `amount` of the subscriber's tokens to `to` under the allowance
+    /// the subscriber granted this contract with the token's `approve`.
+    ///
+    /// The contract is the spender, so only its own authorization is needed:
+    /// the provider can bill without the subscriber signing each charge. A
+    /// missing, expired or too-small allowance (or too little balance) makes
+    /// the token reject the transfer, and the caller's failure path runs.
+    fn pull_from_subscriber(env: &Env, sub: &Subscription, to: &Address, amount: i128) -> bool {
+        matches!(
+            token::TokenClient::new(env, &sub.token).try_transfer_from(
+                &env.current_contract_address(),
+                &sub.subscriber,
+                to,
+                &amount
+            ),
+            Ok(Ok(()))
+        )
     }
 
     fn record_failed_charge(env: &Env, subscription: &mut Subscription) -> Result<(), ForgeError> {
@@ -1339,12 +1387,12 @@ impl SubscriptionPayments {
         let Some(updated) = balance.checked_add(topup.topup_amount) else {
             return balance;
         };
-        let transfer_result = token::TokenClient::new(env, &subscription.token).try_transfer(
-            &subscription.subscriber,
-            env.current_contract_address(),
-            &topup.topup_amount,
-        );
-        if !matches!(transfer_result, Ok(Ok(()))) {
+        if !Self::pull_from_subscriber(
+            env,
+            subscription,
+            &env.current_contract_address(),
+            topup.topup_amount,
+        ) {
             return balance;
         }
         subscription.prepaid_balance = Some(updated);
@@ -2577,6 +2625,18 @@ mod events {
     }
 }
 
+/// Test helper: the subscriber's one-time `approve` that lets this contract
+/// pull pull-mode charges, catch-up periods and auto-top-ups.
+#[cfg(test)]
+pub(crate) fn approve_pulls(env: &Env, token: &Address, subscriber: &Address, contract: &Address) {
+    token::TokenClient::new(env, token).approve(
+        subscriber,
+        contract,
+        &i128::MAX,
+        &(env.ledger().sequence() + 100_000),
+    );
+}
+
 #[cfg(test)]
 mod authz;
 #[cfg(test)]
@@ -2638,6 +2698,7 @@ mod tests {
             let accounts = TestAccounts::generate(&env);
 
             token_admin.mint(&accounts.user1, &10_000_i128);
+            crate::approve_pulls(&env, &token, &accounts.user1, &contract_id);
 
             let subscription_id = client.subscribe(
                 &accounts.user1,
@@ -3061,9 +3122,10 @@ mod tests {
 
     #[test]
     fn charge_failure_transitions_to_past_due_and_retry_restores_active() {
-        let (env, token, tc, _contract_id, client, accounts, _id) = setup!();
+        let (env, token, tc, contract_id, client, accounts, _id) = setup!();
         let broke_user = Address::generate(&env);
         StellarAssetClient::new(&env, &token).mint(&broke_user, &10_i128);
+        crate::approve_pulls(&env, &token, &broke_user, &contract_id);
         let sub_id = client.subscribe(&broke_user, &accounts.validator, &token, &AMOUNT, &PERIOD);
 
         env.ledger().set_timestamp(START + PERIOD);

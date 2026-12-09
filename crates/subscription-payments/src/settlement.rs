@@ -28,6 +28,7 @@ impl Case {
             .address();
         let contract = env.register(SubscriptionPayments, ());
         StellarAssetClient::new(&env, &token).mint(&payer, &funds);
+        crate::approve_pulls(&env, &token, &payer, &contract);
         let c = SorobanForgeSubscriptionPaymentsClient::new(&env, &contract);
         let id = c.subscribe(&payer, &provider, &token, &amount, &period);
         if prepaid {

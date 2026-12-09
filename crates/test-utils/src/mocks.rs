@@ -407,6 +407,13 @@ impl FailureToken {
             .instance()
             .set(&FailureTokenKey::TransferCount, &next);
     }
+
+    /// `transfer` on behalf of `from`, for contracts that pull with an
+    /// allowance. The fixture keeps no allowances: it applies the same
+    /// failure injection, ordinal trace and balance checks as `transfer`.
+    pub fn transfer_from(env: Env, _spender: Address, from: Address, to: Address, amount: i128) {
+        Self::transfer(env, from, to, amount);
+    }
 }
 
 #[cfg(test)]
