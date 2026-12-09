@@ -41,8 +41,8 @@ bash scripts/demo-testnet.sh --verify-deployed \
 Expected output includes:
 
 ```text
-contract: CAMBKWJEDXBSZ4VNA2OLSQ4GTDR7FGMXVAECJKVLI4XQ6JXDOOXHGGC5
-verified sha256: b6cf21d16c45271939d2907398e3b26ee1c10ad55ef7968d5d46aac9bf67fc53 (74769 bytes)
+contract: CBYCNDVIYDPVJ4BH24NCUISNOBVBVB4FQWAYSN6MXYP35BRR43APNAIS
+verified sha256: d532340f0ddaeb0faaafbdab3913a48a7715ffd2bcff8b36b739195f6da401a4 (74769 bytes)
 ```
 
 The receipt is ignored by git and records `"status": "verified_deployed"` with

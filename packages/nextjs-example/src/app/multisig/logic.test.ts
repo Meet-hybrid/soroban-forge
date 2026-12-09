@@ -24,7 +24,7 @@ test("wallet rules match initialize", () => {
 });
 
 test("contract ids are told apart from accounts", () => {
-  assert.equal(isContract("CAS6LBSU7DTO3FKXCXAI6CTNYJ5DX4NFXRL2WSR76RVWVSD4HD3S7IIO"), true);
+  assert.equal(isContract("CAKJPYC3GBPWN5PS52PJSJP7CBWJ2ERRULW2ZOSTZX5KMKKU7ZYHIOV2"), true);
   assert.equal(isContract(A), false);
 });
 

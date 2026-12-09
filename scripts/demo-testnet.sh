@@ -14,7 +14,7 @@
 #
 # The WASM checked is the one deployed at ESCROW_ID, fetched from the network,
 # not a local build. The proof deployment runs the escrow WASM attached to the
-# v0.2.0 GitHub release (see "Reproduce the deployed artifact" in the README).
+# v0.2.1 GitHub release (see "Reproduce the deployed artifact" in the README).
 # ---------------------------------------------------------------------------
 set -euo pipefail
 
@@ -22,7 +22,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 # The escrow deployed for the README's proof table.
-PROOF_ESCROW_ID="CAMBKWJEDXBSZ4VNA2OLSQ4GTDR7FGMXVAECJKVLI4XQ6JXDOOXHGGC5"
+PROOF_ESCROW_ID="CBYCNDVIYDPVJ4BH24NCUISNOBVBVB4FQWAYSN6MXYP35BRR43APNAIS"
 WASM="${WASM:-artifacts/deployed-escrow.wasm}"
 HASH_EVIDENCE="${HASH_EVIDENCE:-docs/testnet/escrow-wasm.sha256}"
 NETWORK="${NETWORK:-testnet}"

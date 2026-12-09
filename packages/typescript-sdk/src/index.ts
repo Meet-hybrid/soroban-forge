@@ -39,23 +39,18 @@ export const networks = {
   testnet: {
     networkPassphrase: "Test SDF Network ; September 2015",
     /** The escrow contract; kept for existing callers. */
-    contractId: "CAMBKWJEDXBSZ4VNA2OLSQ4GTDR7FGMXVAECJKVLI4XQ6JXDOOXHGGC5",
+    contractId: "CBYCNDVIYDPVJ4BH24NCUISNOBVBVB4FQWAYSN6MXYP35BRR43APNAIS",
     /**
-     * Every contract deployed on testnet. All are the v0.2.0 release except
-     * vesting, which is develop@17f8f9e (the funder-pays fix, #822; v0.2.0
-     * vesting lets anyone claim other schedules' deposits), and subscription,
-     * which is develop@779981f (pull-mode charges spend an allowance, #826).
-     * Proofs: docs/testnet/escrow-v0.2.0-receipt.json,
-     * contracts-v0.2.0-receipt.json, vesting-develop-17f8f9e-receipt.json and
-     * subscription-payments-develop-779981f-receipt.json.
+     * Every contract deployed on testnet, all from the v0.2.1 release WASMs
+     * and run end to end: docs/testnet/contracts-v0.2.1-receipt.json.
      */
     contracts: {
-      escrow: "CAMBKWJEDXBSZ4VNA2OLSQ4GTDR7FGMXVAECJKVLI4XQ6JXDOOXHGGC5",
-      vesting: "CDGZGADUTF7MZZBD5ST55FVEQBMA3WYLTKPAJL5Z6O5W6JPSJS5YD3ZJ",
-      multisig: "CAS6LBSU7DTO3FKXCXAI6CTNYJ5DX4NFXRL2WSR76RVWVSD4HD3S7IIO",
-      dao: "CCOWENEHEFBZCSQZNADCLY46Q5T6ATYPNFYSBR6C4MWVJE72L5YKHBSO",
-      subscription: "CD3XFBRIGBMC2A3LECXSUXY5YSCKKWAK2FVQ26IV2GFD7QTHWGFO2X3B",
-      marketplace: "CDEQLFL4FXN7Z3YERJKBKZEYQERPLU5YXIEXP3DKOIIKCZT4ZK6RMJVB",
+      escrow: "CBYCNDVIYDPVJ4BH24NCUISNOBVBVB4FQWAYSN6MXYP35BRR43APNAIS",
+      vesting: "CD6WITI5QWDSD5Y35JVEQHARJUQMZJHSLHQTFKAZC4RQZ62YZMEO5WH4",
+      multisig: "CAKJPYC3GBPWN5PS52PJSJP7CBWJ2ERRULW2ZOSTZX5KMKKU7ZYHIOV2",
+      dao: "CB2CERPP2KVDRJWVUATATMEXDX4QSGYCQFE7WVZDMNWCI6UK4B2H37N7",
+      subscription: "CDA5VN3WTDNZRMWX25SF6TD34IO6GJ7PSGFPFJC5U6AKUNTL56YSVWZQ",
+      marketplace: "CDESTXLKT5FCNHCFBMFKYT6DB4TBDOLLGCTDFBXDTQXPXIEEWEXIY3HS",
     },
   },
 } as const;
