@@ -20,6 +20,8 @@ TypeScript clients.
 - `Failure behavior` names `ForgeError` variants. Tokens are always transferred
   before the corresponding state write, so any error rolls the whole invocation
   back: no partial state and no stranded funds.
+- When a mutating call can only fail through host authorization, its row says
+  that it returns no `ForgeError`.
 - `Token transfer authority` describes the SEP-41 movement authorized by the
   call. `→ contract` is a pull (funding/custody); `contract →` is a payout from
   contract custody. A signer's entrypoint authorization also covers the nested
@@ -217,7 +219,7 @@ The proposal bond is the only token custody in this contract.
 | `set_governance_address` | current governance address (the contract itself until one is set) | host authorization failure for anyone else; returns no `ForgeError` of its own and never `NotInitialized`, since governance defaults to the contract address | none |
 | `set_governance_policy` | governance address (the contract itself until one is set) | `InvalidInput` (quorum above 10 000 bps, negative minimum participation, zero voting period); authorization failure | none; applies to proposals created afterwards |
 | `set_min_proposer_voting_power` | governance address (the contract itself until one is set) | `InvalidInput` (negative minimum); authorization failure | none; applies to proposals created afterwards |
-| `set_execution_grace_period` | governance address (the contract itself until one is set) | authorization failure | none; applies to proposals created afterwards |
+| `set_execution_grace_period` | governance address (the contract itself until one is set) | host authorization failure; returns no `ForgeError` of its own | none; applies to proposals created afterwards |
 | `propose` | proposer | `NotInitialized` (no bond or governance token configured when threshold is nonzero); `InsufficientProposerPower`; `InvalidInput` (zero duration or invalid dependency edge); `NotFound` (unknown dependency); `ProposerCooldown`; `ArithmeticOverflow`; `TokenTransferFailed` | proposer → contract, bond pulled before any state write |
 | `propose_with_delay` | proposer | Same failures as `propose`, plus `InvalidInput` for an invalid voting delay | proposer → contract, bond pulled before the proposal is stored |
 | `vote` | voter | `NotInitialized`; `InvalidInput` (inactive proposal, duplicate vote, zero token balance); `DeadlineReached`; `ArithmeticOverflow` | none |

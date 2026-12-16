@@ -337,8 +337,9 @@ mod tests {
                 assert!(
                     code_spans(cells[2])
                         .iter()
-                        .any(|code| variants.contains(code)),
-                    "{} must name a known ForgeError variant: {line}",
+                        .any(|code| variants.contains(code))
+                        || cells[2].contains("returns no `ForgeError`"),
+                    "{} must name a known ForgeError variant or document host-only authorization: {line}",
                     contract.heading
                 );
                 names.push(cells[0]);
