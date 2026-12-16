@@ -519,6 +519,14 @@
         {
           "name": "InvalidState",
           "value": 17
+        },
+        {
+          "name": "InsufficientProposerPower",
+          "value": 18
+        },
+        {
+          "name": "ProposalExpired",
+          "value": 19
         }
       ]
     },
@@ -721,6 +729,14 @@
     {
       "name": "InvalidState",
       "code": 17
+    },
+    {
+      "name": "InsufficientProposerPower",
+      "code": 18
+    },
+    {
+      "name": "ProposalExpired",
+      "code": 19
     }
   ]
 }
