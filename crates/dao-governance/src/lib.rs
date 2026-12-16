@@ -514,11 +514,7 @@ pub trait SorobanForgeDaoGovernance {
     ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
 
     /// Read the optional rationale hash for a cast vote.
-    fn get_vote_reason(
-        env: Env,
-        proposal_id: u64,
-        voter: Address,
-    ) -> Option<BytesN<32>>;
+    fn get_vote_reason(env: Env, proposal_id: u64, voter: Address) -> Option<BytesN<32>>;
 
     /// Set the execution grace period in seconds. Zero means unlimited.
     fn set_execution_grace_period(
@@ -1001,10 +997,7 @@ impl DaoGovernance {
             .get(&DataKey::ExecutionGracePeriod)
             .unwrap_or(0);
         let proposal_grace_key = DataKey::ProposalExecutionGrace(proposal_id);
-        env.storage().persistent().set(
-            &proposal_grace_key,
-            &grace,
-        );
+        env.storage().persistent().set(&proposal_grace_key, &grace);
         bump_entry(&env, &proposal_grace_key);
 
         env.storage().instance().set(
@@ -1096,7 +1089,7 @@ impl DaoGovernance {
             .instance()
             .get(&DataKey::GovernanceToken)
             .ok_or(ForgeError::NotInitialized)?;
-        let proposal = Self::get_proposal_impl(&env, proposal_id)?;
+        let mut proposal = Self::get_proposal_impl(&env, proposal_id)?;
         if proposal.state != ProposalState::Active {
             return Err(ForgeError::InvalidInput);
         }
@@ -1167,17 +1160,13 @@ impl DaoGovernance {
 
     /// Cast an abstain vote. Abstains count toward participation and retain
     /// the recorded voting weight, but do not change either outcome tally.
-    pub fn vote_abstain(
-        env: Env,
-        proposal_id: u64,
-        voter: Address,
-    ) -> Result<(), ForgeError> {
+    pub fn vote_abstain(env: Env, proposal_id: u64, voter: Address) -> Result<(), ForgeError> {
         let governance_token: Address = env
             .storage()
             .instance()
             .get(&DataKey::GovernanceToken)
             .ok_or(ForgeError::NotInitialized)?;
-        let mut proposal = Self::get_proposal_impl(&env, proposal_id)?;
+        let proposal = Self::get_proposal_impl(&env, proposal_id)?;
         if proposal.state != ProposalState::Active {
             return Err(ForgeError::InvalidInput);
         }
@@ -1241,11 +1230,7 @@ impl DaoGovernance {
             .unwrap_or(0))
     }
 
-    pub fn abstain_vote(
-        env: Env,
-        proposal_id: u64,
-        voter: Address,
-    ) -> Result<(), ForgeError> {
+    pub fn abstain_vote(env: Env, proposal_id: u64, voter: Address) -> Result<(), ForgeError> {
         Self::vote_abstain(env, proposal_id, voter)
     }
 
@@ -1529,9 +1514,10 @@ impl DaoGovernance {
                     proposal.state = ProposalState::Succeeded;
                     env.storage().persistent().set(&key, &proposal);
                     bump_entry(&env, &key);
-                    env.storage()
-                        .persistent()
-                        .set(&DataKey::SucceededAt(proposal_id), &env.ledger().timestamp());
+                    env.storage().persistent().set(
+                        &DataKey::SucceededAt(proposal_id),
+                        &env.ledger().timestamp(),
+                    );
                     events::finalised(
                         &env,
                         proposal_id,
@@ -2468,11 +2454,7 @@ impl DaoGovernance {
         Ok(())
     }
 
-    pub fn get_vote_reason(
-        env: Env,
-        proposal_id: u64,
-        voter: Address,
-    ) -> Option<BytesN<32>> {
+    pub fn get_vote_reason(env: Env, proposal_id: u64, voter: Address) -> Option<BytesN<32>> {
         let key = DataKey::VoteReason(proposal_id, voter);
         env.storage().persistent().get(&key)
     }
