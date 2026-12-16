@@ -66,6 +66,10 @@ pub enum ForgeError {
     ReleasePending = 16,
     /// The current lifecycle state does not allow the operation.
     InvalidState = 17,
+    /// A proposer does not have enough effective voting power to create a proposal.
+    InsufficientProposerPower = 18,
+    /// A succeeded proposal was not executed within its configured grace period.
+    ProposalExpired = 19,
 }
 
 #[cfg(test)]
