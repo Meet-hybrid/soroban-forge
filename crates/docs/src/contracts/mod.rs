@@ -334,12 +334,30 @@ mod tests {
                         contract.heading
                     );
                 }
+                let references_documented_entrypoint =
+                    cells[2]
+                        .split("Same failures as `")
+                        .nth(1)
+                        .and_then(|reference| reference.split('`').next())
+                        .map(|entrypoint| {
+                            names
+                                .iter()
+                                .any(|name| name.trim_matches('`') == entrypoint)
+                        })
+                        .unwrap_or(false);
+                assert!(
+                    !cells[2].contains("Same failures as `")
+                        || references_documented_entrypoint,
+                    "{} must reference an earlier mutating entrypoint: {line}",
+                    contract.heading
+                );
                 assert!(
                     code_spans(cells[2])
                         .iter()
                         .any(|code| variants.contains(code))
-                        || cells[2].contains("returns no `ForgeError`"),
-                    "{} must name a known ForgeError variant or document host-only authorization: {line}",
+                        || cells[2].contains("returns no `ForgeError`")
+                        || references_documented_entrypoint,
+                    "{} must name a known ForgeError variant, document host-only authorization, or reference an earlier mutating entrypoint: {line}",
                     contract.heading
                 );
                 names.push(cells[0]);

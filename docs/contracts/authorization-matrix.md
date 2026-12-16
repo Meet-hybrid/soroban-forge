@@ -22,6 +22,8 @@ TypeScript clients.
   back: no partial state and no stranded funds.
 - When a mutating call can only fail through host authorization, its row says
   that it returns no `ForgeError`.
+- A compatibility alias may refer to the failure behavior of its earlier row
+  with `Same failures as`.
 - `Token transfer authority` describes the SEP-41 movement authorized by the
   call. `→ contract` is a pull (funding/custody); `contract →` is a payout from
   contract custody. A signer's entrypoint authorization also covers the nested
