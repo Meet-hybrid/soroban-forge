@@ -109,6 +109,19 @@ pub const MAX_ROYALTY_RECIPIENTS: u32 = 5;
 /// realistic tiered royalty schedules.
 pub const MAX_ROYALTY_TIERS: u32 = 16;
 
+/// Maximum number of collections one `get_configured_collections` page returns.
+pub const MAX_COLLECTION_PAGE_SIZE: u32 = 20;
+
+/// One page of the collections that have royalties configured.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CollectionPage {
+    /// Collections in the order they were first configured.
+    pub collections: soroban_sdk::Vec<Address>,
+    /// Cursor for the next page, or `None` when this is the last one.
+    pub next_cursor: Option<u32>,
+}
+
 /// One recipient and its basis-point rate in a collection split.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -247,6 +260,24 @@ pub trait SorobanForgeMarketplaceRoyalties {
         env: Env,
         collection: Address,
     ) -> Result<soroban_sdk::Vec<RoyaltyShare>, soroban_forge_shared_utils::ForgeError>;
+
+    /// List the collections that have royalties configured, in the order they
+    /// were first configured (read-only view).
+    ///
+    /// Start with `cursor` 0, then pass each page's `next_cursor` until it is
+    /// `None`. A cursor at or past the end returns an empty page. Collections
+    /// configured before the index existed appear once they are configured
+    /// again.
+    ///
+    /// # Errors
+    ///
+    /// * [`ForgeError::InvalidInput`] — `limit` is zero or above
+    ///   [`MAX_COLLECTION_PAGE_SIZE`].
+    fn get_configured_collections(
+        env: Env,
+        cursor: u32,
+        limit: u32,
+    ) -> Result<CollectionPage, soroban_forge_shared_utils::ForgeError>;
 
     /// Read the cumulative settlement totals for `collection` (read-only
     /// view); `NotFound` until the first successful settlement.
@@ -458,6 +489,12 @@ enum DataKey {
     /// Pending recipient rotation for a collection and its current recipient.
     /// Stores the proposed new recipient address until accepted or cancelled.
     PendingRotation(Address, Address),
+    /// Number of collections in the index.
+    CollectionCount,
+    /// The collection listed at a zero-based index slot.
+    CollectionAt(u32),
+    /// The index slot a collection occupies; present once it is listed.
+    CollectionPosition(Address),
 }
 
 /// The deployable marketplace royalties contract.
@@ -517,6 +554,8 @@ impl MarketplaceRoyalties {
         // Also clear for the new recipient in case it had a pending rotation.
         clear_pending_rotations_for_collection(&env, &royalty.collection, &new_splits);
 
+        registry::register(&env, &royalty.collection)?;
+
         events::royalty_configured(&env, &royalty);
         Ok(())
     }
@@ -573,6 +612,8 @@ impl MarketplaceRoyalties {
         }
         // Also clear for all recipients in the new split.
         clear_pending_rotations_for_collection(&env, &royalty.collection, &recipients);
+
+        registry::register(&env, &royalty.collection)?;
 
         events::royalty_configured(&env, &royalty);
         Ok(())
@@ -1033,6 +1074,16 @@ impl MarketplaceRoyalties {
         royalty_splits(&env, &royalty)
     }
 
+    /// List configured collections, `limit` at a time, starting at `cursor`.
+    /// Performs no authorization, storage writes, or TTL bumps.
+    pub fn get_configured_collections(
+        env: Env,
+        cursor: u32,
+        limit: u32,
+    ) -> Result<CollectionPage, ForgeError> {
+        registry::page(&env, cursor, limit)
+    }
+
     /// Read the cumulative settlement totals for `collection` (read-only
     /// view). `NotFound` until the collection settles its first sale.
     pub fn get_settlement_summary(
@@ -1113,6 +1164,7 @@ impl MarketplaceRoyalties {
             return Err(ForgeError::NotFound);
         }
         bump_entry(&env, &royalty_key);
+        registry::bump(&env, &collection);
         let splits_key = DataKey::Splits(collection.clone());
         if env.storage().persistent().has(&splits_key) {
             bump_entry(&env, &splits_key);
@@ -1281,6 +1333,8 @@ impl MarketplaceRoyalties {
             .get(&DataKey::PendingRotation(collection, current))
     }
 }
+
+mod registry;
 
 fn quote_inputs(
     env: &Env,
@@ -1734,6 +1788,9 @@ mod rotation;
 
 #[cfg(test)]
 mod rotation_props;
+
+#[cfg(test)]
+mod registry_tests;
 
 #[cfg(test)]
 mod tests {
