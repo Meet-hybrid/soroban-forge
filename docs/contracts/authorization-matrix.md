@@ -342,6 +342,7 @@ settlement. One payer signature covers every nested token transfer in a batch.
 | `get_recipient_earnings` | none | Lifetime royalties paid to the recipient in the given token; zero before any payout |
 | `get_royalty` | none | `NotFound` for an unknown collection; legacy view of a split |
 | `get_royalty_splits` | none | `NotFound` for an unknown collection |
+| `get_configured_collections` | none | `InvalidInput` (`limit` zero or above 20) |
 | `get_royalty_tiers` | none | Configured price-bracket tiers; empty when none are set |
 | `get_pending_rotation` | none | Proposed new recipient, or `None` when no rotation is pending |
 | `get_settlement_summary` | none | `NotFound` until the first successful settlement |
