@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Marketplace royalties collection listing.** `get_configured_collections`
+  returns the collections with royalties configured, one bounded page at a
+  time.
 - **Admin area on the example site.** `/admin` asks for a password, then lets
   a maintainer assign issues to their Drips applicants (read from the
   application comments Drips posts, with each applicant's message), approve fork
