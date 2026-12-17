@@ -188,6 +188,13 @@
       ]
     },
     {
+      "name": "get_supermajority_threshold",
+      "inputs": [],
+      "outputs": [
+        "result<option<u32>,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "get_vote_receipt",
       "inputs": [
         {
@@ -424,6 +431,18 @@
       ]
     },
     {
+      "name": "set_supermajority_threshold",
+      "inputs": [
+        {
+          "name": "threshold_bps",
+          "type": "option<u32>"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "touch_ttl",
       "inputs": [
         {
@@ -578,6 +597,16 @@
         {
           "name": "data",
           "type": "udt:Proposal"
+        }
+      ]
+    },
+    {
+      "name": "SupermajorityThresholdUpdated",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "threshold_bps",
+          "type": "option<u32>"
         }
       ]
     },

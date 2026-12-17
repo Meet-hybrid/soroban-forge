@@ -1,7 +1,7 @@
 {
   "schema": "soroban-forge-generated-clients-v1",
-  "generatedAt": "2026-12-09T01:26:01.699Z",
-  "generationCommit": "21873305c1384e9652a510d30cd15bee8489f52a",
+  "generatedAt": "2026-12-18T07:46:59.903Z",
+  "generationCommit": "baf49fd79b39ba24f5a253b4cd02bb87660633c4",
   "contracts": [
     {
       "crateName": "soroban-forge-escrow",
@@ -52,7 +52,7 @@
       "clientModule": "dao",
       "contractVersion": "0.2.1",
       "generatedFiles": {
-        "src/clients/dao.ts": "0447488963d32e02a2e59adaf7243ba6343a0acdb8124315fa25196361cba270"
+        "src/clients/dao.ts": "3b6c91ff8872133479ee13d54587c9d1960bd79f6f14e32884a2f02c75cf05ed"
       },
       "standalonePackage": "dao-governance-client"
     }
