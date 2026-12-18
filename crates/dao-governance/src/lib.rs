@@ -2400,6 +2400,59 @@ mod tests {
         Bytes::from_array(env, &[0xC0, 0xDE, 0x00, 0xFF])
     }
 
+    fn policy_example_outcome(
+        quorum_bps: u32,
+        min_participation: i128,
+        voting_period: u64,
+        for_count: u32,
+        against_count: u32,
+    ) -> ProposalState {
+        let (env, _token, _token_client, _contract_id, client, accounts, target_id) = fresh_bond!();
+        StellarAssetClient::new(&env, &_token).mint(&accounts.deployer, &FUNDS);
+        client.set_governance_policy(&quorum_bps, &min_participation, &voting_period);
+        let proposal_id = client.propose(
+            &accounts.user1,
+            &target_id,
+            &payload(&env),
+            &0,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+        );
+        let policy = client.get_proposal_policy(&proposal_id);
+        assert_eq!(policy.quorum_bps, quorum_bps);
+        assert_eq!(policy.min_participation, min_participation);
+        assert_eq!(policy.voting_period, voting_period);
+        assert_eq!(
+            client.get_proposal(&proposal_id).voting_ends,
+            START + voting_period
+        );
+
+        let voters = [
+            &accounts.user2,
+            &accounts.user3,
+            &accounts.validator,
+            &accounts.deployer,
+        ];
+        let token_client = TokenClient::new(&env, &_token);
+        for voter in voters.iter() {
+            assert_eq!(token_client.balance(voter), FUNDS);
+        }
+        for voter in voters.iter().take(for_count as usize) {
+            client.vote(&proposal_id, voter, &true);
+        }
+        for voter in voters
+            .iter()
+            .skip(for_count as usize)
+            .take(against_count as usize)
+        {
+            client.vote(&proposal_id, voter, &false);
+        }
+
+        env.ledger().set_timestamp(START + voting_period + 1);
+        client.execute(&proposal_id);
+        client.get_proposal(&proposal_id).state
+    }
+
     /// Read the contract's internal custody total (in-crate access to the
     /// instance key; the public invariant check is the token balance).
     fn bond_held(env: &Env, contract_id: &Address) -> i128 {
@@ -2870,6 +2923,36 @@ mod tests {
         client.execute(&c);
         client.execute(&d);
         assert_eq!(client.get_proposal(&d).state, ProposalState::Executed);
+    }
+
+    #[test]
+    fn worked_governance_policy_examples_match_documented_outcomes() {
+        assert_eq!(
+            policy_example_outcome(6_000, 20_000, 2 * 24 * 60 * 60, 2, 1),
+            ProposalState::Succeeded
+        );
+        assert_eq!(
+            policy_example_outcome(6_000, 20_000, 2 * 24 * 60 * 60, 1, 1),
+            ProposalState::Defeated
+        );
+
+        assert_eq!(
+            policy_example_outcome(6_000, 30_000, 7 * 24 * 60 * 60, 2, 1),
+            ProposalState::Succeeded
+        );
+        assert_eq!(
+            policy_example_outcome(6_000, 30_000, 7 * 24 * 60 * 60, 1, 2),
+            ProposalState::Defeated
+        );
+
+        assert_eq!(
+            policy_example_outcome(7_500, 30_000, 14 * 24 * 60 * 60, 3, 1),
+            ProposalState::Succeeded
+        );
+        assert_eq!(
+            policy_example_outcome(7_500, 30_000, 14 * 24 * 60 * 60, 2, 2),
+            ProposalState::Defeated
+        );
     }
 
     #[test]
