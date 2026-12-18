@@ -322,7 +322,8 @@ settlement. One payer signature covers every nested token transfer in a batch.
 | `propose_recipient_rotation` | current royalty recipient | `NotFound` (`current` is not a recipient of the collection); `InvalidInput` (new recipient equals current); replaces an earlier pending rotation | none |
 | `accept_recipient_rotation` | proposed new recipient | `NotFound` (no pending rotation or no royalty for the collection); `InvalidInput` (the new recipient already holds another split entry) | none; rewrites the split entries, keeping bps and order |
 | `cancel_recipient_rotation` | current royalty recipient | `NotFound` (no pending rotation) | none |
-| `set_max_royalty_cap` | collection | `InvalidInput` (bps above 10,000) | none |
+| `set_max_royalty_cap` | collection | `InvalidInput` (bps above 10,000, or below a pending increase) | none |
+| `set_royalty_increase_delay` | collection | `InvalidInput` (delay above 30 days) | none |
 | `distribute` | collection and payer | `NotFound` (no royalty config); `InvalidInput` (non-positive amount); `TokenTransferFailed` | payer → royalty recipient; the seller net is not transferred here |
 | `settle_sale` | collection and payer | `NotFound`; `InvalidInput` (non-positive amount); `ArithmeticOverflow`; `TokenTransferFailed` | payer → seller, then payer → each royalty recipient |
 | `settle_sales` | collection and payer (one authorization covers the batch) | `NotFound`; `InvalidInput` (empty or oversized batch, non-positive amount); `ArithmeticOverflow`; `TokenTransferFailed` | payer → every seller, then payer → each royalty recipient; all-or-nothing |
@@ -336,6 +337,8 @@ settlement. One payer signature covers every nested token transfer in a batch.
 | `get_royalty` | none | `NotFound` for an unknown collection; legacy view of a split |
 | `get_royalty_splits` | none | `NotFound` for an unknown collection |
 | `get_royalty_tiers` | none | Configured price-bracket tiers; empty when none are set |
+| `get_royalty_increase_delay` | none | Delay in seconds; 0 when unset |
+| `get_pending_royalty` | none | Scheduled increase and its `effective_at`, or `None` |
 | `get_pending_rotation` | none | Proposed new recipient, or `None` when no rotation is pending |
 | `get_settlement_summary` | none | `NotFound` until the first successful settlement |
 | `quote_sale` | none | `NotFound`; `InvalidInput` (non-positive amount); `ArithmeticOverflow` |
