@@ -3,6 +3,22 @@
   "contract": "soroban-forge-dao-governance",
   "functions": [
     {
+      "name": "abstain_vote",
+      "inputs": [
+        {
+          "name": "proposal_id",
+          "type": "u64"
+        },
+        {
+          "name": "voter",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "cancel_proposal",
       "inputs": [
         {
@@ -67,6 +83,18 @@
       ]
     },
     {
+      "name": "get_abstain_votes",
+      "inputs": [
+        {
+          "name": "proposal_id",
+          "type": "u64"
+        }
+      ],
+      "outputs": [
+        "result<i128,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "get_active_proposal_count",
       "inputs": [
         {
@@ -110,10 +138,24 @@
       ]
     },
     {
+      "name": "get_execution_grace_period",
+      "inputs": [],
+      "outputs": [
+        "u64"
+      ]
+    },
+    {
       "name": "get_governance_policy",
       "inputs": [],
       "outputs": [
         "result<udt:GovernancePolicy,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "get_min_proposer_voting_power",
+      "inputs": [],
+      "outputs": [
+        "i128"
       ]
     },
     {
@@ -185,6 +227,22 @@
       ],
       "outputs": [
         "result<vec<udt:Proposal>,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "get_vote_reason",
+      "inputs": [
+        {
+          "name": "proposal_id",
+          "type": "u64"
+        },
+        {
+          "name": "voter",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "option<bytesN>"
       ]
     },
     {
@@ -392,6 +450,50 @@
       ]
     },
     {
+      "name": "revise_vote_abstain",
+      "inputs": [
+        {
+          "name": "proposal_id",
+          "type": "u64"
+        },
+        {
+          "name": "voter",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "revise_vote_to_abstain",
+      "inputs": [
+        {
+          "name": "proposal_id",
+          "type": "u64"
+        },
+        {
+          "name": "voter",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "set_execution_grace_period",
+      "inputs": [
+        {
+          "name": "grace_seconds",
+          "type": "u64"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "set_governance_address",
       "inputs": [
         {
@@ -417,6 +519,38 @@
         {
           "name": "voting_period",
           "type": "u64"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "set_min_proposer_voting_power",
+      "inputs": [
+        {
+          "name": "minimum",
+          "type": "i128"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "set_vote_reason",
+      "inputs": [
+        {
+          "name": "proposal_id",
+          "type": "u64"
+        },
+        {
+          "name": "voter",
+          "type": "address"
+        },
+        {
+          "name": "reason_hash",
+          "type": "bytesN"
         }
       ],
       "outputs": [
@@ -461,6 +595,22 @@
         {
           "name": "support",
           "type": "bool"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "vote_abstain",
+      "inputs": [
+        {
+          "name": "proposal_id",
+          "type": "u64"
+        },
+        {
+          "name": "voter",
+          "type": "address"
         }
       ],
       "outputs": [
@@ -614,6 +764,20 @@
       ]
     },
     {
+      "name": "VoteReason",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "proposal_id",
+          "type": "u64"
+        },
+        {
+          "name": "reason_hash",
+          "type": "bytesN"
+        }
+      ]
+    },
+    {
       "name": "VoteRevised",
       "dataFormat": "scSpecEventDataFormatMap",
       "params": [
@@ -758,6 +922,14 @@
         {
           "name": "InvalidState",
           "value": 17
+        },
+        {
+          "name": "InsufficientProposerPower",
+          "value": 18
+        },
+        {
+          "name": "ProposalExpired",
+          "value": 19
         }
       ]
     },
@@ -881,6 +1053,10 @@
         },
         {
           "name": "Cancelled",
+          "types": []
+        },
+        {
+          "name": "Expired",
           "types": []
         }
       ]
@@ -1036,6 +1212,14 @@
     {
       "name": "InvalidState",
       "code": 17
+    },
+    {
+      "name": "InsufficientProposerPower",
+      "code": 18
+    },
+    {
+      "name": "ProposalExpired",
+      "code": 19
     }
   ]
 }

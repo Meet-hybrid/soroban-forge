@@ -34,6 +34,7 @@ export interface ForgeAbiTypeMap {
   i128: bigint;
   bool: boolean;
   address: string;
+  bytesN: Uint8Array;
   symbol: string;
   "udt:EscrowData": ForgeStruct;
   "udt:BasketEscrowData": ForgeStruct;
@@ -392,6 +393,10 @@ export const DAO_EVENT_SPECS = {
       weight: "i128",
     },
   },
+  VoteReason: {
+    topics: 1,
+    fields: { proposal_id: "u64", reason_hash: "bytesN" },
+  },
   VoteRevised: {
     topics: 1,
     fields: {
@@ -492,6 +497,7 @@ const SCVAL_KINDS: Record<ForgeAbiType, ReadonlyArray<string>> = {
   i128: ["scvI128"],
   bool: ["scvBool"],
   address: ["scvAddress"],
+  bytesN: ["scvBytes"],
   symbol: ["scvSymbol"],
   "udt:EscrowData": ["scvMap"],
   "udt:BasketEscrowData": ["scvMap"],
@@ -539,7 +545,11 @@ function convertField(
     };
   }
   try {
-    return { value: scValToNative(value) };
+    const nativeValue = scValToNative(value);
+    if (abiType === "bytesN" && (!(nativeValue instanceof Uint8Array) || nativeValue.byteLength !== 32)) {
+      return { message: `field '${field}' (bytesN) must contain exactly 32 bytes` };
+    }
+    return { value: nativeValue };
   } catch (error) {
     return {
       message: `field '${field}' could not be decoded: ${error instanceof Error ? error.message : String(error)}`,

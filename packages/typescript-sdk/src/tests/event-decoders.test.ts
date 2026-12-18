@@ -382,6 +382,35 @@ test("dao: Finalised decodes an enum state", () => {
   });
 });
 
+test("dao: VoteReason decodes the proposal topic and fixed-size reason hash", () => {
+  const reasonHash = Buffer.alloc(32, 0xab);
+  const event = okEvent(
+    decodeDaoEvent(
+      raw(
+        [sym("vote_reason"), u64(4n)],
+        map([["reason_hash", xdr.ScVal.scvBytes(reasonHash)]]),
+      ),
+    ),
+  );
+  assert.deepEqual(event, {
+    contract: "dao",
+    event: "VoteReason",
+    fields: { proposal_id: 4n, reason_hash: reasonHash },
+  });
+});
+
+test("dao: VoteReason rejects a reason hash with the wrong length", () => {
+  const result = decodeDaoEvent(
+    raw(
+      [sym("vote_reason"), u64(4n)],
+      map([["reason_hash", xdr.ScVal.scvBytes(Buffer.alloc(31))]]),
+    ),
+  );
+  const error = errorOf(result);
+  assert.equal(error.code, "invalid_field");
+  assert.equal(error.field, "reason_hash");
+});
+
 test("decodeContractEvent dispatches by contract name", () => {
   const event = raw([sym("tx_cancelled"), u64(9n)], map([["submitter", addr(1)]]));
   assert.equal(okEvent(decodeContractEvent("multisig", event)).event, "TxCancelled");
