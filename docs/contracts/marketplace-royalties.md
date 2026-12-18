@@ -12,6 +12,9 @@ fn set_royalty(collection, recipient, bps) -> Result<(), ForgeError>
 fn set_royalty_splits(collection, recipients: Vec<RoyaltyShare>) -> Result<(), ForgeError>
 fn set_max_royalty_cap(collection, max_bps) -> Result<(), ForgeError>
 fn get_max_royalty_cap(collection) -> u32
+fn set_royalty_increase_delay(collection, delay_secs: u64) -> Result<(), ForgeError>
+fn get_royalty_increase_delay(collection) -> u64
+fn get_pending_royalty(collection) -> Option<PendingRoyalty>
 fn set_royalty_tiers(collection, tiers: Vec<(i128, u32)>) -> Result<(), ForgeError>
 fn clear_royalty_tiers(collection) -> Result<(), ForgeError>
 fn get_royalty_tiers(collection) -> Vec<(i128, u32)>
@@ -33,6 +36,35 @@ fn accept_recipient_rotation(collection, current) -> Result<(), ForgeError>
 fn cancel_recipient_rotation(collection, current) -> Result<(), ForgeError>
 fn get_pending_rotation(collection, current) -> Option<Address>
 ```
+
+## Royalty increase delay
+
+A collection could raise its royalty just before a large sale. To prevent
+that, a rate **increase** waits for a configurable delay while a **decrease**
+applies at once.
+
+- `set_royalty_increase_delay(collection, delay_secs)` requires the
+  collection's authorization and `delay_secs <= MAX_ROYALTY_INCREASE_DELAY`
+  (30 days). The default is `0`, which applies increases immediately.
+- `set_royalty` / `set_royalty_splits` with a total rate above the live rate
+  record a `PendingRoyalty { recipients, bps, effective_at }` with
+  `effective_at = now + delay` and emit `RoyaltyIncreaseScheduled`. The live
+  rate is unchanged until then.
+- A first registration, a decrease, or an unchanged rate applies at once and
+  cancels any pending increase. A new increase replaces a pending one and
+  restarts the delay.
+- `get_pending_royalty(collection)` is a read-only query for the pending rate
+  and when it applies. It returns `None` when nothing is pending, including
+  once `effective_at` has passed.
+- A sale settled at ledger time `effective_at` or later uses the new rate; a
+  sale one second earlier uses the old rate. `settle_sale`, `settle_sales`,
+  `distribute`, `quote_sale`, `preview_settlement`, `get_royalty` and
+  `get_royalty_splits` all agree at a given timestamp.
+- `set_max_royalty_cap` rejects a cap below a pending increase, and accepting
+  a recipient rotation also updates a pending increase.
+
+Known limits: `set_royalty_tiers` is not delayed, and lowering the delay
+affects only increases scheduled afterwards.
 
 ## Concepts
 

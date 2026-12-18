@@ -109,6 +109,14 @@ pub const MAX_ROYALTY_RECIPIENTS: u32 = 5;
 /// realistic tiered royalty schedules.
 pub const MAX_ROYALTY_TIERS: u32 = 16;
 
+/// Longest delay a collection may configure before royalty increases take
+/// effect: 30 days, in ledger-timestamp seconds.
+///
+/// Rationale: a bounded delay keeps a pending increase's storage entry inside
+/// the workspace's 30-day TTL horizon even if nothing touches it, so a
+/// scheduled increase cannot silently expire before it applies.
+pub const MAX_ROYALTY_INCREASE_DELAY: u64 = 30 * 24 * 60 * 60;
+
 /// One recipient and its basis-point rate in a collection split.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -145,6 +153,26 @@ pub trait SorobanForgeMarketplaceRoyalties {
 
     /// Read the collection-wide maximum royalty rate, defaulting to 10,000 BPS.
     fn get_max_royalty_cap(env: Env, collection: Address) -> u32;
+
+    /// Set how many seconds a royalty increase waits before it applies.
+    ///
+    /// Requires the collection's authorization and
+    /// `delay_secs <= MAX_ROYALTY_INCREASE_DELAY`. Zero (the default) applies
+    /// increases immediately. The delay in force when an increase is
+    /// scheduled decides its `effective_at`.
+    fn set_royalty_increase_delay(
+        env: Env,
+        collection: Address,
+        delay_secs: u64,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// Read the royalty-increase delay in seconds, defaulting to zero.
+    fn get_royalty_increase_delay(env: Env, collection: Address) -> u64;
+
+    /// Read the scheduled royalty increase for `collection`, if any, with the
+    /// timestamp it applies from. `None` when nothing is pending, including
+    /// once the increase has taken effect. No authorization required.
+    fn get_pending_royalty(env: Env, collection: Address) -> Option<PendingRoyalty>;
 
     /// Set or clear price-bracket royalty tiers `(min_amount, bps)` for
     /// `collection`.
@@ -348,6 +376,22 @@ pub enum RoyaltyStatus {
     Disabled,
 }
 
+/// A royalty increase that has been scheduled but not yet applied, as
+/// returned by [`MarketplaceRoyalties::get_pending_royalty`].
+///
+/// Until `effective_at` (ledger timestamp, seconds) every sale still settles
+/// at the live rate; from `effective_at` on, the increase is the live rate.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PendingRoyalty {
+    /// Recipients and rates that take effect, in registration order.
+    pub recipients: soroban_sdk::Vec<RoyaltyShare>,
+    /// Total rate in basis points that takes effect (sum of `recipients`).
+    pub bps: u32,
+    /// Ledger timestamp from which the increase applies to sales.
+    pub effective_at: u64,
+}
+
 /// A royalty configuration for a single collection.
 #[contracttype]
 #[derive(Clone, Debug)]
@@ -458,6 +502,12 @@ enum DataKey {
     /// Pending recipient rotation for a collection and its current recipient.
     /// Stores the proposed new recipient address until accepted or cancelled.
     PendingRotation(Address, Address),
+    /// Seconds a royalty increase waits before it applies; absent means no
+    /// delay. Appended to preserve the encoded discriminants.
+    IncreaseDelay(Address),
+    /// A scheduled, not yet applied royalty increase ([`PendingRoyalty`]).
+    /// Appended to preserve the encoded discriminants.
+    PendingIncrease(Address),
 }
 
 /// The deployable marketplace royalties contract.
@@ -471,6 +521,12 @@ impl MarketplaceRoyalties {
     /// Requires the collection's authorization and `bps <= 10_000`
     /// (100%). Re-registration updates the existing configuration in place.
     /// Any pending recipient rotation for this collection is cleared.
+    ///
+    /// A rate increase over the live rate waits for the collection's
+    /// configured increase delay (see
+    /// [`MarketplaceRoyalties::set_royalty_increase_delay`]) and is recorded
+    /// as a [`PendingRoyalty`] instead; a first registration, a decrease, or
+    /// an unchanged rate applies at once and cancels any pending increase.
     pub fn set_royalty(
         env: Env,
         collection: Address,
@@ -483,6 +539,15 @@ impl MarketplaceRoyalties {
         collection.require_auth();
         if bps > max_royalty_cap(&env, &collection) {
             return Err(ForgeError::InvalidInput);
+        }
+        apply_due_increase(&env, &collection);
+        let mut single = soroban_sdk::Vec::new(&env);
+        single.push_back(RoyaltyShare {
+            recipient: recipient.clone(),
+            bps,
+        });
+        if schedule_increase(&env, &collection, &single, bps)? {
+            return Ok(());
         }
 
         // Load old splits before overwriting so we can clear their pending rotations.
@@ -545,6 +610,10 @@ impl MarketplaceRoyalties {
         if total > max_royalty_cap(&env, &collection) {
             return Err(ForgeError::InvalidInput);
         }
+        apply_due_increase(&env, &collection);
+        if schedule_increase(&env, &collection, &recipients, total)? {
+            return Ok(());
+        }
 
         // Load old splits before overwriting so we can clear their pending rotations.
         let old_splits: Option<soroban_sdk::Vec<RoyaltyShare>> = env
@@ -589,11 +658,12 @@ impl MarketplaceRoyalties {
         }
         collection.require_auth();
 
-        if let Some(royalty) = env
-            .storage()
-            .persistent()
-            .get::<_, Royalty>(&DataKey::Royalty(collection.clone()))
-        {
+        if let Some(pending) = pending_increase(&env, &collection) {
+            if pending.bps > max_bps {
+                return Err(ForgeError::InvalidInput);
+            }
+        }
+        if let Some(royalty) = load_royalty(&env, &collection) {
             let recipients = royalty_splits(&env, &royalty)?;
             let mut configured_bps = 0_u32;
             for recipient in recipients.iter() {
@@ -625,6 +695,42 @@ impl MarketplaceRoyalties {
             .persistent()
             .get(&DataKey::MaxCap(collection))
             .unwrap_or(10_000)
+    }
+
+    /// Set how many seconds a royalty increase waits before it applies.
+    ///
+    /// Requires the collection's authorization and
+    /// `delay_secs <= MAX_ROYALTY_INCREASE_DELAY`; zero (the default) applies
+    /// increases immediately. Only increases scheduled afterwards use the new
+    /// delay; an increase already pending keeps its `effective_at`.
+    pub fn set_royalty_increase_delay(
+        env: Env,
+        collection: Address,
+        delay_secs: u64,
+    ) -> Result<(), ForgeError> {
+        if delay_secs > MAX_ROYALTY_INCREASE_DELAY {
+            return Err(ForgeError::InvalidInput);
+        }
+        collection.require_auth();
+        let key = DataKey::IncreaseDelay(collection);
+        env.storage().persistent().set(&key, &delay_secs);
+        bump_entry(&env, &key);
+        Ok(())
+    }
+
+    /// Read the royalty-increase delay in seconds, defaulting to zero.
+    pub fn get_royalty_increase_delay(env: Env, collection: Address) -> u64 {
+        increase_delay(&env, &collection)
+    }
+
+    /// Read the scheduled royalty increase for `collection`, if any, with the
+    /// timestamp it applies from (read-only view).
+    ///
+    /// Returns `None` when nothing is pending, and once `effective_at` has
+    /// passed: from then on the increase is the live rate reported by
+    /// [`MarketplaceRoyalties::get_royalty`]. Performs no storage writes.
+    pub fn get_pending_royalty(env: Env, collection: Address) -> Option<PendingRoyalty> {
+        pending_increase(&env, &collection)
     }
 
     /// Set or clear price-bracket royalty tiers `(min_amount, bps)` for
@@ -729,11 +835,7 @@ impl MarketplaceRoyalties {
         seller: Address,
         amount: i128,
     ) -> Result<i128, ForgeError> {
-        let royalty: Royalty = env
-            .storage()
-            .persistent()
-            .get(&DataKey::Royalty(collection.clone()))
-            .ok_or(ForgeError::NotFound)?;
+        let royalty = load_royalty(&env, &collection).ok_or(ForgeError::NotFound)?;
         if amount <= 0 {
             return Err(ForgeError::InvalidInput);
         }
@@ -767,6 +869,7 @@ impl MarketplaceRoyalties {
         if env.storage().persistent().has(&splits_key) {
             bump_entry(&env, &splits_key);
         }
+        bump_increase_entries(&env, &collection);
         let tiers_key = DataKey::Tiers(collection.clone());
         if env.storage().persistent().has(&tiers_key) {
             bump_entry(&env, &tiers_key);
@@ -809,11 +912,7 @@ impl MarketplaceRoyalties {
         seller: Address,
         amount: i128,
     ) -> Result<Settlement, ForgeError> {
-        let royalty: Royalty = env
-            .storage()
-            .persistent()
-            .get(&DataKey::Royalty(collection.clone()))
-            .ok_or(ForgeError::NotFound)?;
+        let royalty = load_royalty(&env, &collection).ok_or(ForgeError::NotFound)?;
         if amount <= 0 {
             return Err(ForgeError::InvalidInput);
         }
@@ -850,6 +949,7 @@ impl MarketplaceRoyalties {
         if env.storage().persistent().has(&splits_key) {
             bump_entry(&env, &splits_key);
         }
+        bump_increase_entries(&env, &collection);
         let tiers_key = DataKey::Tiers(collection.clone());
         if env.storage().persistent().has(&tiers_key) {
             bump_entry(&env, &tiers_key);
@@ -892,11 +992,7 @@ impl MarketplaceRoyalties {
         payer: Address,
         sales: soroban_sdk::Vec<(Address, i128)>,
     ) -> Result<soroban_sdk::Vec<Settlement>, ForgeError> {
-        let royalty: Royalty = env
-            .storage()
-            .persistent()
-            .get(&DataKey::Royalty(collection.clone()))
-            .ok_or(ForgeError::NotFound)?;
+        let royalty = load_royalty(&env, &collection).ok_or(ForgeError::NotFound)?;
         let count = sales.len();
         if count == 0 || count > MAX_SETTLE_SALES {
             return Err(ForgeError::InvalidInput);
@@ -999,6 +1095,7 @@ impl MarketplaceRoyalties {
         if env.storage().persistent().has(&splits_key) {
             bump_entry(&env, &splits_key);
         }
+        bump_increase_entries(&env, &collection);
         let tiers_key = DataKey::Tiers(collection);
         if env.storage().persistent().has(&tiers_key) {
             bump_entry(&env, &tiers_key);
@@ -1008,12 +1105,13 @@ impl MarketplaceRoyalties {
         Ok(settlements)
     }
 
-    /// Read the stored royalty configuration for `collection` (read-only view).
+    /// Read the live royalty configuration for `collection` (read-only view).
+    ///
+    /// A scheduled increase is reported by
+    /// [`MarketplaceRoyalties::get_pending_royalty`] until its `effective_at`
+    /// passes, and from then on is included here.
     pub fn get_royalty(env: Env, collection: Address) -> Result<Royalty, ForgeError> {
-        env.storage()
-            .persistent()
-            .get(&DataKey::Royalty(collection))
-            .ok_or(ForgeError::NotFound)
+        load_royalty(&env, &collection).ok_or(ForgeError::NotFound)
     }
 
     /// Read the full recipient split for `collection` (read-only view).
@@ -1025,11 +1123,7 @@ impl MarketplaceRoyalties {
         env: Env,
         collection: Address,
     ) -> Result<soroban_sdk::Vec<RoyaltyShare>, ForgeError> {
-        let royalty: Royalty = env
-            .storage()
-            .persistent()
-            .get(&DataKey::Royalty(collection))
-            .ok_or(ForgeError::NotFound)?;
+        let royalty = load_royalty(&env, &collection).ok_or(ForgeError::NotFound)?;
         royalty_splits(&env, &royalty)
     }
 
@@ -1121,6 +1215,7 @@ impl MarketplaceRoyalties {
         if env.storage().persistent().has(&cap_key) {
             bump_entry(&env, &cap_key);
         }
+        bump_increase_entries(&env, &collection);
         let tiers_key = DataKey::Tiers(collection.clone());
         if env.storage().persistent().has(&tiers_key) {
             bump_entry(&env, &tiers_key);
@@ -1145,11 +1240,7 @@ impl MarketplaceRoyalties {
         new_recipient: Address,
     ) -> Result<(), ForgeError> {
         // Validate the collection exists.
-        let royalty: Royalty = env
-            .storage()
-            .persistent()
-            .get(&DataKey::Royalty(collection.clone()))
-            .ok_or(ForgeError::NotFound)?;
+        let royalty = load_royalty(&env, &collection).ok_or(ForgeError::NotFound)?;
 
         // Reject self-rotation.
         if current == new_recipient {
@@ -1198,11 +1289,8 @@ impl MarketplaceRoyalties {
         new_recipient.require_auth();
 
         // Load the existing configuration.
-        let mut royalty: Royalty = env
-            .storage()
-            .persistent()
-            .get(&DataKey::Royalty(collection.clone()))
-            .ok_or(ForgeError::NotFound)?;
+        apply_due_increase(&env, &collection);
+        let mut royalty = load_royalty(&env, &collection).ok_or(ForgeError::NotFound)?;
 
         // Reject if new_recipient is already a recipient (other than current).
         let splits = royalty_splits(&env, &royalty)?;
@@ -1237,6 +1325,10 @@ impl MarketplaceRoyalties {
         env.storage().persistent().set(&splits_key, &new_splits);
         bump_entry(&env, &royalty_key);
         bump_entry(&env, &splits_key);
+
+        // A scheduled increase must pay the new recipient too, or activating
+        // it would silently undo this rotation.
+        retarget_pending_increase(&env, &collection, &current, &new_recipient);
 
         // Remove the pending rotation.
         env.storage().persistent().remove(&pending_key);
@@ -1287,11 +1379,7 @@ fn quote_inputs(
     collection: Address,
     amount: i128,
 ) -> Result<(Royalty, soroban_sdk::Vec<RoyaltyShare>), ForgeError> {
-    let royalty = env
-        .storage()
-        .persistent()
-        .get(&DataKey::Royalty(collection))
-        .ok_or(ForgeError::NotFound)?;
+    let royalty = load_royalty(env, &collection).ok_or(ForgeError::NotFound)?;
     if amount <= 0 {
         return Err(ForgeError::InvalidInput);
     }
@@ -1431,6 +1519,155 @@ fn split_recipients_for_amount(
 }
 
 /// Load a collection's configured royalty ceiling, defaulting to 100%.
+/// Seconds a royalty increase waits before applying; zero when unset.
+fn increase_delay(env: &Env, collection: &Address) -> u64 {
+    env.storage()
+        .persistent()
+        .get(&DataKey::IncreaseDelay(collection.clone()))
+        .unwrap_or(0)
+}
+
+/// The scheduled increase as stored, whether or not it is due yet.
+fn stored_increase(env: &Env, collection: &Address) -> Option<PendingRoyalty> {
+    env.storage()
+        .persistent()
+        .get(&DataKey::PendingIncrease(collection.clone()))
+}
+
+/// The scheduled increase that is still waiting: `effective_at` is in the
+/// future. Once the ledger reaches `effective_at` the increase is live.
+fn pending_increase(env: &Env, collection: &Address) -> Option<PendingRoyalty> {
+    stored_increase(env, collection).filter(|p| env.ledger().timestamp() < p.effective_at)
+}
+
+/// The scheduled increase that has come due but is not yet written to the
+/// live configuration. Readers overlay it; writers call
+/// [`apply_due_increase`] first.
+fn due_increase(env: &Env, collection: &Address) -> Option<PendingRoyalty> {
+    stored_increase(env, collection).filter(|p| env.ledger().timestamp() >= p.effective_at)
+}
+
+/// Load the live royalty configuration, overlaying a due increase. Performs
+/// no storage writes, so read-only views and settlement see the same rate at
+/// the same ledger timestamp.
+fn load_royalty(env: &Env, collection: &Address) -> Option<Royalty> {
+    let mut royalty: Royalty = env
+        .storage()
+        .persistent()
+        .get(&DataKey::Royalty(collection.clone()))?;
+    if let Some(due) = due_increase(env, collection) {
+        if let Some(first) = due.recipients.get(0) {
+            royalty.recipient = first.recipient;
+            royalty.bps = due.bps;
+            royalty.status = RoyaltyStatus::Active;
+        }
+    }
+    Some(royalty)
+}
+
+/// Write a due increase into the live configuration and drop its record, so
+/// state-changing entry points that edit the configuration start from it.
+fn apply_due_increase(env: &Env, collection: &Address) {
+    let Some(due) = due_increase(env, collection) else {
+        return;
+    };
+    let Some(royalty) = load_royalty(env, collection) else {
+        return;
+    };
+    let royalty_key = DataKey::Royalty(collection.clone());
+    let splits_key = DataKey::Splits(collection.clone());
+    env.storage().persistent().set(&royalty_key, &royalty);
+    env.storage().persistent().set(&splits_key, &due.recipients);
+    bump_entry(env, &royalty_key);
+    bump_entry(env, &splits_key);
+    env.storage()
+        .persistent()
+        .remove(&DataKey::PendingIncrease(collection.clone()));
+}
+
+/// Decide whether a requested configuration is an increase that must wait.
+///
+/// Returns `true` after recording it as pending. Returns `false` when it
+/// should apply at once (no delay configured, first registration, or a rate
+/// that is not above the live one), clearing any pending increase it
+/// supersedes. Callers have already validated `recipients` and `total`.
+fn schedule_increase(
+    env: &Env,
+    collection: &Address,
+    recipients: &soroban_sdk::Vec<RoyaltyShare>,
+    total: u32,
+) -> Result<bool, ForgeError> {
+    let pending_key = DataKey::PendingIncrease(collection.clone());
+    let delay = increase_delay(env, collection);
+    let live_bps = env
+        .storage()
+        .persistent()
+        .get::<_, Royalty>(&DataKey::Royalty(collection.clone()))
+        .map(|royalty| effective_bps(&royalty));
+
+    match live_bps {
+        Some(live) if delay > 0 && total > live => {
+            let effective_at = env
+                .ledger()
+                .timestamp()
+                .checked_add(delay)
+                .ok_or(ForgeError::ArithmeticOverflow)?;
+            let pending = PendingRoyalty {
+                recipients: recipients.clone(),
+                bps: total,
+                effective_at,
+            };
+            env.storage().persistent().set(&pending_key, &pending);
+            bump_entry(env, &pending_key);
+            events::royalty_increase_scheduled(env, collection, &pending);
+            Ok(true)
+        }
+        _ => {
+            env.storage().persistent().remove(&pending_key);
+            Ok(false)
+        }
+    }
+}
+
+/// Point a scheduled increase at `new_recipient` wherever it names `current`.
+fn retarget_pending_increase(
+    env: &Env,
+    collection: &Address,
+    current: &Address,
+    new_recipient: &Address,
+) {
+    let Some(mut pending) = stored_increase(env, collection) else {
+        return;
+    };
+    let mut retargeted = soroban_sdk::Vec::new(env);
+    for share in pending.recipients.iter() {
+        if share.recipient == *current {
+            retargeted.push_back(RoyaltyShare {
+                recipient: new_recipient.clone(),
+                bps: share.bps,
+            });
+        } else {
+            retargeted.push_back(share);
+        }
+    }
+    pending.recipients = retargeted;
+    let key = DataKey::PendingIncrease(collection.clone());
+    env.storage().persistent().set(&key, &pending);
+    bump_entry(env, &key);
+}
+
+/// Keep the increase-delay entries alive alongside the royalty record.
+fn bump_increase_entries(env: &Env, collection: &Address) {
+    for key in [
+        DataKey::IncreaseDelay(collection.clone()),
+        DataKey::PendingIncrease(collection.clone()),
+    ] {
+        if env.storage().persistent().has(&key) {
+            bump_entry(env, &key);
+        }
+    }
+}
+
 fn max_royalty_cap(env: &Env, collection: &Address) -> u32 {
     env.storage()
         .persistent()
@@ -1460,6 +1697,9 @@ fn royalty_splits(
     env: &Env,
     royalty: &Royalty,
 ) -> Result<soroban_sdk::Vec<RoyaltyShare>, ForgeError> {
+    if let Some(due) = due_increase(env, &royalty.collection) {
+        return Ok(due.recipients);
+    }
     if let Some(splits) = env
         .storage()
         .persistent()
@@ -1600,6 +1840,15 @@ mod events {
     }
 
     #[contractevent]
+    pub struct RoyaltyIncreaseScheduled {
+        #[topic]
+        pub collection: Address,
+        pub recipient: Address,
+        pub bps: u32,
+        pub effective_at: u64,
+    }
+
+    #[contractevent]
     pub struct SaleSettled {
         #[topic]
         pub collection: Address,
@@ -1634,6 +1883,18 @@ mod events {
         pub collection: Address,
         pub current: Address,
         pub new_recipient: Address,
+    }
+
+    pub fn royalty_increase_scheduled(env: &Env, collection: &Address, pending: &PendingRoyalty) {
+        if let Some(first) = pending.recipients.get(0) {
+            RoyaltyIncreaseScheduled {
+                collection: collection.clone(),
+                recipient: first.recipient,
+                bps: pending.bps,
+                effective_at: pending.effective_at,
+            }
+            .publish(env);
+        }
     }
 
     pub fn royalty_configured(env: &Env, royalty: &Royalty) {
@@ -1728,6 +1989,9 @@ mod resource_report;
 
 #[cfg(test)]
 mod model_check;
+
+#[cfg(test)]
+mod increase_delay;
 
 #[cfg(test)]
 mod rotation;
