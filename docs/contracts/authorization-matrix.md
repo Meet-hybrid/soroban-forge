@@ -236,6 +236,7 @@ The proposal bond is the only token custody in this contract.
 | `get_proposal_status` | none | `NotFound`; `DeadlineReached` on lazy status evaluation |
 | `get_proposal_count` | none | No errors |
 | `get_proposals` | none | `InvalidInput` for zero limit; `ArithmeticOverflow`; `NotFound` |
+| `get_proposals_batch` | none | Ordered list of `ProposalLookupResult` (`Found` / `Missing`) for up to 50 proposal IDs; `InvalidInput` if exceeded |
 | `has_voted` | none | `NotFound`; `NotInitialized` |
 | `get_vote_receipt` | none | `NotFound` for an unknown proposal; no-vote receipt otherwise |
 | `get_vote_snapshot` | none | Snapshot ledger, timestamp and weight; zero weight for a non-voter; `NotFound` for an unknown proposal |
@@ -332,6 +333,7 @@ settlement. One payer signature covers every nested token transfer in a batch.
 
 | Entrypoint | Auth | Notes / failures |
 | --- | --- | --- |
+| `validate_royalty_splits` | none | Returns the `InvalidInput` that `set_royalty_splits` would for the same split and cap; writes nothing |
 | `get_max_royalty_cap` | none | Returns 10,000 bps when no cap is configured |
 | `get_collection_config` | none | `NotFound` for an unknown collection; full snapshot of royalty, splits, tiers, max cap, and pending rotations |
 | `get_recipient_earnings` | none | Lifetime royalties paid to the recipient in the given token; zero before any payout |
