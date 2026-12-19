@@ -30,6 +30,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and match the release assets byte for byte.
 
 ### Security
+- RUSTSEC-2024-0436 (`paste` is unmaintained) is resolved by patching the
+  transitive `paste` dependency to a local compatibility shim
+  (`crates/paste-compat`) that re-exports the maintained `pastey` fork.
+  `paste` is only pulled in by soroban-sdk's host-side dependencies (`ark-ff`
+  and `wasmi_core`), so no contract WASM changes.
 - RUSTSEC-2026-0543 (`chrono` is unmaintained) is ignored in
   `.cargo/audit.toml` and both audit workflows, with the reason recorded
   there. No crate in this workspace uses `chrono` and it is never compiled: it
