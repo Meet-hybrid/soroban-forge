@@ -24,6 +24,7 @@ fn cancel_proposal(proposal_id, proposer) -> Result<(), ForgeError>
 fn get_proposal(proposal_id) -> Result<Proposal, ForgeError>
 fn get_proposal_count() -> u64
 fn get_proposals(offset, limit) -> Result<Vec<Proposal>, ForgeError>
+fn get_proposal_ids_by_status(state, offset, limit) -> Result<Vec<u64>, ForgeError>
 fn has_voted(proposal_id, voter) -> Result<bool, ForgeError>
 fn get_vote_receipt(proposal_id, voter) -> Result<VoteReceipt, ForgeError>
 fn get_vote_revision_count(proposal_id, voter) -> Result<u32, ForgeError>
