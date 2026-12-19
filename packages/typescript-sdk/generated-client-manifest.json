@@ -1,5 +1,6 @@
 {
   "schema": "soroban-forge-generated-clients-v1",
+  "generatedAt": "2026-12-16T19:27:07.394Z",
   "generatedAt": "2026-12-17T21:57:16.863Z",
   "generationCommit": "e228349c974a7df6deb441d155c28675d9677c6b",
   "generatedAt": "2026-12-19T05:53:07.675Z",
@@ -38,6 +39,7 @@
       "clientModule": "marketplace",
       "contractVersion": "0.2.1",
       "generatedFiles": {
+        "src/clients/marketplace.ts": "8f3ce37aa772c229d1796bc677362fde2f22efc7c3fc54d6808c119aa8a6763e"
         "src/clients/marketplace.ts": "8d4c97be6b2355dda2464737821d11019e8b0d8e7efed0bf73d30687ff0f8fab"
         "src/clients/marketplace.ts": "54e42139aaf5cc109a90bcdbd29e49d8ce94c119f45dc538f1a5638e34ca5d13"
       },
@@ -57,6 +59,7 @@
       "clientModule": "dao",
       "contractVersion": "0.2.1",
       "generatedFiles": {
+        "src/clients/dao.ts": "272954d1a7e249c26fade1a0a52b9be632a3a665ac3275158228fcdf4d7adfb2"
         "src/clients/dao.ts": "f5f18bac33a7bd761fc2a86d91853246d632fdff2a2a96cc96feadd27f07d569"
       },
       "standalonePackage": "dao-governance-client"

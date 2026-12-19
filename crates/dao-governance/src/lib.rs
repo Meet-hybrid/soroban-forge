@@ -325,6 +325,16 @@ pub trait SorobanForgeDaoGovernance {
         limit: u32,
     ) -> Result<soroban_sdk::Vec<Proposal>, soroban_forge_shared_utils::ForgeError>;
 
+    /// Read a page of proposal IDs created by `proposer`.
+    ///
+    /// `cursor` is a zero-based offset into the proposer's proposal history.
+    fn get_proposals_by_proposer(
+        env: Env,
+        proposer: Address,
+        cursor: u64,
+        limit: u32,
+    ) -> Result<ProposalIdsPage, soroban_forge_shared_utils::ForgeError>;
+
     /// Check whether a voter has already cast a vote on a proposal (read-only view).
     fn has_voted(
         env: Env,
@@ -446,11 +456,26 @@ pub trait SorobanForgeDaoGovernance {
         proposal_id: u64,
     ) -> Result<GovernancePolicy, soroban_forge_shared_utils::ForgeError>;
 
-    /// Configure a custom governance address authorized to update policies.
+    /// Propose a governance address change. The new address must accept it
+    /// before it can update governance policies.
     fn set_governance_address(
         env: Env,
         governance: Address,
     ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// Accept a proposed governance address change.
+    fn accept_governance_address(
+        env: Env,
+        governance: Address,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// Cancel a pending governance address change using current governance authorization.
+    fn cancel_governance_address_change(
+        env: Env,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// Read the currently proposed governance address, if any.
+    fn get_pending_governance_address(env: Env) -> Option<Address>;
 
     /// Create a proposal with a delayed voting start.
     fn propose_with_delay(
@@ -638,6 +663,16 @@ pub struct Proposal {
     pub conflicts_with: Option<u64>,
 }
 
+/// A bounded page of proposal IDs created by one proposer.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProposalIdsPage {
+    /// Proposal IDs in creation order.
+    pub proposal_ids: soroban_sdk::Vec<u64>,
+    /// Offset to pass as the next cursor, or `None` when the page is final.
+    pub next_cursor: Option<u64>,
+}
+
 /// Dependency edges exposed to indexers independently of the full proposal.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -731,10 +766,19 @@ enum DataKey {
     ProposalSnapshot(u64),
     /// Ledger sequence and timestamp recorded when `voter` cast a vote on `proposal_id`.
     VoteSnapshot(u64, Address),
+    /// Number of proposals created by an address.
+    ProposerProposalCount(Address),
+    /// Proposal ID at a zero-based position in one address's proposal index.
+    ProposerProposal(Address, u64),
+    /// Governance address awaiting acceptance by the proposed address.
+    PendingGovernance,
 }
 
 /// Maximum number of concurrent active proposals a single proposer may have by default.
 pub const DEFAULT_MAX_ACTIVE_PROPOSALS: u32 = 5;
+
+/// Maximum proposal IDs returned by one proposer-index query.
+pub const MAX_PROPOSALS_BY_PROPOSER_PAGE_SIZE: u32 = 50;
 
 /// The deployable DAO governance contract.
 #[contract]
@@ -879,6 +923,15 @@ impl DaoGovernance {
         let next_held = held
             .checked_add(bond.amount)
             .ok_or(ForgeError::ArithmeticOverflow)?;
+        let proposer_count_key = DataKey::ProposerProposalCount(proposer.clone());
+        let proposer_index: u64 = env
+            .storage()
+            .persistent()
+            .get(&proposer_count_key)
+            .unwrap_or(0);
+        let next_proposer_index = proposer_index
+            .checked_add(1)
+            .ok_or(ForgeError::ArithmeticOverflow)?;
 
         // Pull the bond before writing any state. If the proposer lacks
         // balance or the token misbehaves, the invocation reverts here with
@@ -930,6 +983,15 @@ impl DaoGovernance {
             },
         );
         env.storage().instance().set(&DataKey::BondHeld, &next_held);
+        let proposer_proposal_key = DataKey::ProposerProposal(proposer.clone(), proposer_index);
+        env.storage()
+            .persistent()
+            .set(&proposer_proposal_key, &proposal_id);
+        bump_entry(&env, &proposer_proposal_key);
+        env.storage()
+            .persistent()
+            .set(&proposer_count_key, &next_proposer_index);
+        bump_entry(&env, &proposer_count_key);
         Self::inc_active_proposals(&env, &proposer)?;
         events::proposed(&env, &proposal);
         events::bond_posted(&env, proposal_id, &bond.token, bond.amount);
@@ -1536,6 +1598,43 @@ impl DaoGovernance {
         Ok(proposals)
     }
 
+    /// Read a bounded page of proposal IDs created by `proposer`.
+    ///
+    /// `cursor` is the zero-based offset in the append-only proposer index.
+    /// A zero limit or a limit above [`MAX_PROPOSALS_BY_PROPOSER_PAGE_SIZE`]
+    /// is rejected.
+    pub fn get_proposals_by_proposer(
+        env: Env,
+        proposer: Address,
+        cursor: u64,
+        limit: u32,
+    ) -> Result<ProposalIdsPage, ForgeError> {
+        if limit == 0 || limit > MAX_PROPOSALS_BY_PROPOSER_PAGE_SIZE {
+            return Err(ForgeError::InvalidInput);
+        }
+
+        let total: u64 = env
+            .storage()
+            .persistent()
+            .get(&DataKey::ProposerProposalCount(proposer.clone()))
+            .unwrap_or(0);
+        let end = cursor.saturating_add(u64::from(limit)).min(total);
+        let mut proposal_ids = soroban_sdk::Vec::new(&env);
+        for index in cursor..end {
+            let proposal_id: u64 = env
+                .storage()
+                .persistent()
+                .get(&DataKey::ProposerProposal(proposer.clone(), index))
+                .ok_or(ForgeError::NotFound)?;
+            proposal_ids.push_back(proposal_id);
+        }
+
+        Ok(ProposalIdsPage {
+            proposal_ids,
+            next_cursor: if end < total { Some(end) } else { None },
+        })
+    }
+
     /// Read the immutable vote receipt recorded for `voter` on `proposal_id`.
     ///
     /// This is a read-only view: it never writes storage, extends TTLs, or
@@ -2072,7 +2171,8 @@ impl DaoGovernance {
             .unwrap_or(0))
     }
 
-    /// Configure a custom governance address authorized to update policies.
+    /// Propose a governance address change. The proposed address must accept
+    /// before it can update governance policies.
     pub fn set_governance_address(env: Env, governance: Address) -> Result<(), ForgeError> {
         let current: Address = env
             .storage()
@@ -2082,8 +2182,60 @@ impl DaoGovernance {
         current.require_auth();
         env.storage()
             .instance()
-            .set(&DataKey::Governance, &governance);
+            .set(&DataKey::PendingGovernance, &governance);
+        events::governance_change_proposed(&env, &current, &governance);
         Ok(())
+    }
+
+    /// Accept a pending governance address change.
+    ///
+    /// Only the exact proposed address can accept. The active address remains
+    /// unchanged until this call succeeds.
+    pub fn accept_governance_address(env: Env, governance: Address) -> Result<(), ForgeError> {
+        let proposed: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::PendingGovernance)
+            .ok_or(ForgeError::NotFound)?;
+        if governance != proposed {
+            return Err(ForgeError::Unauthorized);
+        }
+        governance.require_auth();
+        let current: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Governance)
+            .unwrap_or_else(|| env.current_contract_address());
+        env.storage()
+            .instance()
+            .set(&DataKey::Governance, &governance);
+        env.storage().instance().remove(&DataKey::PendingGovernance);
+        events::governance_change_accepted(&env, &current, &governance);
+        Ok(())
+    }
+
+    /// Cancel a pending governance address change. Only current governance
+    /// may cancel it.
+    pub fn cancel_governance_address_change(env: Env) -> Result<(), ForgeError> {
+        let current: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Governance)
+            .unwrap_or_else(|| env.current_contract_address());
+        current.require_auth();
+        let proposed: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::PendingGovernance)
+            .ok_or(ForgeError::NotFound)?;
+        env.storage().instance().remove(&DataKey::PendingGovernance);
+        events::governance_change_cancelled(&env, &current, &proposed);
+        Ok(())
+    }
+
+    /// Read the currently proposed governance address, if any.
+    pub fn get_pending_governance_address(env: Env) -> Option<Address> {
+        env.storage().instance().get(&DataKey::PendingGovernance)
     }
 }
 
@@ -2140,6 +2292,51 @@ fn transfer_from_contract(
 /// Lifecycle events emitted by the DAO governance contract.
 mod events {
     use super::*;
+
+    #[contractevent]
+    pub struct GovernanceChangeProposed {
+        #[topic]
+        pub current: Address,
+        pub proposed: Address,
+    }
+
+    #[contractevent]
+    pub struct GovernanceChangeAccepted {
+        #[topic]
+        pub previous: Address,
+        pub current: Address,
+    }
+
+    #[contractevent]
+    pub struct GovernanceChangeCancelled {
+        #[topic]
+        pub current: Address,
+        pub cancelled: Address,
+    }
+
+    pub fn governance_change_proposed(env: &Env, current: &Address, proposed: &Address) {
+        GovernanceChangeProposed {
+            current: current.clone(),
+            proposed: proposed.clone(),
+        }
+        .publish(env);
+    }
+
+    pub fn governance_change_accepted(env: &Env, previous: &Address, current: &Address) {
+        GovernanceChangeAccepted {
+            previous: previous.clone(),
+            current: current.clone(),
+        }
+        .publish(env);
+    }
+
+    pub fn governance_change_cancelled(env: &Env, current: &Address, cancelled: &Address) {
+        GovernanceChangeCancelled {
+            current: current.clone(),
+            cancelled: cancelled.clone(),
+        }
+        .publish(env);
+    }
 
     #[contractevent]
     pub struct Proposed {
@@ -2332,6 +2529,7 @@ mod tests {
     use super::*;
 
     use soroban_forge_test_utils::{FailureSchedule, MockTarget, MockTargetClient, TestAccounts};
+    use soroban_sdk::events::Event as _;
     use soroban_sdk::testutils::{
         storage::Instance as _, storage::Persistent as _, Address as _, Events as _, Ledger as _,
     };
@@ -3832,6 +4030,90 @@ mod tests {
     }
 
     #[test]
+    fn governance_address_change_requires_acceptance_and_can_be_cancelled() {
+        let (env, _token, _token_client, contract_id, client, accounts) = bonded_env!();
+        let current = contract_id.clone();
+
+        client.set_governance_address(&accounts.user2);
+        let emitted = env.events().all().filter_by_contract(&contract_id);
+        assert_eq!(
+            emitted.events(),
+            std::vec![events::GovernanceChangeProposed {
+                current: current.clone(),
+                proposed: accounts.user2.clone(),
+            }
+            .to_xdr(&env, &contract_id),]
+            .as_slice()
+        );
+        assert_eq!(
+            client.get_pending_governance_address(),
+            Some(accounts.user2.clone())
+        );
+        assert_eq!(
+            env.as_contract(&contract_id, || env
+                .storage()
+                .instance()
+                .get::<_, Address>(&DataKey::Governance)),
+            None
+        );
+        assert_eq!(
+            client
+                .try_accept_governance_address(&accounts.user3)
+                .unwrap_err()
+                .unwrap(),
+            ForgeError::Unauthorized
+        );
+
+        client.cancel_governance_address_change();
+        let emitted = env.events().all().filter_by_contract(&contract_id);
+        assert_eq!(
+            emitted.events(),
+            std::vec![events::GovernanceChangeCancelled {
+                current: current.clone(),
+                cancelled: accounts.user2.clone(),
+            }
+            .to_xdr(&env, &contract_id),]
+            .as_slice()
+        );
+        assert_eq!(client.get_pending_governance_address(), None);
+
+        client.set_governance_address(&accounts.user3);
+        let emitted = env.events().all().filter_by_contract(&contract_id);
+        assert_eq!(
+            emitted.events(),
+            std::vec![events::GovernanceChangeProposed {
+                current: current.clone(),
+                proposed: accounts.user3.clone(),
+            }
+            .to_xdr(&env, &contract_id),]
+            .as_slice()
+        );
+        assert_eq!(
+            client.get_pending_governance_address(),
+            Some(accounts.user3.clone())
+        );
+        client.accept_governance_address(&accounts.user3);
+        let emitted = env.events().all().filter_by_contract(&contract_id);
+        assert_eq!(
+            emitted.events(),
+            std::vec![events::GovernanceChangeAccepted {
+                previous: current,
+                current: accounts.user3.clone(),
+            }
+            .to_xdr(&env, &contract_id),]
+            .as_slice()
+        );
+        assert_eq!(client.get_pending_governance_address(), None);
+        assert_eq!(
+            env.as_contract(&contract_id, || env
+                .storage()
+                .instance()
+                .get::<_, Address>(&DataKey::Governance)),
+            Some(accounts.user3.clone())
+        );
+    }
+
+    #[test]
     fn proposal_finalization_applies_snapshot_policy_without_changing_existing() {
         let (env, _token, _token_client, _contract_id, client, accounts, target_id) = fresh_bond!();
         // Proposal 1 created under default/unconstrained policy (50% simple majority)
@@ -4540,6 +4822,80 @@ mod tests {
                 .unwrap_err()
                 .unwrap(),
             ForgeError::NotFound
+        );
+    }
+
+    #[test]
+    fn proposals_by_proposer_are_indexed_and_cursor_paginated() {
+        let (env, _token, _tc, _contract_id, client, accounts) = bonded_env!();
+        let target_id = env.register(MockTarget, ());
+
+        let empty = client.get_proposals_by_proposer(&accounts.validator, &0, &10);
+        assert!(empty.proposal_ids.is_empty());
+        assert_eq!(empty.next_cursor, None);
+
+        let p1 = client.propose(
+            &accounts.user1,
+            &target_id,
+            &payload(&env),
+            &DURATION,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+        );
+        let p2 = client.propose(
+            &accounts.user2,
+            &target_id,
+            &payload(&env),
+            &DURATION,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+        );
+        let p3 = client.propose(
+            &accounts.user1,
+            &target_id,
+            &payload(&env),
+            &DURATION,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+        );
+        let p4 = client.propose(
+            &accounts.user1,
+            &target_id,
+            &payload(&env),
+            &DURATION,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+        );
+
+        let single = client.get_proposals_by_proposer(&accounts.user2, &0, &10);
+        assert_eq!(single.proposal_ids, soroban_sdk::vec![&env, p2]);
+        assert_eq!(single.next_cursor, None);
+
+        let first = client.get_proposals_by_proposer(&accounts.user1, &0, &2);
+        assert_eq!(first.proposal_ids, soroban_sdk::vec![&env, p1, p3]);
+        assert_eq!(first.next_cursor, Some(2));
+        let second =
+            client.get_proposals_by_proposer(&accounts.user1, &first.next_cursor.unwrap(), &2);
+        assert_eq!(second.proposal_ids, soroban_sdk::vec![&env, p4]);
+        assert_eq!(second.next_cursor, None);
+
+        assert_eq!(
+            client
+                .try_get_proposals_by_proposer(
+                    &accounts.user1,
+                    &0,
+                    &(MAX_PROPOSALS_BY_PROPOSER_PAGE_SIZE + 1),
+                )
+                .unwrap_err()
+                .unwrap(),
+            ForgeError::InvalidInput
+        );
+        assert_eq!(
+            client
+                .try_get_proposals_by_proposer(&accounts.user1, &0, &0)
+                .unwrap_err()
+                .unwrap(),
+            ForgeError::InvalidInput
         );
     }
 

@@ -129,6 +129,19 @@ pub trait SorobanForgeMarketplaceRoyalties {
         bps: u32,
     ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
 
+    /// Set or clear the collection's royalty expiry timestamp.
+    ///
+    /// Royalties apply only while the ledger timestamp is less than
+    /// `expires_at`. Passing `None` clears the expiry.
+    fn set_royalty_expiry(
+        env: Env,
+        collection: Address,
+        expires_at: Option<u64>,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// Read the collection's optional royalty expiry timestamp.
+    fn get_royalty_expiry(env: Env, collection: Address) -> Option<u64>;
+
     /// Atomically replace all recipients in the collection's split.
     fn set_royalty_splits(
         env: Env,
@@ -503,6 +516,8 @@ enum DataKey {
     /// Pending recipient rotation for a collection and its current recipient.
     /// Stores the proposed new recipient address until accepted or cancelled.
     PendingRotation(Address, Address),
+    /// Timestamp at which the collection's royalty configuration expires.
+    RoyaltyExpiry(Address),
     /// Lifetime royalty earnings for `(recipient, token)` (persistent
     /// storage), appended to preserve the existing encoded discriminants.
     Earnings(Address, Address),
@@ -569,6 +584,33 @@ impl MarketplaceRoyalties {
         Ok(())
     }
 
+    /// Set or clear the collection's royalty expiry timestamp.
+    ///
+    /// Royalties apply only while the ledger timestamp is less than
+    /// `expires_at`. Passing `None` clears the expiry. Requires the
+    /// collection's authorization.
+    pub fn set_royalty_expiry(
+        env: Env,
+        collection: Address,
+        expires_at: Option<u64>,
+    ) -> Result<(), ForgeError> {
+        collection.require_auth();
+        let key = DataKey::RoyaltyExpiry(collection);
+        match expires_at {
+            Some(timestamp) => {
+                env.storage().persistent().set(&key, &timestamp);
+                bump_entry(&env, &key);
+            }
+            None => env.storage().persistent().remove(&key),
+        }
+        Ok(())
+    }
+
+    /// Read the collection's optional royalty expiry timestamp.
+    pub fn get_royalty_expiry(env: Env, collection: Address) -> Option<u64> {
+        env.storage()
+            .persistent()
+            .get(&DataKey::RoyaltyExpiry(collection))
     /// Dry run of [`Self::set_royalty_splits`]: the same validation, with no
     /// authorization required and nothing written.
     pub fn validate_royalty_splits(
@@ -838,6 +880,7 @@ impl MarketplaceRoyalties {
 
         // Every fallible computation runs before the transfer, so an
         // arithmetic failure can never strand funds mid-settlement.
+        let royalty = royalty_with_expiry(&env, &collection, royalty);
         let recipients = royalty_splits(&env, &royalty)?;
         let tiers = royalty_tiers(&env, &collection);
         let (shares, royalty_share, seller_net) =
@@ -921,6 +964,7 @@ impl MarketplaceRoyalties {
 
         // Every fallible computation runs before the first transfer, so an
         // arithmetic failure can never strand funds mid-settlement.
+        let royalty = royalty_with_expiry(&env, &collection, royalty);
         let recipients = royalty_splits(&env, &royalty)?;
         let tiers = royalty_tiers(&env, &collection);
         let (shares, royalty_share, seller_net) =
@@ -1015,6 +1059,7 @@ impl MarketplaceRoyalties {
         // first transfer: per-sale split math, the aggregate deltas, and the
         // checked add against the stored summary — so an arithmetic failure
         // anywhere in the batch can never strand funds mid-settlement.
+        let royalty = royalty_with_expiry(&env, &collection, royalty);
         let recipients = royalty_splits(&env, &royalty)?;
         let tiers = royalty_tiers(&env, &collection);
         let mut settlements = soroban_sdk::Vec::new(&env);
@@ -1177,6 +1222,7 @@ impl MarketplaceRoyalties {
         amount: i128,
     ) -> Result<SaleQuote, ForgeError> {
         let (royalty, recipients) = quote_inputs(&env, collection.clone(), amount)?;
+        let royalty = royalty_with_expiry(&env, &collection, royalty);
         let tiers = royalty_tiers(&env, &collection);
         let (_, royalty_amount, seller_net) =
             split_recipients_for_amount(&env, amount, &royalty, &recipients, tiers.as_ref())?;
@@ -1197,6 +1243,7 @@ impl MarketplaceRoyalties {
         amount: i128,
     ) -> Result<SettlementPreview, ForgeError> {
         let (royalty, recipients) = quote_inputs(&env, collection.clone(), amount)?;
+        let royalty = royalty_with_expiry(&env, &collection, royalty);
         let tiers = royalty_tiers(&env, &collection);
         let (shares, royalty_amount, seller_net) =
             split_recipients_for_amount(&env, amount, &royalty, &recipients, tiers.as_ref())?;
@@ -1447,6 +1494,19 @@ fn tier_bps_for_amount(tiers: &soroban_sdk::Vec<(i128, u32)>, amount: i128) -> u
         }
     }
     selected
+}
+
+/// Return an effective configuration with royalties disabled at and after
+/// the configured expiry timestamp.
+fn royalty_with_expiry(env: &Env, collection: &Address, mut royalty: Royalty) -> Royalty {
+    let expires_at: Option<u64> = env
+        .storage()
+        .persistent()
+        .get(&DataKey::RoyaltyExpiry(collection.clone()));
+    if matches!(expires_at, Some(timestamp) if env.ledger().timestamp() >= timestamp) {
+        royalty.status = RoyaltyStatus::Disabled;
+    }
+    royalty
 }
 
 /// Effective royalty rate for `amount`, accounting for status and optional tiers.
@@ -1944,7 +2004,7 @@ mod tests {
         advance_ledger_to, entry_ttl, FailureBoundary, FailureSchedule, FailureToken,
         FailureTokenClient, TestAccounts,
     };
-    use soroban_sdk::testutils::{Address as _, Events as _};
+    use soroban_sdk::testutils::{Address as _, Events as _, Ledger as _};
     use soroban_sdk::token::{Client as TokenClient, StellarAssetClient};
     use soroban_sdk::Env;
 
@@ -2013,6 +2073,19 @@ mod tests {
         let royalty = client.get_royalty(&accounts.arbiter);
         assert_eq!(royalty.recipient, accounts.user3);
         assert_eq!(royalty.bps, 1_000);
+    }
+
+    #[test]
+    fn royalty_expiry_can_be_changed_and_cleared() {
+        let (_env, client, accounts) = setup!();
+        let collection = &accounts.arbiter;
+
+        client.set_royalty_expiry(collection, &Some(1_000_u64));
+        assert_eq!(client.get_royalty_expiry(collection), Some(1_000));
+        client.set_royalty_expiry(collection, &Some(2_000_u64));
+        assert_eq!(client.get_royalty_expiry(collection), Some(2_000));
+        client.set_royalty_expiry(collection, &None);
+        assert_eq!(client.get_royalty_expiry(collection), None);
     }
 
     #[test]
@@ -2535,6 +2608,43 @@ mod tests {
         let summary = client.get_settlement_summary(collection);
         assert_eq!(summary.sales, 1);
         assert_eq!(summary.gross_volume, 1_000);
+        assert_eq!(summary.royalties_paid, 50);
+    }
+
+    #[test]
+    fn royalty_expires_at_configured_timestamp_for_quotes_and_settlement() {
+        let (env, token, token_client, _contract_id, client, accounts) = setup_settlement!();
+        let payer = &accounts.user1;
+        let recipient = &accounts.user2;
+        let seller = &accounts.user3;
+        let collection = &accounts.arbiter;
+        let expiry = env.ledger().timestamp() + 10;
+        client.set_royalty_expiry(collection, &Some(expiry));
+
+        env.ledger().set_timestamp(expiry - 1);
+        let last_paying_quote = client.quote_sale(collection, &1_000_i128);
+        assert_eq!(last_paying_quote.royalty_bps, 500);
+        assert_eq!(last_paying_quote.royalty_amount, 50);
+        let last_paying_settlement =
+            client.settle_sale(collection, &token, payer, seller, &1_000_i128);
+        assert_eq!(last_paying_settlement.royalty_share, 50);
+        assert_eq!(last_paying_settlement.seller_net, 950);
+
+        StellarAssetClient::new(&env, &token).mint(payer, &1_000_i128);
+        env.ledger().set_timestamp(expiry);
+        let first_free_quote = client.quote_sale(collection, &1_000_i128);
+        assert_eq!(first_free_quote.royalty_bps, 0);
+        assert_eq!(first_free_quote.royalty_amount, 0);
+        assert_eq!(first_free_quote.seller_net, 1_000);
+        let first_free_settlement =
+            client.settle_sale(collection, &token, payer, seller, &1_000_i128);
+        assert_eq!(first_free_settlement.royalty_share, 0);
+        assert_eq!(first_free_settlement.seller_net, 1_000);
+
+        assert_eq!(token_client.balance(recipient), 50);
+        assert_eq!(token_client.balance(seller), 1_950);
+        let summary = client.get_settlement_summary(collection);
+        assert_eq!(summary.gross_volume, 2_000);
         assert_eq!(summary.royalties_paid, 50);
     }
 

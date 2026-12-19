@@ -14,6 +14,7 @@
 ///   no-double-count invariants.
 use super::*;
 
+use soroban_forge_test_utils::{MockTarget, MockTargetClient};
 use soroban_sdk::events::Event as _;
 use soroban_sdk::testutils::{Address as _, Events as _, Ledger as _};
 use soroban_sdk::token::{Client as TokenClient, StellarAssetClient};
@@ -401,6 +402,64 @@ fn test_redelegate_to_new_target() {
     assert_eq!(dao.get_voting_power(c), a_bal + c_bal);
 
     assert_eq!(dao.get_delegate(a), Some(c.clone()));
+}
+
+#[test]
+fn delegation_vote_revision_redelegation_and_execution_lifecycle() {
+    let (env, _token, token_client, contract_id, dao, accounts) = setup();
+    let [delegator, first_delegate, second_delegate, second_delegator, proposer] = &accounts;
+
+    dao.delegate(delegator, first_delegate);
+    dao.delegate(second_delegator, second_delegate);
+    let target_id = env.register(MockTarget, ());
+    let target = MockTargetClient::new(&env, &target_id);
+    let action = soroban_sdk::Bytes::from_slice(&env, b"lifecycle-action");
+    let proposal_id = dao.propose(
+        proposer,
+        &target_id,
+        &action,
+        &DURATION,
+        &SorobanVec::new(&env),
+        &None,
+    );
+
+    dao.vote(&proposal_id, first_delegate, &true);
+    let proposal = dao.get_proposal(&proposal_id);
+    assert_eq!(proposal.for_votes, 2_000);
+    assert_eq!(proposal.against_votes, 0);
+
+    dao.revise_vote(&proposal_id, first_delegate, &false);
+    let proposal = dao.get_proposal(&proposal_id);
+    assert_eq!(proposal.for_votes, 0);
+    assert_eq!(proposal.against_votes, 2_000);
+
+    dao.delegate(delegator, second_delegate);
+    let proposal = dao.get_proposal(&proposal_id);
+    assert_eq!(proposal.for_votes, 0);
+    assert_eq!(proposal.against_votes, 2_000);
+    assert_eq!(dao.get_delegate(delegator), Some(second_delegate.clone()));
+
+    dao.vote(&proposal_id, second_delegate, &true);
+    let proposal = dao.get_proposal(&proposal_id);
+    assert_eq!(proposal.for_votes, 3_000);
+    assert_eq!(proposal.against_votes, 2_000);
+
+    env.ledger().set_timestamp(START + DURATION);
+    dao.execute(&proposal_id);
+    assert_eq!(
+        dao.get_proposal(&proposal_id).state,
+        ProposalState::Succeeded
+    );
+    assert_eq!(target.count(), 0);
+    dao.execute(&proposal_id);
+
+    let executed = dao.get_proposal(&proposal_id);
+    assert_eq!(executed.state, ProposalState::Executed);
+    assert_eq!(executed.bond_state, BondState::Refunded);
+    assert_eq!(target.count(), 1);
+    assert_eq!(target.last_payload(), Some(action));
+    assert_eq!(token_client.balance(proposer), 1_000);
+    assert_eq!(token_client.balance(&contract_id), 0);
 }
 
 // ── proptest suite ───────────────────────────────────────────────────────────
