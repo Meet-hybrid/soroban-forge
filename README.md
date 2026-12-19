@@ -3,7 +3,7 @@
 [![License](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 [![CI](https://github.com/Meet-hybrid/soroban-forge/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/Meet-hybrid/soroban-forge/actions/workflows/ci.yml?query=branch%3Adevelop)
 [![Rust](https://img.shields.io/badge/Rust-1.96.0-orange)](rust-toolchain.toml)
-[![soroban-sdk](https://img.shields.io/badge/soroban--sdk-29.0.1-654FF0)](Cargo.toml)
+[![soroban-sdk](https://img.shields.io/badge/soroban--sdk-30.0.0-654FF0)](Cargo.toml)
 
 **Soroban Forge** is the payment layer for Stellar smart contracts: **escrow,
 vesting, subscriptions and royalty settlement** that move real SEP-41 tokens,
@@ -209,8 +209,8 @@ flowchart LR
 
     shared[shared-utils<br/>errors · types · storage patterns]
     testutils[test-utils<br/>Env harness · mock accounts]
-    sdk[soroban-sdk 29.0.1 / macros 27.0.6]
-    cli[cli<br/>build · lint · test · deploy · new · verify · invoke · events · inspect · doctor]
+    sdk[soroban-sdk 30.0.0 / macros 30.0.0]
+    cli[cli<br/>21 developer subcommands:<br/>build · lint · test · deploy · deploy-check · new · scaffold-validate<br/>verify · invoke · keys · profile · decode-failure · events · inspect<br/>doctor · validate-plan · compare · storage-diff · simulate · ttl-audit · royalties]
     ts[typescript-sdk]
     net[(Stellar network)]
 
@@ -280,13 +280,13 @@ run through `cargo test --workspace`.
 ### 1. Prerequisites
 
 The workspace pins **Rust 1.96.0** in `rust-toolchain.toml` (rustup installs it
-and the `wasm32v1-none` target on first use). soroban-sdk 29 contracts must be
-built to WASM with the **Stellar CLI v25.2.0 or newer**; plain
-`cargo build --target wasm32v1-none` is rejected.
+and the `wasm32v1-none` target on first use). soroban-sdk 30 contracts must be
+built to WASM with the **Stellar CLI v30.1.0 or newer** (the version pinned by
+CI); plain `cargo build --target wasm32v1-none` is rejected.
 
 ```bash
 cargo install --locked stellar-cli       # or see developers.stellar.org/docs/tools/cli
-stellar --version                        # 25.2.0 or newer
+stellar --version                        # 30.1.0 or newer
 ```
 
 ### 2. Clone and verify
@@ -322,6 +322,8 @@ cargo run -p soroban-forge-cli -- events --contract <CONTRACT_ID> --since <LEDGE
 
 # Validate a transaction plan offline (text or --json report)
 cargo run -p soroban-forge-cli -- validate-plan --plan crates/cli/fixtures/plans/valid-create-escrow.json --expected-network testnet
+# Same validation command via its alias, plan
+cargo run -p soroban-forge-cli -- plan crates/cli/fixtures/plans/valid-create-escrow.json --expected-network testnet --json
 # Stream events in JSONL format for machine processing
 cargo run -p soroban-forge-cli -- events --contract <CONTRACT_ID> --network testnet --jsonl
 # Compare two local WASM contract interfaces
@@ -332,11 +334,31 @@ cargo run -p soroban-forge-cli -- storage-diff --source old.wasm --target new.wa
 cargo run -p soroban-forge-cli -- events --contract <CONTRACT_ID> --network testnet --stream --topic Transfer
 # Emit one decoded event object per line for machine processing
 cargo run -p soroban-forge-cli -- events --contract <CONTRACT_ID> --network testnet --format jsonl
+
+# Check deployed contracts from a deployment manifest (alias: smoke)
+cargo run -p soroban-forge-cli -- deploy-check --manifest artifacts/testnet-deployment-manifest.json --json
+# Generate or inspect Stellar keys
+cargo run -p soroban-forge-cli -- keys generate --json
+cargo run -p soroban-forge-cli -- keys inspect GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF
+# Profile simulated resource usage against budgets
+cargo run -p soroban-forge-cli -- profile --contract <CONTRACT_ID> --function balance --network testnet --json
+# Simulate a contract invocation without submitting a transaction
+cargo run -p soroban-forge-cli -- simulate --contract <CONTRACT_ID> --function balance --network testnet --json
+# Audit contract storage TTL and optionally write an extend-TTL plan
+cargo run -p soroban-forge-cli -- ttl-audit --contract <CONTRACT_ID> --network testnet --threshold 50000 --format json
+# Quote the payout breakdown for a marketplace-royalties sale
+cargo run -p soroban-forge-cli -- royalties quote --collection <CONTRACT_ID> --amount 1000000 --network testnet
 ```
 
-Commands: `build`, `lint`, `test`, `deploy`, `new`, `scaffold-validate`,
-`verify`, `invoke`, `decode-failure`, `events`, `inspect`, `compare`,
-`storage-diff` and `doctor`. Run any of them with `--help` for options.
+Commands: `build`, `lint`, `test`, `deploy`, `deploy-check` (alias: `smoke`),
+`new`, `scaffold-validate`, `verify`, `invoke`, `keys`, `profile`,
+`decode-failure`, `events`, `inspect`, `doctor`, `validate-plan` (alias: `plan`),
+`compare`, `storage-diff`, `simulate`, `ttl-audit` and `royalties`. Run any
+of them with `--help` for options. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)
+for `validate-plan`/`plan` validation and network profiles,
+[docs/cli/ttl-audit.md](docs/cli/ttl-audit.md) for `ttl-audit`, and
+[docs/tutorials/deploying-to-testnet.md](docs/tutorials/deploying-to-testnet.md)
+for `deploy-check`/`smoke` manifests.
 
 ### 5. Deploy to testnet
 

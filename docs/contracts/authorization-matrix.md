@@ -236,6 +236,7 @@ The proposal bond is the only token custody in this contract.
 | `get_proposal_status` | none | `NotFound`; `DeadlineReached` on lazy status evaluation |
 | `get_proposal_count` | none | No errors |
 | `get_proposals` | none | `InvalidInput` for zero limit; `ArithmeticOverflow`; `NotFound` |
+| `get_proposals_batch` | none | Ordered list of `ProposalLookupResult` (`Found` / `Missing`) for up to 50 proposal IDs; `InvalidInput` if exceeded |
 | `has_voted` | none | `NotFound`; `NotInitialized` |
 | `get_vote_receipt` | none | `NotFound` for an unknown proposal; no-vote receipt otherwise |
 | `get_vote_snapshot` | none | Snapshot ledger, timestamp and weight; zero weight for a non-voter; `NotFound` for an unknown proposal |
@@ -332,13 +333,17 @@ settlement. One payer signature covers every nested token transfer in a batch.
 
 | Entrypoint | Auth | Notes / failures |
 | --- | --- | --- |
+| `validate_royalty_splits` | none | Returns the `InvalidInput` that `set_royalty_splits` would for the same split and cap; writes nothing |
 | `get_max_royalty_cap` | none | Returns 10,000 bps when no cap is configured |
+| `get_collection_config` | none | `NotFound` for an unknown collection; full snapshot of royalty, splits, tiers, max cap, and pending rotations |
+| `get_recipient_earnings` | none | Lifetime royalties paid to the recipient in the given token; zero before any payout |
 | `get_royalty` | none | `NotFound` for an unknown collection; legacy view of a split |
 | `get_royalty_splits` | none | `NotFound` for an unknown collection |
 | `get_royalty_tiers` | none | Configured price-bracket tiers; empty when none are set |
 | `get_pending_rotation` | none | Proposed new recipient, or `None` when no rotation is pending |
 | `get_settlement_summary` | none | `NotFound` until the first successful settlement |
 | `quote_sale` | none | `NotFound`; `InvalidInput` (non-positive amount); `ArithmeticOverflow` |
+| `quote_sales` | none | `NotFound`; `InvalidInput` (empty or oversized batch, non-positive amount); `ArithmeticOverflow` — the same errors as `settle_sales`, without moving tokens or writing storage |
 | `preview_settlement` | none | `NotFound`; `InvalidInput` (non-positive amount) |
 
 ## Token transfer authority summary

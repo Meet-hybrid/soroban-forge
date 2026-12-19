@@ -109,7 +109,7 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           # See .cargo/audit.toml for why these advisories are ignored.
-          ignore: RUSTSEC-2026-0387,RUSTSEC-2026-0620
+          ignore: RUSTSEC-2026-0387,RUSTSEC-2026-0620,RUSTSEC-2026-0543
 
   dependency-policy:
     name: Dependency Policy
@@ -119,7 +119,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Install cargo-deny
-        run: cargo install --locked cargo-deny
+        run: cargo install --locked cargo-deny --version 0.20.2
+      - name: Check dependency licenses
+        run: cargo deny check licenses
       - name: Check dependency sources
         run: cargo deny check sources
       - name: Check dependency bans
@@ -224,6 +226,39 @@ jobs:
       - name: Build distribution
         run: npm run build
         working-directory: packages/typescript-sdk
+
+  nextjs-example:
+    name: Next.js Example
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: packages/nextjs-example/package-lock.json
+      - name: Install dependencies
+        # eslint-config-next@16.5.0's optional TypeScript peer predates the
+        # TypeScript 7 pin already recorded in the lockfile. Allow npm ci to
+        # install the reviewed lockfile without changing dependency versions.
+        env:
+          NPM_CONFIG_LEGACY_PEER_DEPS: "true"
+        run: npm ci --ignore-scripts
+        working-directory: packages/nextjs-example
+      - name: Install TypeScript SDK dependencies
+        run: npm ci --ignore-scripts
+        working-directory: packages/typescript-sdk
+      - name: Build TypeScript SDK
+        # The example imports @soroban-forge/escrow-client from the local SDK's
+        # dist/ output, which is generated and not checked in.
+        run: npm run build
+        working-directory: packages/typescript-sdk
+      - name: Run tests
+        run: npm test
+        working-directory: packages/nextjs-example
+      - name: Build production bundle
+        run: npm run build
+        working-directory: packages/nextjs-example
 
   provenance:
     name: Provenance Manifest

@@ -5,11 +5,15 @@ secondary sales — distributed by `distribute` (real SEP-41 royalty payout)
 and settled atomically in real SEP-41 tokens by `settle_sale` (one sale) or
 `settle_sales` (a capped, all-or-nothing batch).
 
+Integrating a marketplace? See the
+[Integration Guide](./marketplace-royalties-integration.md).
+
 ## Interface
 
 ```rust
 fn set_royalty(collection, recipient, bps) -> Result<(), ForgeError>
 fn set_royalty_splits(collection, recipients: Vec<RoyaltyShare>) -> Result<(), ForgeError>
+fn validate_royalty_splits(collection, recipients: Vec<RoyaltyShare>) -> Result<(), ForgeError> // dry run, writes nothing
 fn set_max_royalty_cap(collection, max_bps) -> Result<(), ForgeError>
 fn get_max_royalty_cap(collection) -> u32
 fn set_royalty_tiers(collection, tiers: Vec<(i128, u32)>) -> Result<(), ForgeError>
@@ -20,10 +24,13 @@ fn enable_royalty(collection) -> Result<(), ForgeError>
 fn distribute(collection, token, payer, seller, amount) -> Result<i128, ForgeError>
 fn settle_sale(collection, token, payer, seller, amount) -> Result<Settlement, ForgeError>
 fn settle_sales(collection, token, payer, sales: Vec<(seller, amount)>) -> Result<Vec<Settlement>, ForgeError>
+fn get_collection_config(collection) -> Result<CollectionConfig, ForgeError>
 fn get_royalty(collection) -> Result<Royalty, ForgeError>
 fn get_royalty_splits(collection) -> Result<Vec<RoyaltyShare>, ForgeError>
 fn get_settlement_summary(collection) -> Result<SettlementSummary, ForgeError>
+fn get_recipient_earnings(recipient, token) -> i128
 fn quote_sale(collection, amount) -> Result<SaleQuote, ForgeError>
+fn quote_sales(collection, sales: Vec<(seller, amount)>) -> Result<BatchQuote, ForgeError>
 fn preview_settlement(collection, amount) -> Result<SettlementPreview, ForgeError>
 fn touch_ttl(collection) -> Result<(), ForgeError>
 
@@ -101,6 +108,23 @@ returned numbers are the settlement's own, floor rounding included, and
 `royalty_amount + seller_net == gross` exactly. A `Disabled` configuration
 quotes at zero bps, matching `settle_sale`'s settle-in-full behavior. The
 quote never mutates storage, requires no authorization, and emits no events.
+
+### Batch quotes
+
+`quote_sales(collection, sales)` is the read-only counterpart of
+`settle_sales`: it takes the same `sales` argument (up to `MAX_SETTLE_SALES`
+(20) `(seller, amount)` pairs) and returns a `BatchQuote { quotes, gross_total,
+royalty_total, seller_total }` — one `SaleQuote` per sale in order, plus the
+batch totals, with `royalty_total + seller_total == gross_total` exactly. It
+runs the same `validate_batch` and `plan_batch` code as `settle_sales`, so it
+fails with the same errors (`NotFound` for an unregistered collection,
+`InvalidInput` for an empty or oversized batch or a non-positive amount,
+`ArithmeticOverflow` from the split math or the aggregate check against the
+stored summary) and returns exactly what the settlement pays, floor rounding
+included. It never moves tokens, writes storage, requires authorization,
+emits events, or extends a TTL. The seller addresses do not affect the
+quote; they are accepted so a marketplace can pass the same `sales` array to
+`quote_sales` and then to `settle_sales`.
 
 ### Batch settlement
 
@@ -223,6 +247,13 @@ persistent storage TTL on every write to a 30-day horizon.
 A permissionless public keeper entrypoint `touch_ttl(collection)` allows
 anyone to bump persistent storage TTL for a collection's `Royalty` and
 `Summary` records.
+
+`distribute`, `settle_sale`, and `settle_sales` also extend the `MaxCap` and
+`Tiers` entries when they are stored, so a collection that keeps settling
+sales keeps its whole configuration alive. A `PendingRotation` is the one
+exception: it is written once, by `propose_recipient_rotation`, and stays
+valid for 30 days from that proposal. Settlement and `touch_ttl` do not
+extend it, and proposing the rotation again renews it.
 
 ## Events
 
@@ -358,13 +389,22 @@ entrypoints.
 
 ## Storage & TTL Maintenance
 
-Persistent storage: `Royalty` configuration records (`DataKey::Royalty(Address)`), multi-recipient splits (`DataKey::Splits(Address)`), collection max-rate caps (`DataKey::MaxCap(Address)`), price-bracket royalty tiers (`DataKey::Tiers(Address)`), and `SettlementSummary` records (`DataKey::Summary(Address)`).
+Persistent storage: `Royalty` configuration records (`DataKey::Royalty(Address)`), multi-recipient splits (`DataKey::Splits(Address)`), collection max-rate caps (`DataKey::MaxCap(Address)`), price-bracket royalty tiers (`DataKey::Tiers(Address)`), `SettlementSummary` records (`DataKey::Summary(Address)`), and per-recipient lifetime earnings (`DataKey::Earnings(recipient, token)`).
+
+`get_collection_config(collection)` returns the full configuration snapshot
+(`royalty`, `splits`, `tiers`, `max_royalty_cap`, and `pending_rotations`) in
+one read-only result without extending storage TTL. `get_recipient_earnings(recipient, token)`
+returns the running lifetime royalties paid to a recipient in that token
+across `distribute`, `settle_sale`, and `settle_sales`, or zero before any
+payout; totals live under their own `DataKey::Earnings` key and never decrease.
 
 `set_royalty`, `set_royalty_splits`, `set_max_royalty_cap`, `set_royalty_tiers`, `distribute`, `settle_sale`, and `settle_sales` extend
 persistent storage TTL on every write to a 30-day horizon
 (`30 * DAY_IN_LEDGERS = 518,400` ledgers).
 
 A permissionless public keeper entrypoint `touch_ttl(collection)` allows anyone to bump persistent storage TTL for a collection's `Royalty`, `Splits`, `MaxCap`, `Tiers`, and `Summary` records. If no royalty configuration exists for `collection`, `touch_ttl` returns `ForgeError::NotFound`.
+
+`distribute`, `settle_sale`, and `settle_sales` also extend the `MaxCap` and `Tiers` entries when they are stored, so a collection that keeps settling sales keeps its whole configuration alive. A pending recipient rotation (`DataKey::PendingRotation(Address, Address)`) is the one exception: it is written once, by `propose_recipient_rotation`, and stays valid for 30 days from that proposal. Settlement and `touch_ttl` do not extend it, and proposing the rotation again renews it.
 
 ## Events
 
