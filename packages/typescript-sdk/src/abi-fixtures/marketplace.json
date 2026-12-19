@@ -99,6 +99,13 @@
       ]
     },
     {
+      "name": "get_max_royalty_recipients",
+      "inputs": [],
+      "outputs": [
+        "u32"
+      ]
+    },
+    {
       "name": "get_pending_rotation",
       "inputs": [
         {
@@ -176,6 +183,18 @@
       ],
       "outputs": [
         "result<udt:SettlementSummary,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "get_settlement_tokens",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "vec<address>"
       ]
     },
     {
@@ -308,6 +327,22 @@
         {
           "name": "tiers",
           "type": "vec<tuple<i128,u32>>"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "set_settlement_tokens",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "tokens",
+          "type": "vec<address>"
         }
       ],
       "outputs": [
