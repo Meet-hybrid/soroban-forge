@@ -75,6 +75,18 @@
       ]
     },
     {
+      "name": "get_collection_config",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<udt:CollectionConfig,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "get_max_royalty_cap",
       "inputs": [
         {
@@ -100,6 +112,22 @@
       ],
       "outputs": [
         "option<address>"
+      ]
+    },
+    {
+      "name": "get_recipient_earnings",
+      "inputs": [
+        {
+          "name": "recipient",
+          "type": "address"
+        },
+        {
+          "name": "token",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "i128"
       ]
     },
     {
@@ -200,6 +228,22 @@
       ],
       "outputs": [
         "result<udt:SaleQuote,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "quote_sales",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "sales",
+          "type": "vec<tuple<address,i128>>"
+        }
+      ],
+      "outputs": [
+        "result<udt:BatchQuote,udt:ForgeError>"
       ]
     },
     {
@@ -333,6 +377,22 @@
       "outputs": [
         "result<void,udt:ForgeError>"
       ]
+    },
+    {
+      "name": "validate_royalty_splits",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "recipients",
+          "type": "vec<udt:RoyaltyShare>"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
     }
   ],
   "events": [
@@ -448,6 +508,54 @@
     }
   ],
   "types": [
+    {
+      "kind": "struct",
+      "name": "BatchQuote",
+      "fields": [
+        {
+          "name": "gross_total",
+          "type": "i128"
+        },
+        {
+          "name": "quotes",
+          "type": "vec<udt:SaleQuote>"
+        },
+        {
+          "name": "royalty_total",
+          "type": "i128"
+        },
+        {
+          "name": "seller_total",
+          "type": "i128"
+        }
+      ]
+    },
+    {
+      "kind": "struct",
+      "name": "CollectionConfig",
+      "fields": [
+        {
+          "name": "max_royalty_cap",
+          "type": "u32"
+        },
+        {
+          "name": "pending_rotations",
+          "type": "vec<tuple<address,address>>"
+        },
+        {
+          "name": "royalty",
+          "type": "udt:Royalty"
+        },
+        {
+          "name": "splits",
+          "type": "vec<udt:RoyaltyShare>"
+        },
+        {
+          "name": "tiers",
+          "type": "vec<tuple<i128,u32>>"
+        }
+      ]
+    },
     {
       "kind": "error-enum",
       "name": "ForgeError",

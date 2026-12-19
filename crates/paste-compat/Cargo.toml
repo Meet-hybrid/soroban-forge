@@ -1,0 +1,13 @@
+[package]
+name = "paste"
+version = "1.0.15"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Compatibility shim that re-exports pastey for the unmaintained paste crate"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+pastey = "=0.2.3"

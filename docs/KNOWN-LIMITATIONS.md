@@ -4,8 +4,8 @@ This document states, without marketing, what the Soroban Forge contracts
 **do not do** today. Everything here is a deliberate, tracked scoping
 decision — not an oversight.
 
-**Last verified against:** the current workspace pins (`soroban-sdk 28.0.0`,
-`soroban-sdk-macros 27.0.6`, workspace v0.2.0).
+**Last verified against:** the current workspace pins (`soroban-sdk 30.0.0`,
+`soroban-sdk-macros 30.0.0`, workspace v0.2.1).
 
 ---
 
@@ -193,8 +193,7 @@ contributions have landed yet.
 
 ## Out of scope for the flagship phase (deliberate)
 
-- Plan management, multi-recipient royalties
-- Weighted voting, plan management, multi-recipient royalties
+- Plan management
 - Formal verification, external audit (planned before any mainnet use)
 
 ## Subscription record compatibility
