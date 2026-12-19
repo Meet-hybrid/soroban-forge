@@ -24,6 +24,7 @@ fn cancel_proposal(proposal_id, proposer) -> Result<(), ForgeError>
 fn get_proposal(proposal_id) -> Result<Proposal, ForgeError>
 fn get_proposal_count() -> u64
 fn get_proposals(offset, limit) -> Result<Vec<Proposal>, ForgeError>
+fn proposals_for_voter(voter, cursor, limit) -> VoterProposalsPage
 fn has_voted(proposal_id, voter) -> Result<bool, ForgeError>
 fn get_vote_receipt(proposal_id, voter) -> Result<VoteReceipt, ForgeError>
 fn get_vote_revision_count(proposal_id, voter) -> Result<u32, ForgeError>
@@ -178,6 +179,20 @@ const receipt = await client.get_vote_receipt({
 });
 console.log(receipt.result?.has_voted, receipt.result?.support, receipt.result?.weight);
 ```
+
+## Voter proposal history
+
+`proposals_for_voter(voter, cursor, limit)` returns proposal ids in the order
+in which the voter first cast a vote, starting at the oldest vote. The
+per-voter persistent index is appended only on a successful first vote;
+revisions preserve the existing position. Start with `cursor = 0` and use
+the returned `next_cursor` to continue until it is absent. The page includes
+`ids` and `total`, and requested limits are capped at 100. An unknown voter,
+zero limit or cursor past the history returns an empty page. The query
+requires no authorization and makes no storage writes.
+
+The index records first votes cast after the feature is installed. Earlier
+votes remain accessible as before through `has_voted` and `get_vote_receipt`.
 
 ## Proposer cooldown and active proposal limit
 
