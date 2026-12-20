@@ -16,6 +16,7 @@ Soroban smart contracts and developer tooling for the Stellar ecosystem.
 - [Authorization Matrix](contracts/authorization-matrix.md)
 - [Tutorials](tutorials/getting-started.md)
 - [Mainnet Deployment Verification](mainnet-deployment-verification.md)
+- [TypeScript client examples](sdk/examples/README.md)
 
 ## Project status
 

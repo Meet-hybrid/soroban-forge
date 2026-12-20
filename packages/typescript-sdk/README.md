@@ -279,6 +279,10 @@ Requirements:
 The script exits with code `0` on success and non-zero on failure, making it
 suitable as a post-deployment smoke check in a manual release workflow.
 
+## Examples
+
+[Worked examples for all six clients](../../docs/sdk/examples/README.md).
+
 ## Provenance
 
 This package replaces the v0.1.0 console-log placeholder SDK. The contract
