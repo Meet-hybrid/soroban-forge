@@ -86,4 +86,5 @@ The shared error enum [`ForgeError`](./errors.md) standardizes failure modes acr
 - [DAO Governance Reference](./dao-governance.md)
 - [Subscription Payments Reference](./subscription-payments.md)
 - [Marketplace Royalties Reference](./marketplace-royalties.md)
+- [Marketplace Royalties Integration Guide](./marketplace-royalties-integration.md)
 - [Shared Error Catalog](./errors.md)
