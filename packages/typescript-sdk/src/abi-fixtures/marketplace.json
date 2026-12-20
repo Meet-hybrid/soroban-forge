@@ -469,6 +469,24 @@
       ]
     },
     {
+      "name": "RoyaltySplitsConfigured",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "recipients",
+          "type": "vec<udt:RoyaltyShare>"
+        },
+        {
+          "name": "total_bps",
+          "type": "u32"
+        }
+      ]
+    },
+    {
       "name": "SaleSettled",
       "dataFormat": "scSpecEventDataFormatMap",
       "params": [

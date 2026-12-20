@@ -426,3 +426,58 @@ fn provider_cancellation_extends_the_subscription_ttl() {
 
     assert_eq!(entry_ttl(&env, &contract_id, &key), BUMP_AMOUNT);
 }
+
+#[test]
+fn recover_surplus_returns_only_above_next_period_while_active() {
+    let (env, token, subscriber, _provider, contract_id, id) = setup();
+    let client = SorobanForgeSubscriptionPaymentsClient::new(&env, &contract_id);
+    let token_client = TokenClient::new(&env, &token);
+    client.deposit(&id, &(AMOUNT * 3));
+    assert_eq!(client.recoverable_surplus(&id), AMOUNT * 2);
+    let before = token_client.balance(&subscriber);
+    assert_eq!(client.recover_surplus(&id), AMOUNT * 2);
+    assert_eq!(token_client.balance(&subscriber), before + AMOUNT * 2);
+    assert_eq!(client.get_subscription(&id).prepaid_balance, Some(AMOUNT));
+    // Nothing above the reserve remains.
+    assert_eq!(client.recoverable_surplus(&id), 0);
+    assert_eq!(
+        client.try_recover_surplus(&id).unwrap_err().unwrap(),
+        ForgeError::InsufficientFunds
+    );
+}
+
+#[test]
+fn recover_surplus_after_failed_charge_returns_whole_remainder() {
+    let (env, token, subscriber, _provider, contract_id, id) = setup();
+    let client = SorobanForgeSubscriptionPaymentsClient::new(&env, &contract_id);
+    let token_client = TokenClient::new(&env, &token);
+    // Less than one period: the due charge fails and goes PastDue.
+    client.deposit(&id, &(AMOUNT - 1));
+    env.ledger().set_timestamp(START + PERIOD);
+    assert_eq!(client.charge(&id), 0);
+    let sub = client.get_subscription(&id);
+    assert_eq!(sub.status, SubscriptionStatus::PastDue);
+    assert_eq!(sub.prepaid_balance, Some(AMOUNT - 1));
+    // Admin-free recovery of the full remainder, no cancellation needed.
+    assert_eq!(client.recoverable_surplus(&id), AMOUNT - 1);
+    let before = token_client.balance(&subscriber);
+    assert_eq!(client.recover_surplus(&id), AMOUNT - 1);
+    assert_eq!(token_client.balance(&subscriber), before + AMOUNT - 1);
+    assert_eq!(client.get_subscription(&id).prepaid_balance, Some(0));
+    assert_eq!(token_client.balance(&contract_id), 0);
+}
+
+#[test]
+fn recover_surplus_pull_mode_and_missing_subscription() {
+    let (_env, _token, _subscriber, _provider, contract_id, id) = setup();
+    let client = SorobanForgeSubscriptionPaymentsClient::new(&_env, &contract_id);
+    assert_eq!(client.recoverable_surplus(&id), 0);
+    assert_eq!(
+        client.try_recover_surplus(&id).unwrap_err().unwrap(),
+        ForgeError::InsufficientFunds
+    );
+    assert_eq!(
+        client.try_recoverable_surplus(&999).unwrap_err().unwrap(),
+        ForgeError::NotFound
+    );
+}

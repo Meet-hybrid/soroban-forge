@@ -25,16 +25,18 @@ const client = new Client({
   contractId: "…", // the deployed contract id
 });
 
-// Every contract method is available, typed, with `try*` variants:
-const id = await client.create_schedule({
-  beneficiary, token, total_amount, cliff, duration,
-});
-await client.claim({ schedule_id: id.result });
+// Reads are simulated. Writes also need `publicKey` and `signTransaction`
+// in the client options, and are submitted with `signAndSend()`.
+const { result } = await client.claimable({ schedule_id: 1n });
 ```
 
 Signers/wallets are supplied per call via `MethodOptions` (`sign`, `simulate`,
 etc.) — see the
 [stellar-sdk contract client docs](https://stellar.github.io/js-stellar-sdk/).
+
+## Examples
+
+[Worked example (read, write, errors, retry)](../../docs/sdk/examples/vesting.md).
 
 ## Provenance
 

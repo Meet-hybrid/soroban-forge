@@ -467,6 +467,12 @@ export interface Client {
   preview_catchup: ({subscription_id, max_periods}: {subscription_id: u64, max_periods: u32}, options?: MethodOptions) => Promise<AssembledTransaction<Result<CatchupPreview>>>
 
   /**
+   * Construct and simulate a recover_surplus transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * Recover surplus prepaid custody; subscriber-only, no admin (#968).
+   */
+  recover_surplus: ({subscription_id}: {subscription_id: u64}, options?: MethodOptions) => Promise<AssembledTransaction<Result<i128>>>
+
+  /**
    * Construct and simulate a revoke_provider transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
    * Withdraw `subscriber`'s explicit authorization of `provider` (see the
    * module docs on provider opt-in).
@@ -546,6 +552,12 @@ export interface Client {
    * Remaining carried units after recorded usage, before base allocation.
    */
   rollover_remaining: ({id, metric}: {id: u64, metric: string}, options?: MethodOptions) => Promise<AssembledTransaction<Result<u64>>>
+
+  /**
+   * Construct and simulate a recoverable_surplus transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * Read-only view of the recoverable surplus (#968).
+   */
+  recoverable_surplus: ({subscription_id}: {subscription_id: u64}, options?: MethodOptions) => Promise<AssembledTransaction<Result<i128>>>
 
   /**
    * Construct and simulate a configure_auto_topup transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
@@ -676,6 +688,8 @@ export class Client extends ContractClient {
         "AAAAAAAAAEZTdWJzY3JpYmVyIGNvbnNlbnQgaXMgYm91bmQgdG8gdGhpcyBzdWJzY3JpcHRpb24gYW5kIHByb3Bvc2VkIGFkZHJlc3MuAAAAAAAQcHJvcG9zZV9wcm92aWRlcgAAAAIAAAAAAAAAAmlkAAAAAAAGAAAAAAAAAAhwcm92aWRlcgAAABMAAAABAAAD6QAAAAIAAAfQAAAACkZvcmdlRXJyb3IAAA==",
         "AAAAAAAAAEFUaGUgYW1vdW50IHRoZSBvcGVuIHBlcmlvZCB3b3VsZCBiaWxsIHJpZ2h0IG5vdyAocmVhZC1vbmx5IHZpZXcpLgAAAAAAAAxxdW90ZV9wZXJpb2QAAAABAAAAAAAAAA9zdWJzY3JpcHRpb25faWQAAAAABgAAAAEAAAPpAAAACwAAB9AAAAAKRm9yZ2VFcnJvcgAA",
         "AAAAAAAAALZSZWNvcmQgYHVuaXRzYCBvZiBgbWV0cmljYCBjb25zdW1lZCBpbiB0aGUgc3Vic2NyaXB0aW9uJ3Mgb3BlbiBwZXJpb2QuCgpSZXF1aXJlcyB0aGUgcHJvdmlkZXIuIFNlZSB0aGUgbW9kdWxlIGRvY3Mgb24gbWV0ZXJlZCB1c2FnZSBmb3IgdGhlCnBlcmlvZC1ib3VuZGFyeSwgY2FwLCBhbmQgcmV0cnkgc2VtYW50aWNzLgAAAAAADHJlY29yZF91c2FnZQAAAAMAAAAAAAAAD3N1YnNjcmlwdGlvbl9pZAAAAAAGAAAAAAAAAAZtZXRyaWMAAAAAABEAAAAAAAAABXVuaXRzAAAAAAAABgAAAAEAAAPpAAAAAgAAB9AAAAAKRm9yZ2VFcnJvcgAA",
+        "AAAAAAAAAEJSZWNvdmVyIHN1cnBsdXMgcHJlcGFpZCBjdXN0b2R5OyBzdWJzY3JpYmVyLW9ubHksIG5vIGFkbWluICgjOTY4KS4AAAAAAA9yZWNvdmVyX3N1cnBsdXMAAAAAAQAAAAAAAAAPc3Vic2NyaXB0aW9uX2lkAAAAAAYAAAABAAAD6QAAAAsAAAfQAAAACkZvcmdlRXJyb3IAAA==",
+        "AAAAAAAAADFSZWFkLW9ubHkgdmlldyBvZiB0aGUgcmVjb3ZlcmFibGUgc3VycGx1cyAoIzk2OCkuAAAAAAAAE3JlY292ZXJhYmxlX3N1cnBsdXMAAAAAAQAAAAAAAAAPc3Vic2NyaXB0aW9uX2lkAAAAAAYAAAABAAAD6QAAAAsAAAfQAAAACkZvcmdlRXJyb3IAAA==",
         "AAAAAAAAALNSZXN1bWUgYSBwYXVzZWQgc3Vic2NyaXB0aW9uLCBhZHZhbmNpbmcgdGhlIG5leHQgZHVlIGRhdGUgYnkgdGhlCmVsYXBzZWQgcGF1c2VkIGR1cmF0aW9uIHNvIHRoYXQgcGF1c2VkIHBlcmlvZHMgYXJlIG5vdCBiaWxsZWQuCgpSZXF1aXJlcyB0aGUgc3Vic2NyaWJlci4gT25seSB2YWxpZCB3aGVuIGBQYXVzZWRgLgAAAAAGcmVzdW1lAAAAAAABAAAAAAAAAA9zdWJzY3JpcHRpb25faWQAAAAABgAAAAEAAAPpAAAAAgAAB9AAAAAKRm9yZ2VFcnJvcgAA",
         "AAAAAAAAAN5XaXRoZHJhdyBgc3Vic2NyaWJlcmAncyBleHBsaWNpdCBhdXRob3JpemF0aW9uIG9mIGBwcm92aWRlcmAgKHNlZSB0aGUKbW9kdWxlIGRvY3Mgb24gcHJvdmlkZXIgb3B0LWluKS4KClJlcXVpcmVzIHRoZSBzdWJzY3JpYmVyLiBJZGVtcG90ZW50OiByZXZva2luZyBhIHByb3ZpZGVyIHRoYXQgaXMgbm90CmF1dGhvcml6ZWQgc3VjY2VlZHMgYW5kIGxlYXZlcyB0aGUgb3B0LWluIGFic2VudC4AAAAAAA9yZXZva2VfcHJvdmlkZXIAAAAAAgAAAAAAAAAKc3Vic2NyaWJlcgAAAAAAEwAAAAAAAAAIcHJvdmlkZXIAAAATAAAAAQAAA+kAAAACAAAH0AAAAApGb3JnZUVycm9yAAA=",
         "AAAAAAAAAEVSZW1haW5pbmcgY2FycmllZCB1bml0cyBhZnRlciByZWNvcmRlZCB1c2FnZSwgYmVmb3JlIGJhc2UgYWxsb2NhdGlvbi4AAAAAAAAScm9sbG92ZXJfcmVtYWluaW5nAAAAAAACAAAAAAAAAAJpZAAAAAAABgAAAAAAAAAGbWV0cmljAAAAAAARAAAAAQAAA+kAAAAGAAAH0AAAAApGb3JnZUVycm9yAAA=",
@@ -723,6 +737,7 @@ export class Client extends ContractClient {
         grace_deadline: this.txFromJSON<Result<Option<u64>>>,
         accept_provider: this.txFromJSON<Result<void>>,
         preview_catchup: this.txFromJSON<Result<CatchupPreview>>,
+        recover_surplus: this.txFromJSON<Result<i128>>,
         revoke_provider: this.txFromJSON<Result<void>>,
         get_subscription: this.txFromJSON<Result<Subscription>>,
         pending_provider: this.txFromJSON<Result<Option<string>>>,
@@ -734,6 +749,7 @@ export class Client extends ContractClient {
         cancel_by_provider: this.txFromJSON<Result<void>>,
         disable_auto_topup: this.txFromJSON<Result<void>>,
         rollover_remaining: this.txFromJSON<Result<u64>>,
+        recoverable_surplus: this.txFromJSON<Result<i128>>,
         configure_auto_topup: this.txFromJSON<Result<void>>,
         subscribe_with_trial: this.txFromJSON<Result<u64>>,
         cancel_provider_change: this.txFromJSON<Result<void>>,

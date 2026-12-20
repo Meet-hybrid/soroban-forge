@@ -20,6 +20,7 @@
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "test": "tsc && tsc --project tsconfig.test.json && node --test dist-test/tests/*.test.js",
+    "test:coverage": "tsc && tsc --project tsconfig.test.json && node --test --experimental-test-coverage dist-test/tests/*.test.js",
     "verify:testnet": "npm run build && tsc --project tsconfig.scripts.json && node dist-scripts/verify-testnet.js"
   },
   "dependencies": {

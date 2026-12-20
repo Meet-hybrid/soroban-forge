@@ -665,6 +665,7 @@ impl MarketplaceRoyalties {
         clear_pending_rotations_for_collection(&env, &royalty.collection, &recipients);
 
         events::royalty_configured(&env, &royalty);
+        events::royalty_splits_configured(&env, &royalty.collection, &recipients, total);
         Ok(())
     }
 
@@ -1971,6 +1972,14 @@ mod events {
     }
 
     #[contractevent]
+    pub struct RoyaltySplitsConfigured {
+        #[topic]
+        pub collection: Address,
+        pub recipients: soroban_sdk::Vec<RoyaltyShare>,
+        pub total_bps: u32,
+    }
+
+    #[contractevent]
     pub struct SaleSettled {
         #[topic]
         pub collection: Address,
@@ -2012,6 +2021,20 @@ mod events {
             collection: royalty.collection.clone(),
             recipient: royalty.recipient.clone(),
             bps: royalty.bps,
+        }
+        .publish(env);
+    }
+
+    pub fn royalty_splits_configured(
+        env: &Env,
+        collection: &Address,
+        recipients: &soroban_sdk::Vec<RoyaltyShare>,
+        total_bps: u32,
+    ) {
+        RoyaltySplitsConfigured {
+            collection: collection.clone(),
+            recipients: recipients.clone(),
+            total_bps,
         }
         .publish(env);
     }
@@ -4500,6 +4523,122 @@ mod tests {
             .unwrap();
         assert_eq!(err, ForgeError::TokenTransferFailed);
         assert_eq!(client.get_recipient_earnings(recipient, &token), 0);
+        assert_eq!(
+            client.try_get_settlement_summary(collection),
+            Err(Ok(ForgeError::NotFound))
+        );
+    }
+
+    #[test]
+    fn set_royalty_splits_emits_splits_configured_and_conserves_dust() {
+        let (env, token, tc, contract_id, client, accounts) = setup_settlement!();
+        let collection = &accounts.arbiter;
+        let payer = &accounts.user1;
+        let seller = &accounts.user3;
+        let r1 = &accounts.user2;
+        let r2 = Address::generate(&env);
+        let r3 = Address::generate(&env);
+
+        let splits = soroban_sdk::vec![
+            &env,
+            RoyaltyShare {
+                recipient: r1.clone(),
+                bps: 333,
+            },
+            RoyaltyShare {
+                recipient: r2.clone(),
+                bps: 333,
+            },
+            RoyaltyShare {
+                recipient: r3.clone(),
+                bps: 334,
+            },
+        ];
+        client.set_royalty_splits(collection, &splits);
+
+        let all_events = env.events().all();
+        let cfg_events = all_events.filter_by_contract(&contract_id);
+        assert_eq!(cfg_events.events().len(), 2);
+
+        // 101 * 333 / 10_000 = 3; 101 * 333 / 10_000 = 3; 101 * 334 / 10_000 = 3.
+        // Total royalties = 9, seller receives 92 (including dust).
+        let amount = 101_i128;
+        let quote = client.quote_sale(collection, &amount);
+        assert_eq!(quote.royalty_bps, 1_000);
+        assert_eq!(quote.royalty_amount, 9);
+        assert_eq!(quote.seller_net, 92);
+
+        let settled = client.settle_sale(collection, &token, payer, seller, &amount);
+        assert_eq!(settled.royalty_share, quote.royalty_amount);
+        assert_eq!(settled.seller_net, quote.seller_net);
+        assert_eq!(settled.royalty_share + settled.seller_net, amount);
+        assert_eq!(tc.balance(r1), 3);
+        assert_eq!(tc.balance(&r2), 3);
+        assert_eq!(tc.balance(&r3), 3);
+        assert_eq!(tc.balance(seller), 92);
+        assert_eq!(tc.balance(payer), 1_000 - amount);
+
+        // Verify batch quote parity and conservation across multiple sales.
+        let batch =
+            soroban_sdk::vec![&env, (seller.clone(), 101_i128), (seller.clone(), 202_i128),];
+        let bq = client.quote_sales(collection, &batch);
+        let bs = client.settle_sales(collection, &token, payer, &batch);
+        assert_eq!(bs.len(), bq.quotes.len());
+        assert_eq!(
+            bs.get(0).unwrap().royalty_share,
+            bq.quotes.get(0).unwrap().royalty_amount
+        );
+        assert_eq!(
+            bs.get(0).unwrap().seller_net,
+            bq.quotes.get(0).unwrap().seller_net
+        );
+        assert_eq!(
+            bs.get(1).unwrap().royalty_share,
+            bq.quotes.get(1).unwrap().royalty_amount
+        );
+        assert_eq!(
+            bs.get(1).unwrap().seller_net,
+            bq.quotes.get(1).unwrap().seller_net
+        );
+        assert_eq!(bq.royalty_total + bq.seller_total, bq.gross_total);
+    }
+
+    #[test]
+    fn set_royalty_splits_batch_failure_is_atomic_across_recipients() {
+        let (env, token, tc, _contract_id, client, accounts) = setup_settlement!();
+        let collection = &accounts.arbiter;
+        let payer = &accounts.user1;
+        let seller = &accounts.user3;
+        let r1 = &accounts.user2;
+        let r2 = Address::generate(&env);
+
+        let splits = soroban_sdk::vec![
+            &env,
+            RoyaltyShare {
+                recipient: r1.clone(),
+                bps: 250,
+            },
+            RoyaltyShare {
+                recipient: r2.clone(),
+                bps: 250,
+            },
+        ];
+        client.set_royalty_splits(collection, &splits);
+
+        // First sale (400) fits in payer's 1_000 balance; second sale (800) fails.
+        let batch =
+            soroban_sdk::vec![&env, (seller.clone(), 400_i128), (seller.clone(), 800_i128),];
+        let err = client
+            .try_settle_sales(collection, &token, payer, &batch)
+            .unwrap_err()
+            .unwrap();
+        assert_eq!(err, ForgeError::TokenTransferFailed);
+        assert_eq!(tc.balance(payer), 1_000);
+        assert_eq!(tc.balance(seller), 0);
+        assert_eq!(tc.balance(r1), 0);
+        assert_eq!(tc.balance(&r2), 0);
+        assert_eq!(client.get_recipient_earnings(r1, &token), 0);
+        assert_eq!(client.get_recipient_earnings(&r2, &token), 0);
         assert_eq!(
             client.try_get_settlement_summary(collection),
             Err(Ok(ForgeError::NotFound))
