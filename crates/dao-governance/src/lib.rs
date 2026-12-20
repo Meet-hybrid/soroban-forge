@@ -469,6 +469,28 @@ pub trait SorobanForgeDaoGovernance {
         env: Env,
         proposal_id: u64,
     ) -> Result<u64, soroban_forge_shared_utils::ForgeError>;
+
+    /// Register `voter` so their governance-token balance is snapshotted when
+    /// subsequent proposals are created.
+    ///
+    /// Idempotent: registering an already-tracked address is a no-op.
+    fn register_voter(
+        env: Env,
+        voter: Address,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// Read the governance-token balance snapshotted for `voter` when
+    /// `proposal_id` was created, or `None` if `voter` was not tracked at
+    /// proposal creation time.
+    ///
+    /// # Errors
+    ///
+    /// * [`ForgeError::NotFound`] — no proposal with this id.
+    fn get_snapshot_balance(
+        env: Env,
+        proposal_id: u64,
+        voter: Address,
+    ) -> Result<Option<i128>, soroban_forge_shared_utils::ForgeError>;
 }
 
 /// Authenticated governance policy controlling proposal lifecycle rules.
@@ -731,6 +753,10 @@ enum DataKey {
     ProposalSnapshot(u64),
     /// Ledger sequence and timestamp recorded when `voter` cast a vote on `proposal_id`.
     VoteSnapshot(u64, Address),
+    /// Tracked accounts whose governance-token balances are snapshotted at proposal creation.
+    TrackedVoters,
+    /// Governance-token balance of `Address` snapshotted when proposal `u64` was created.
+    SnapshotBalance(u64, Address),
 }
 
 /// Maximum number of concurrent active proposals a single proposer may have by default.
@@ -929,6 +955,7 @@ impl DaoGovernance {
                 snapshot_timestamp: env.ledger().timestamp(),
             },
         );
+        Self::snapshot_balances_for_proposal(&env, proposal_id);
         env.storage().instance().set(&DataKey::BondHeld, &next_held);
         Self::inc_active_proposals(&env, &proposer)?;
         events::proposed(&env, &proposal);
@@ -1039,11 +1066,14 @@ impl DaoGovernance {
         }
 
         // Effective weight: voter's own balance plus all weight transitively
-        // delegated to them, snapshotted at vote time.
-        let weight = Self::voting_power_impl(&env, &governance_token, &voter);
+        // delegated to them, using balances snapshotted at proposal creation
+        // when available.
+        let weight =
+            Self::voting_power_for_proposal_impl(&env, proposal_id, &governance_token, &voter);
         if weight == 0 {
             return Err(ForgeError::InvalidInput);
         }
+        Self::track_voter(&env, &voter);
 
         if support {
             proposal.for_votes = proposal
@@ -1817,6 +1847,8 @@ impl DaoGovernance {
 
         // Add `from` to `to`'s delegators set.
         Self::add_delegator(&env, &to, &from);
+        Self::track_voter(&env, &from);
+        Self::track_voter(&env, &to);
 
         events::delegated(&env, &from, &to);
         Ok(())
@@ -1843,6 +1875,7 @@ impl DaoGovernance {
                 .persistent()
                 .remove(&DataKey::Delegate(from.clone()));
             Self::remove_delegator(&env, &to, &from);
+            Self::track_voter(&env, &from);
             events::undelegated(&env, &from);
         }
         Ok(())
@@ -2085,6 +2118,149 @@ impl DaoGovernance {
             .set(&DataKey::Governance, &governance);
         Ok(())
     }
+
+    /// Register `voter` so their governance-token balance is snapshotted when
+    /// subsequent proposals are created.
+    pub fn register_voter(env: Env, voter: Address) -> Result<(), ForgeError> {
+        Self::track_voter(&env, &voter);
+        Ok(())
+    }
+
+    /// Read the governance-token balance snapshotted for `voter` when
+    /// `proposal_id` was created, or `None` if `voter` was not tracked at
+    /// proposal creation time.
+    pub fn get_snapshot_balance(
+        env: Env,
+        proposal_id: u64,
+        voter: Address,
+    ) -> Result<Option<i128>, ForgeError> {
+        Self::get_proposal_impl(&env, proposal_id)?;
+        Ok(env
+            .storage()
+            .persistent()
+            .get(&DataKey::SnapshotBalance(proposal_id, voter)))
+    }
+
+    /// Track an account so its governance-token balance is recorded at proposal
+    /// creation time. Idempotent.
+    fn track_voter(env: &Env, account: &Address) {
+        let key = DataKey::TrackedVoters;
+        let mut voters: soroban_sdk::Vec<Address> = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .unwrap_or_else(|| soroban_sdk::Vec::new(env));
+        for existing in voters.iter() {
+            if existing == *account {
+                return;
+            }
+        }
+        voters.push_back(account.clone());
+        env.storage().persistent().set(&key, &voters);
+        bump_entry(env, &key);
+    }
+
+    /// Record governance-token balances for all tracked voters at proposal
+    /// creation time.
+    fn snapshot_balances_for_proposal(env: &Env, proposal_id: u64) {
+        let governance_token: Address =
+            match env.storage().instance().get(&DataKey::GovernanceToken) {
+                Some(t) => t,
+                None => return,
+            };
+        let voters: soroban_sdk::Vec<Address> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::TrackedVoters)
+            .unwrap_or_else(|| soroban_sdk::Vec::new(env));
+        if voters.is_empty() {
+            return;
+        }
+        let token = token::TokenClient::new(env, &governance_token);
+        for voter in voters.iter() {
+            let balance = token.balance(&voter);
+            let snap_key = DataKey::SnapshotBalance(proposal_id, voter);
+            env.storage().persistent().set(&snap_key, &balance);
+            bump_entry(env, &snap_key);
+        }
+    }
+
+    /// Return the snapshotted balance for `account` on `proposal_id` if one was
+    /// recorded at proposal creation, otherwise fall back to the live balance.
+    fn balance_for_proposal(
+        env: &Env,
+        proposal_id: u64,
+        governance_token: &Address,
+        account: &Address,
+    ) -> i128 {
+        if let Some(snapshotted) = env
+            .storage()
+            .persistent()
+            .get::<DataKey, i128>(&DataKey::SnapshotBalance(proposal_id, account.clone()))
+        {
+            return snapshotted;
+        }
+        token::TokenClient::new(env, governance_token).balance(account)
+    }
+
+    /// Compute effective voting power for `account` on `proposal_id` using
+    /// proposal-creation balance snapshots when available.
+    fn voting_power_for_proposal_impl(
+        env: &Env,
+        proposal_id: u64,
+        governance_token: &Address,
+        account: &Address,
+    ) -> i128 {
+        if env
+            .storage()
+            .persistent()
+            .has(&DataKey::Delegate(account.clone()))
+        {
+            return 0;
+        }
+
+        let mut total: i128 =
+            Self::balance_for_proposal(env, proposal_id, governance_token, account);
+
+        let delegators: soroban_sdk::Vec<Address> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Delegators(account.clone()))
+            .unwrap_or_else(|| soroban_sdk::Vec::new(env));
+
+        let mut queue: soroban_sdk::Vec<(Address, Address)> = soroban_sdk::Vec::new(env);
+        for d in delegators.iter() {
+            queue.push_back((d, account.clone()));
+        }
+
+        while let Some((delegator, parent)) = queue.pop_back() {
+            match env
+                .storage()
+                .persistent()
+                .get::<DataKey, Address>(&DataKey::Delegate(delegator.clone()))
+            {
+                Some(ref target) if *target == parent => {}
+                Some(_) => continue,
+                None => continue,
+            }
+            total = total.saturating_add(Self::balance_for_proposal(
+                env,
+                proposal_id,
+                governance_token,
+                &delegator,
+            ));
+            let sub: soroban_sdk::Vec<Address> = env
+                .storage()
+                .persistent()
+                .get(&DataKey::Delegators(delegator.clone()))
+                .unwrap_or_else(|| soroban_sdk::Vec::new(env));
+            for d in sub.iter() {
+                queue.push_back((d, delegator.clone()));
+            }
+        }
+
+        total
+    }
 }
 
 /// Move `amount` of `token` from `from` into this contract.
@@ -2326,6 +2502,9 @@ mod resource_report;
 
 #[cfg(test)]
 mod delegation_tests;
+
+#[cfg(test)]
+mod snapshot_voting_tests;
 
 #[cfg(test)]
 mod tests {
