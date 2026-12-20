@@ -1,7 +1,7 @@
 {
   "schema": "soroban-forge-generated-clients-v1",
-  "generatedAt": "2026-12-09T01:26:01.699Z",
-  "generationCommit": "21873305c1384e9652a510d30cd15bee8489f52a",
+  "generatedAt": "2026-12-18T12:25:14.868Z",
+  "generationCommit": "0033b3312033f39bd395b0525e554dd7549810f5",
   "contracts": [
     {
       "crateName": "soroban-forge-escrow",
@@ -34,7 +34,7 @@
       "clientModule": "marketplace",
       "contractVersion": "0.2.1",
       "generatedFiles": {
-        "src/clients/marketplace.ts": "07c69443f562535e9126f63d17090f7375a6523ac07434a949c2c2512235e41c"
+        "src/clients/marketplace.ts": "b9108d94fc1bcbaec83b96aa3e69ba32817be6d5f05ec63ff47c241a5dda197d"
       },
       "standalonePackage": "marketplace-royalties-client"
     },
@@ -52,7 +52,7 @@
       "clientModule": "dao",
       "contractVersion": "0.2.1",
       "generatedFiles": {
-        "src/clients/dao.ts": "0447488963d32e02a2e59adaf7243ba6343a0acdb8124315fa25196361cba270"
+        "src/clients/dao.ts": "f5f18bac33a7bd761fc2a86d91853246d632fdff2a2a96cc96feadd27f07d569"
       },
       "standalonePackage": "dao-governance-client"
     }

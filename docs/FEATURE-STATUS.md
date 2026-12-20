@@ -14,8 +14,8 @@ Multi-sig wallet transactions live in persistent storage with a
 permissionless TTL keeper, alongside its threshold-and-confirmation state
 machine.
 
-**Last verified against:** the current workspace pins (`soroban-sdk 28.0.0`,
-`soroban-sdk-macros 27.0.6`, workspace v0.2.0).
+**Last verified against:** the current workspace pins (`soroban-sdk 30.0.0`,
+`soroban-sdk-macros 30.0.0`, workspace v0.2.1).
 
 ---
 
@@ -131,9 +131,10 @@ machine.
 | `get_royalty` | ✅ Implemented | Read-only |
 | `get_settlement_summary` | ✅ Implemented | Read-only; cumulative sales, volume, and royalties per collection |
 | `quote_sale` | ✅ Implemented | Read-only per-sale quote (issue #126): the exact split a settlement would apply (`gross`, effective `royalty_bps`, `royalty_amount`, `seller_net`) via the same `effective_bps` + `split` resolution the settlement entrypoints run; settle-parity including floor rounding, `royalty_amount + seller_net == gross`; disabled collections quote at 0 bps like `settle_sale` settles in full; `NotFound` when unregistered, `InvalidInput` for `amount <= 0`; no auth, no storage mutation, no events |
+| `quote_sales` | ✅ Implemented | Read-only batch quote for up to 20 sales, taking the same `sales` argument as `settle_sales`: one `SaleQuote` per sale plus `gross_total`, `royalty_total` and `seller_total`; reuses the `settle_sales` validation and split code, so it fails with the same errors and matches what settlement pays; moves no tokens and writes no storage. Included in the generated TypeScript clients and ABI fixtures |
 | `touch_ttl` | ✅ Implemented | Permissionless keeper: extends the persistent TTL of a collection's royalty + summary records; `NotFound` when unregistered |
 | Storage | ✅ Persistent + TTL | `Royalty` and `SettlementSummary` records in persistent storage with 30-day TTL maintenance |
-| Multi-recipient splits | ❌ Not implemented | Follow-up |
+| Multi-recipient splits | ✅ Implemented | Multi-recipient royalty splits via `set_royalty_splits` and `get_royalty_splits`; batch settlement via `settle_sales` with per-sale recipient ordering; split settlement verified against tests |
 
 ---
 
@@ -149,9 +150,9 @@ machine.
 | Testnet deployment | ✅ Escrow deployed | Contract ID, WASM hash, and receipt rounds are in the README proof table; the other five contracts are not deployed |
 | Mainnet deployment | ⚠️ Not deployed | Mainnet smoke SAC is live; escrow deployment remains deferred pending funding; no production contract is claimed |
 | TypeScript SDK | ✅ Generated | Six generated clients build from the contract ABIs; dedicated SDK test suites remain follow-up work |
-| CLI | ✅ Implemented | Developer CLI includes `build`, `test`, `lint`, `deploy`, `invoke`, and `events` commands |
+| CLI | ✅ Implemented | Developer CLI includes `build`, `test`, `lint`, `deploy`, `deploy-check`, `invoke`, `events`, `inspect`, `doctor`, `simulate`, `verify`, `new`, `validate-plan`, `compare`, `storage-diff`, and `ttl-audit` commands |
 | ForgeError registry | ✅ Generated | Machine-readable error registry and TypeScript module are generated from Rust sources |
 | Next.js demo | ✅ Example | `packages/nextjs-example` provides a testnet escrow UI with demo/local simulation, live testnet transaction state indicators, and Freighter connection (testnet-only, unaudited) |
 | CI | ✅ Enforced | fmt, clippy, workspace tests, audit, WASM size, and provenance checks run with locked dependencies |
 | External audit | ❌ Not performed | Planned before any mainnet value custody |
-| Soroban SDK version | ✅ 28.0.0 | Stable Rust, `wasm32v1-none`; macros package remains pinned to 27.0.6 |
+| Soroban SDK version | ✅ 30.0.0 | Stable Rust, `wasm32v1-none`; macros package remains pinned to 30.0.0 |

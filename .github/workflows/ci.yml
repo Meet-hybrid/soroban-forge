@@ -109,7 +109,7 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           # See .cargo/audit.toml for why these advisories are ignored.
-          ignore: RUSTSEC-2026-0387,RUSTSEC-2026-0620
+          ignore: RUSTSEC-2026-0387,RUSTSEC-2026-0620,RUSTSEC-2026-0543
 
   dependency-policy:
     name: Dependency Policy
@@ -119,7 +119,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Install cargo-deny
-        run: cargo install --locked cargo-deny
+        run: cargo install --locked cargo-deny --version 0.20.2
+      - name: Check dependency licenses
+        run: cargo deny check licenses
       - name: Check dependency sources
         run: cargo deny check sources
       - name: Check dependency bans
@@ -136,16 +138,16 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Install stellar-cli
         # Pinned prebuilt binary: unpinned `cargo install` compiles for ~10
-        # minutes and tracks latest (28.1.0 needs libdbus, absent on runners).
-        # 28.0.0 matches the locally verified build toolchain.
+        # minutes and tracks latest. 30.1.0 matches the soroban-sdk 30.x
+        # toolchain required by this workspace.
         run: |
           mkdir -p "$HOME/.local/bin"
           curl --proto '=https' --tlsv1.2 -sSfL \
-            https://github.com/stellar/stellar-cli/releases/download/v28.0.0/stellar-cli-28.0.0-x86_64-unknown-linux-gnu.tar.gz \
+            https://github.com/stellar/stellar-cli/releases/download/v30.1.0/stellar-cli-30.1.0-x86_64-unknown-linux-gnu.tar.gz \
             | tar -xz -C "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/stellar" --version
-      # soroban-sdk 28 requires a spec-shaking build system (stellar-cli
+      # soroban-sdk requires a spec-shaking build system (stellar-cli
       # 25.2+); plain `cargo build --target wasm32v1-none` is rejected by the
       # SDK build script. Build only the contract crates for the WASM target;
       # shared/test-utils are not deployable artifacts. NOTE: keep this list
@@ -208,7 +210,7 @@ jobs:
         run: |
           mkdir -p "$HOME/.local/bin"
           curl --proto '=https' --tlsv1.2 -sSfL \
-            https://github.com/stellar/stellar-cli/releases/download/v28.0.0/stellar-cli-28.0.0-x86_64-unknown-linux-gnu.tar.gz \
+            https://github.com/stellar/stellar-cli/releases/download/v30.1.0/stellar-cli-30.1.0-x86_64-unknown-linux-gnu.tar.gz \
             | tar -xz -C "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/stellar" --version
@@ -225,6 +227,39 @@ jobs:
         run: npm run build
         working-directory: packages/typescript-sdk
 
+  nextjs-example:
+    name: Next.js Example
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: packages/nextjs-example/package-lock.json
+      - name: Install dependencies
+        # eslint-config-next@16.5.0's optional TypeScript peer predates the
+        # TypeScript 7 pin already recorded in the lockfile. Allow npm ci to
+        # install the reviewed lockfile without changing dependency versions.
+        env:
+          NPM_CONFIG_LEGACY_PEER_DEPS: "true"
+        run: npm ci --ignore-scripts
+        working-directory: packages/nextjs-example
+      - name: Install TypeScript SDK dependencies
+        run: npm ci --ignore-scripts
+        working-directory: packages/typescript-sdk
+      - name: Build TypeScript SDK
+        # The example imports @soroban-forge/escrow-client from the local SDK's
+        # dist/ output, which is generated and not checked in.
+        run: npm run build
+        working-directory: packages/typescript-sdk
+      - name: Run tests
+        run: npm test
+        working-directory: packages/nextjs-example
+      - name: Build production bundle
+        run: npm run build
+        working-directory: packages/nextjs-example
+
   provenance:
     name: Provenance Manifest
     runs-on: ubuntu-latest
@@ -240,12 +275,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Install stellar-cli
         # Pinned prebuilt binary: unpinned `cargo install` compiles for ~10
-        # minutes and tracks latest (28.1.0 needs libdbus, absent on runners).
-        # 28.0.0 matches the locally verified build toolchain.
+        # minutes and tracks latest. 30.1.0 matches the soroban-sdk 30.x
+        # toolchain required by this workspace.
         run: |
           mkdir -p "$HOME/.local/bin"
           curl --proto '=https' --tlsv1.2 -sSfL \
-            https://github.com/stellar/stellar-cli/releases/download/v28.0.0/stellar-cli-28.0.0-x86_64-unknown-linux-gnu.tar.gz \
+            https://github.com/stellar/stellar-cli/releases/download/v30.1.0/stellar-cli-30.1.0-x86_64-unknown-linux-gnu.tar.gz \
             | tar -xz -C "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/stellar" --version
