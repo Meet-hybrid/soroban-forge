@@ -62,6 +62,7 @@ machine.
 | Storage                       | ✅ Persistent + TTL | Schedule, tranche, former-beneficiary, refund and pending entries are per-id persistent records with lazy legacy-instance fallback; `Count`/`LegacyIndexEnd` remain instance-only; permissionless `touch_ttl` keeper extends TTL without state change |
 | Tests                         | ✅ Implemented     | Exact same-ledger split, token settlement, schedule isolation, timeline invariants, auth rejection, event count, and revoke interaction |
 | `VestingSchedule.token` field | ✅ Wired           | Read by `claim` for the SEP-41 payout                                                                                                                                                                                                |
+| Cliffed tranches              | ? Implemented     | `create_tranche_vesting_schedule` stores per-tranche `VestingTranche { amount, cliff, duration }`; each tranche vests independently, `claim_tranche`/`claimable_tranche` address one index (`TrancheIndexOutOfRange`), aggregate `claim`/`claimable` reconcile per-tranche counters, and `TrancheVestingCreated`/`TrancheClaimed` events are emitted |
 
 ## Multi-Sig Wallet (`crates/multi-sig-wallet`)
 

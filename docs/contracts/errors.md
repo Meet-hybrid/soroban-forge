@@ -27,6 +27,7 @@ Error codes start at `1` (`0` is reserved by the Soroban host runtime).
 | `15` | `ProposerCooldown` | Proposer reached maximum allowed concurrent active proposals. | DAO Governance |
 | `16` | `ReleasePending` | A seller's release request is waiting out its review window, so the buyer's refund is blocked. | Escrow |
 | `17` | `InvalidState` | The current lifecycle state does not allow the operation. | Escrow, DAO Governance |
+| `18` | `TrancheIndexOutOfRange` | A per-tranche operation addressed an index outside the schedule's tranche table. | Vesting |
 
 ---
 
@@ -137,3 +138,6 @@ Emitted when an operation is rejected because the current lifecycle state does n
 - **Escrow**: arbiter replacement (`update_arbiter_index`) when the escrow status is neither `Pending` nor `Funded`.
 
 Callers should inspect the entity's current state and retry only when it enters a state that allows the operation.
+
+### `ForgeError::TrancheIndexOutOfRange` (18)
+Emitted by `claim_tranche` and `claimable_tranche` when `tranche_index` is greater than or equal to the number of tranches in the cliffed tranche schedule. Inspect `get_tranche_vesting_schedule(schedule_id).tranches.len()` and retry with a zero-based index in range.

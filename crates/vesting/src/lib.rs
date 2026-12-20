@@ -59,6 +59,17 @@
 //! `start + unlock_at`, so an offset of `u64::MAX` cannot overflow: that
 //! tranche simply never unlocks.
 //!
+//! ## Cliffed-tranche shape
+//!
+//! A third additive kind, [`TrancheVestingSchedule`] created by
+//! `create_tranche_vesting_schedule`, holds a table of [`VestingTranche`]s.
+//! Each entry carries its own `amount`, `cliff`, and `duration` measured from
+//! the shared `start` and vests linearly from its cliff to its duration,
+//! independently of every other entry. `claimable` and `claim` aggregate all
+//! tranches; `claim_tranche` and `claimable_tranche` address one tranche by
+//! zero-based index and leave the rest untouched. Per-tranche floor residues
+//! stay claimable until each tranche's final claim pays its exact remainder.
+//!
 //! ## Status
 //!
 //! Both kinds derive status from the same two inputs — ledger time and the
@@ -216,6 +227,9 @@ extern crate std;
 use soroban_forge_shared_utils::{transfer_to_contract, ForgeError};
 use soroban_sdk::{contract, contractclient, contractimpl, contracttype, token, Address, Env, Vec};
 
+mod types;
+pub use types::{TrancheVestingSchedule, VestingTranche};
+
 /// Maximum number of tranches a single schedule may carry.
 ///
 /// Grant agreements express unlock tables with a handful of entries (a TGE
@@ -326,6 +340,25 @@ pub trait SorobanForgeVesting {
         beneficiary: Address,
         token: Address,
         tranches: Vec<Tranche>,
+    ) -> Result<u64, soroban_forge_shared_utils::ForgeError>;
+
+    /// Create a cliffed-tranche vesting schedule with independent per-tranche
+    /// cliffs and durations.
+    ///
+    /// Each [`VestingTranche`] carries its own `amount`, `cliff`, and
+    /// `duration` measured from the creation timestamp; it vests linearly
+    /// from its cliff through its duration independently of the other
+    /// tranches. The table must be non-empty, hold at most [`MAX_TRANCHES`]
+    /// entries, have positive amounts, `duration > 0`,
+    /// `duration <= MAX_VESTING_DURATION`, `cliff <= duration`, and a total
+    /// that fits in `i128`. Both `funder` (who pays the total in and signs)
+    /// and `beneficiary` authorize creation; ids come from the shared counter.
+    fn create_tranche_vesting_schedule(
+        env: Env,
+        funder: Address,
+        beneficiary: Address,
+        token: Address,
+        tranches: Vec<VestingTranche>,
     ) -> Result<u64, soroban_forge_shared_utils::ForgeError>;
 
     /// Revoke a tranche schedule before all tranches have unlocked, refund
@@ -498,6 +531,14 @@ pub trait SorobanForgeVesting {
         schedule_id: u64,
     ) -> Result<TrancheSchedule, soroban_forge_shared_utils::ForgeError>;
 
+    /// Read the full cliffed-tranche schedule record (read-only view).
+    ///
+    /// A linear or discrete-tranche id is [`ForgeError::NotFound`] here.
+    fn get_tranche_vesting_schedule(
+        env: Env,
+        schedule_id: u64,
+    ) -> Result<TrancheVestingSchedule, soroban_forge_shared_utils::ForgeError>;
+
     /// Claim tokens that have vested as of the current ledger time.
     ///
     /// Requires the current beneficiary. Works for both schedule kinds and
@@ -526,6 +567,25 @@ pub trait SorobanForgeVesting {
         env: Env,
         schedule_id: u64,
         beneficiary: Address,
+    ) -> Result<i128, soroban_forge_shared_utils::ForgeError>;
+
+    /// Claim only the vested amount of one tranche of a cliffed-tranche
+    /// schedule. Requires the current beneficiary; other tranches are
+    /// untouched. Returns `0` without transferring when nothing is claimable.
+    /// An index outside the tranche table is
+    /// [`ForgeError::TrancheIndexOutOfRange`].
+    fn claim_tranche(
+        env: Env,
+        schedule_id: u64,
+        tranche_index: u32,
+    ) -> Result<i128, soroban_forge_shared_utils::ForgeError>;
+
+    /// Return the amount currently claimable from one tranche of a
+    /// cliffed-tranche schedule (read-only).
+    fn claimable_tranche(
+        env: Env,
+        schedule_id: u64,
+        tranche_index: u32,
     ) -> Result<i128, soroban_forge_shared_utils::ForgeError>;
 
     /// Return the amount currently claimable by `schedule_id` (read-only).
@@ -801,14 +861,18 @@ enum DataKey {
     LegacyIndexEnd,
     /// Pending proposed beneficiary awaiting acceptance.
     PendingBeneficiary(u64),
+    /// The cliffed-tranche vesting record for `u64` id.
+    TrancheVesting(u64),
 }
 
-/// A stored schedule of either kind, as returned by [`Vesting::load`].
+/// A stored schedule of any kind, as returned by [`Vesting::load`].
 enum Stored {
     /// A linear (cliff + ramp) schedule.
     Linear(VestingSchedule),
     /// A tranche (discrete unlock table) schedule.
     Tranche(TrancheSchedule),
+    /// A cliffed-tranche (per-tranche ramp) schedule.
+    CliffedTranche(TrancheVestingSchedule),
 }
 
 /// Maximum number of IDs returned by an index query.
@@ -927,6 +991,59 @@ impl Vesting {
         schedule.status = Self::tranche_status(&schedule, start)?;
         Self::store_tranche(&env, id, &schedule);
         Self::index_schedule(&env, id, &schedule.beneficiary, &schedule.funder);
+        Ok(id)
+    }
+
+    /// Create a cliffed-tranche vesting schedule and return its stable id.
+    ///
+    /// Each tranche vests independently: linear from its own `cliff` to its
+    /// own `duration`, both offsets in seconds from creation. The funder and
+    /// beneficiary authorize creation, the funder pays the table's total into
+    /// custody before the record is written, and the id comes from the shared
+    /// counter. Emits [`events::TrancheVestingCreated`].
+    pub fn create_tranche_vesting_schedule(
+        env: Env,
+        funder: Address,
+        beneficiary: Address,
+        token: Address,
+        tranches: Vec<VestingTranche>,
+    ) -> Result<u64, ForgeError> {
+        if funder == beneficiary {
+            return Err(ForgeError::InvalidInput);
+        }
+        let total_amount = Self::validate_vesting_tranches(&tranches)?;
+        beneficiary.require_auth();
+        funder.require_auth();
+        transfer_to_contract(&env, &token, &funder, total_amount)?;
+
+        let id = Self::next_id(&env)?;
+        let start = env.ledger().timestamp();
+        let mut tranche_claimed = Vec::new(&env);
+        for _ in &tranches {
+            tranche_claimed.push_back(0_i128);
+        }
+        let mut schedule = TrancheVestingSchedule {
+            funder,
+            beneficiary,
+            token,
+            total_amount,
+            start,
+            tranches,
+            tranche_claimed,
+            claimed: 0,
+            revoked_vested: None,
+            status: VestingStatus::Locked,
+        };
+        schedule.status = Self::cliffed_tranche_status(&schedule, start)?;
+        Self::store_tranche_vesting(&env, id, &schedule);
+        Self::index_schedule(&env, id, &schedule.beneficiary, &schedule.funder);
+        events::tranche_vesting_created(
+            &env,
+            id,
+            &schedule.beneficiary,
+            total_amount,
+            schedule.tranches.len(),
+        );
         Ok(id)
     }
 
@@ -1385,14 +1502,23 @@ impl Vesting {
         Self::load_tranche(&env, schedule_id)
     }
 
+    /// Read the full cliffed-tranche schedule record (read-only view).
+    pub fn get_tranche_vesting_schedule(
+        env: Env,
+        schedule_id: u64,
+    ) -> Result<TrancheVestingSchedule, ForgeError> {
+        Self::load_tranche_vesting(&env, schedule_id)
+    }
+
     /// Claim the vested-but-unclaimed amount.
     ///
-    /// Requires the beneficiary. Works for both schedule kinds — the id
-    /// resolves to a linear or a tranche record and the matching math runs.
-    /// Returns exactly what vested since the last claim (or `0` when nothing
-    /// is claimable), so repeated claims can never overpay or underpay. On a
-    /// `Revoked` linear schedule only the amount frozen at revocation is
-    /// payable; a drained revoked schedule claims `0` with no transfer.
+    /// Requires the beneficiary. Works for every schedule kind — the id
+    /// resolves to a linear, discrete-tranche, or cliffed-tranche record and
+    /// the matching math runs. Returns exactly what vested since the last
+    /// claim (or `0` when nothing is claimable), so repeated claims can never
+    /// overpay or underpay. On a `Revoked` linear schedule only the amount
+    /// frozen at revocation is payable; a drained revoked schedule claims `0`
+    /// with no transfer.
     ///
     /// Ordering: the SEP-41 transfer runs **before** the schedule write —
     /// see the module docs. A zero-claim call returns before either.
@@ -1407,6 +1533,10 @@ impl Vesting {
                 let beneficiary = schedule.beneficiary.clone();
                 Self::settle_tranche(&env, schedule_id, schedule, beneficiary, now)
             }
+            Stored::CliffedTranche(schedule) => {
+                let beneficiary = schedule.beneficiary.clone();
+                Self::settle_cliffed_tranche(&env, schedule_id, schedule, beneficiary, now)
+            }
         }
     }
 
@@ -1420,7 +1550,46 @@ impl Vesting {
             Stored::Tranche(schedule) => {
                 Self::settle_tranche(&env, schedule_id, schedule, beneficiary, now)
             }
+            Stored::CliffedTranche(schedule) => {
+                Self::settle_cliffed_tranche(&env, schedule_id, schedule, beneficiary, now)
+            }
         }
+    }
+
+    /// Claim only one tranche of a cliffed-tranche schedule.
+    ///
+    /// Requires the current beneficiary. Pays that tranche's vested-but-
+    /// unclaimed amount and leaves every other tranche untouched; emits
+    /// [`events::TrancheClaimed`] when a non-zero amount is paid.
+    pub fn claim_tranche(
+        env: Env,
+        schedule_id: u64,
+        tranche_index: u32,
+    ) -> Result<i128, ForgeError> {
+        let now = env.ledger().timestamp();
+        let mut schedule = Self::load_tranche_vesting(&env, schedule_id)?;
+        let index = Self::checked_tranche_index(&schedule, tranche_index)?;
+        let beneficiary = schedule.beneficiary.clone();
+        let amount = Self::cliffed_tranche_claimable(&schedule, index, now)?;
+        if !Self::authorize_and_pay(&env, &beneficiary, &schedule.token, amount)? {
+            return Ok(0);
+        }
+        Self::record_cliffed_tranche_claim(&mut schedule, index, now)?;
+        Self::store_tranche_vesting(&env, schedule_id, &schedule);
+        events::tranche_claimed(&env, schedule_id, index, &beneficiary, amount);
+        Ok(amount)
+    }
+
+    /// Amount currently claimable from one tranche (read-only view).
+    pub fn claimable_tranche(
+        env: Env,
+        schedule_id: u64,
+        tranche_index: u32,
+    ) -> Result<i128, ForgeError> {
+        let now = env.ledger().timestamp();
+        let schedule = Self::load_tranche_vesting(&env, schedule_id)?;
+        let index = Self::checked_tranche_index(&schedule, tranche_index)?;
+        Self::cliffed_tranche_claimable(&schedule, index, now)
     }
 
     /// Amount currently claimable (read-only view; no state change).
@@ -1434,6 +1603,9 @@ impl Vesting {
                 Self::linear_claimable_for(&env, schedule_id, &schedule, &schedule.beneficiary, now)
             }
             Stored::Tranche(schedule) => Self::tranche_claimable(&schedule, now),
+            Stored::CliffedTranche(schedule) => {
+                Self::cliffed_tranche_total_claimable(&schedule, now)
+            }
         }
     }
 
@@ -1455,6 +1627,13 @@ impl Vesting {
                     Ok(0)
                 }
             }
+            Stored::CliffedTranche(schedule) => {
+                if beneficiary == schedule.beneficiary {
+                    Self::cliffed_tranche_total_claimable(&schedule, now)
+                } else {
+                    Ok(0)
+                }
+            }
         }
     }
 
@@ -1468,6 +1647,7 @@ impl Vesting {
         match Self::load(&env, schedule_id)? {
             Stored::Linear(schedule) => Self::current_status(&schedule, now),
             Stored::Tranche(schedule) => Self::tranche_status(&schedule, now),
+            Stored::CliffedTranche(schedule) => Self::cliffed_tranche_status(&schedule, now),
         }
     }
 
@@ -1589,6 +1769,44 @@ impl Vesting {
                     next_unlock_timestamp,
                 })
             }
+            Stored::CliffedTranche(schedule) => {
+                if schedule.claimed >= schedule.total_amount
+                    || schedule.status == VestingStatus::Completed
+                {
+                    return Ok(TranchePreview {
+                        claimable: 0,
+                        evaluated_timestamp: now,
+                        next_unlock_timestamp: None,
+                    });
+                }
+                let claimable = Self::cliffed_tranche_total_claimable(&schedule, now)?;
+                let elapsed = Self::elapsed_since(schedule.start, now);
+                let mut next_unlock_timestamp = None;
+                for tranche in schedule.tranches.iter() {
+                    let boundary = if elapsed < tranche.cliff {
+                        Some(tranche.cliff)
+                    } else if elapsed < tranche.duration {
+                        Some(tranche.duration)
+                    } else {
+                        None
+                    };
+                    if let Some(offset) = boundary {
+                        let timestamp = schedule
+                            .start
+                            .checked_add(offset)
+                            .ok_or(ForgeError::ArithmeticOverflow)?;
+                        next_unlock_timestamp = Some(match next_unlock_timestamp {
+                            Some(current) if current <= timestamp => current,
+                            _ => timestamp,
+                        });
+                    }
+                }
+                Ok(TranchePreview {
+                    claimable,
+                    evaluated_timestamp: now,
+                    next_unlock_timestamp,
+                })
+            }
         }
     }
 
@@ -1617,17 +1835,19 @@ impl Vesting {
         })
     }
 
-    /// Load a schedule of either kind by id.
+    /// Load a schedule of any kind by id.
     ///
-    /// The two kinds occupy distinct [`DataKey`] variants under one id
-    /// counter, so the linear read is attempted first and a tranche id simply
-    /// falls through to the tranche read.
+    /// The kinds occupy distinct [`DataKey`] variants under one id counter,
+    /// so each read is attempted in turn until one matches.
     fn load(env: &Env, schedule_id: u64) -> Result<Stored, ForgeError> {
         if let Ok(schedule) = Self::load_linear(env, schedule_id) {
             return Ok(Stored::Linear(schedule));
         }
         if let Ok(schedule) = Self::load_tranche(env, schedule_id) {
             return Ok(Stored::Tranche(schedule));
+        }
+        if let Ok(schedule) = Self::load_tranche_vesting(env, schedule_id) {
+            return Ok(Stored::CliffedTranche(schedule));
         }
         Err(ForgeError::NotFound)
     }
@@ -1708,6 +1928,46 @@ impl Vesting {
         Ok(amount)
     }
 
+    /// Settle an aggregate claim against a cliffed-tranche schedule: pay the
+    /// sum of every tranche's newly vested amount, then record each tranche's
+    /// share before writing the record.
+    fn settle_cliffed_tranche(
+        env: &Env,
+        schedule_id: u64,
+        mut schedule: TrancheVestingSchedule,
+        beneficiary: Address,
+        now: u64,
+    ) -> Result<i128, ForgeError> {
+        let amount = if beneficiary == schedule.beneficiary {
+            Self::cliffed_tranche_total_claimable(&schedule, now)?
+        } else {
+            0
+        };
+        if !Self::authorize_and_pay(env, &beneficiary, &schedule.token, amount)? {
+            return Ok(0);
+        }
+        for index in 0..schedule.tranche_claimed.len() {
+            let delta = Self::cliffed_tranche_claimable(&schedule, index, now)?;
+            if delta > 0 {
+                let next = schedule
+                    .tranche_claimed
+                    .get(index)
+                    .unwrap_or(0)
+                    .checked_add(delta)
+                    .ok_or(ForgeError::ArithmeticOverflow)?;
+                schedule.tranche_claimed.set(index, next);
+                events::tranche_claimed(env, schedule_id, index, &beneficiary, delta);
+            }
+        }
+        schedule.claimed = schedule
+            .claimed
+            .checked_add(amount)
+            .ok_or(ForgeError::ArithmeticOverflow)?;
+        schedule.status = Self::cliffed_tranche_status(&schedule, now)?;
+        Self::store_tranche_vesting(env, schedule_id, &schedule);
+        Ok(amount)
+    }
+
     /// Authorize the beneficiary, then pay `amount` from this contract.
     ///
     /// Returns `Ok(true)` when a transfer ran and `Ok(false)` when `amount` is
@@ -1761,6 +2021,142 @@ impl Vesting {
         Ok(total)
     }
 
+    /// Validate a cliffed-tranche table and return the sum of its amounts.
+    fn validate_vesting_tranches(tranches: &Vec<VestingTranche>) -> Result<i128, ForgeError> {
+        if tranches.is_empty() || tranches.len() > MAX_TRANCHES {
+            return Err(ForgeError::InvalidInput);
+        }
+        let mut total: i128 = 0;
+        for tranche in tranches.iter() {
+            if tranche.amount <= 0
+                || tranche.duration == 0
+                || tranche.duration > MAX_VESTING_DURATION
+                || tranche.cliff > tranche.duration
+            {
+                return Err(ForgeError::InvalidInput);
+            }
+            total = total
+                .checked_add(tranche.amount)
+                .ok_or(ForgeError::ArithmeticOverflow)?;
+        }
+        Ok(total)
+    }
+
+    fn checked_tranche_index(
+        schedule: &TrancheVestingSchedule,
+        tranche_index: u32,
+    ) -> Result<u32, ForgeError> {
+        if tranche_index >= schedule.tranches.len() {
+            return Err(ForgeError::TrancheIndexOutOfRange);
+        }
+        Ok(tranche_index)
+    }
+
+    /// Update one tranche's claimed counter and the aggregate claimed/status
+    /// after a per-tranche transfer has already succeeded.
+    fn record_cliffed_tranche_claim(
+        schedule: &mut TrancheVestingSchedule,
+        index: u32,
+        now: u64,
+    ) -> Result<(), ForgeError> {
+        let delta = Self::cliffed_tranche_claimable(schedule, index, now)?;
+        let next = schedule
+            .tranche_claimed
+            .get(index)
+            .unwrap_or(0)
+            .checked_add(delta)
+            .ok_or(ForgeError::ArithmeticOverflow)?;
+        schedule.tranche_claimed.set(index, next);
+        schedule.claimed = schedule
+            .claimed
+            .checked_add(delta)
+            .ok_or(ForgeError::ArithmeticOverflow)?;
+        schedule.status = Self::cliffed_tranche_status(schedule, now)?;
+        Ok(())
+    }
+
+    /// Vested amount of one cliffed tranche at `now`, using floor division.
+    fn cliffed_tranche_vested(tranche: &VestingTranche, elapsed: u64) -> Result<i128, ForgeError> {
+        if elapsed < tranche.cliff {
+            return Ok(0);
+        }
+        if elapsed >= tranche.duration {
+            return Ok(tranche.amount);
+        }
+        let period = tranche.duration - tranche.cliff;
+        if period == 0 {
+            return Ok(tranche.amount);
+        }
+        let since_cliff = elapsed - tranche.cliff;
+        tranche
+            .amount
+            .checked_mul(i128::from(since_cliff))
+            .ok_or(ForgeError::ArithmeticOverflow)?;
+        soroban_forge_shared_utils::math::mul_div_floor(
+            tranche.amount,
+            i128::from(since_cliff),
+            i128::from(period),
+        )
+    }
+
+    /// Claimable amount of one cliffed tranche (vested minus already claimed).
+    fn cliffed_tranche_claimable(
+        schedule: &TrancheVestingSchedule,
+        index: u32,
+        now: u64,
+    ) -> Result<i128, ForgeError> {
+        let tranche = schedule
+            .tranches
+            .get(index)
+            .ok_or(ForgeError::TrancheIndexOutOfRange)?;
+        let elapsed = Self::elapsed_since(schedule.start, now);
+        let vested = Self::cliffed_tranche_vested(&tranche, elapsed)?;
+        let claimed = schedule.tranche_claimed.get(index).unwrap_or(0);
+        vested
+            .checked_sub(claimed)
+            .filter(|amount| *amount >= 0)
+            .ok_or(ForgeError::ArithmeticOverflow)
+    }
+
+    /// Sum of every cliffed tranche's claimable amount at `now`.
+    fn cliffed_tranche_total_claimable(
+        schedule: &TrancheVestingSchedule,
+        now: u64,
+    ) -> Result<i128, ForgeError> {
+        let mut total: i128 = 0;
+        for index in 0..schedule.tranches.len() {
+            total = total
+                .checked_add(Self::cliffed_tranche_claimable(schedule, index, now)?)
+                .ok_or(ForgeError::ArithmeticOverflow)?;
+        }
+        Ok(total)
+    }
+
+    /// Lifecycle status of a cliffed-tranche schedule: `Locked` before the
+    /// earliest cliff, `Vesting` after it, `Completed` once fully claimed.
+    fn cliffed_tranche_status(
+        schedule: &TrancheVestingSchedule,
+        now: u64,
+    ) -> Result<VestingStatus, ForgeError> {
+        if schedule.revoked_vested.is_some() {
+            return Ok(VestingStatus::Revoked);
+        }
+        if schedule.claimed >= schedule.total_amount {
+            return Ok(VestingStatus::Completed);
+        }
+        let elapsed = Self::elapsed_since(schedule.start, now);
+        let first_cliff = schedule
+            .tranches
+            .iter()
+            .map(|tranche| tranche.cliff)
+            .min()
+            .unwrap_or(0);
+        if elapsed < first_cliff {
+            return Ok(VestingStatus::Locked);
+        }
+        Ok(VestingStatus::Vesting)
+    }
+
     fn index_schedule(env: &Env, id: u64, beneficiary: &Address, funder: &Address) {
         Self::insert_index(env, DataKey::BeneficiaryIndex(beneficiary.clone()), id);
         Self::insert_index(env, DataKey::FunderIndex(funder.clone()), id);
@@ -1810,6 +2206,11 @@ impl Vesting {
                     _ => false,
                 },
                 Ok(Stored::Tranche(schedule)) => match &key {
+                    DataKey::BeneficiaryIndex(owner) => schedule.beneficiary == *owner,
+                    DataKey::FunderIndex(owner) => schedule.funder == *owner,
+                    _ => false,
+                },
+                Ok(Stored::CliffedTranche(schedule)) => match &key {
                     DataKey::BeneficiaryIndex(owner) => schedule.beneficiary == *owner,
                     DataKey::FunderIndex(owner) => schedule.funder == *owner,
                     _ => false,
@@ -2202,6 +2603,61 @@ pub mod events {
             funder: funder.clone(),
             unlocked_at_revocation,
             refunded_to_funder,
+        }
+        .publish(env);
+    }
+
+    /// A cliffed-tranche vesting schedule was created.
+    #[contractevent]
+    pub struct TrancheVestingCreated {
+        #[topic]
+        pub schedule_id: u64,
+        #[topic]
+        pub beneficiary: Address,
+        pub total_amount: i128,
+        pub tranche_count: u32,
+    }
+
+    pub fn tranche_vesting_created(
+        env: &Env,
+        schedule_id: u64,
+        beneficiary: &Address,
+        total_amount: i128,
+        tranche_count: u32,
+    ) {
+        TrancheVestingCreated {
+            schedule_id,
+            beneficiary: beneficiary.clone(),
+            total_amount,
+            tranche_count,
+        }
+        .publish(env);
+    }
+
+    /// One cliffed tranche (or one tranche's share of an aggregate claim)
+    /// paid a non-zero amount to the beneficiary.
+    #[contractevent]
+    pub struct TrancheClaimed {
+        #[topic]
+        pub schedule_id: u64,
+        #[topic]
+        pub tranche_index: u32,
+        pub beneficiary: Address,
+        pub amount: i128,
+    }
+
+    pub fn tranche_claimed(
+        env: &Env,
+        schedule_id: u64,
+        tranche_index: u32,
+        beneficiary: &Address,
+        amount: i128,
+    ) {
+        TrancheClaimed {
+            schedule_id,
+            tranche_index,
+            beneficiary: beneficiary.clone(),
+            amount,
         }
         .publish(env);
     }

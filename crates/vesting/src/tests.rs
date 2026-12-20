@@ -2711,3 +2711,375 @@ fn former_beneficiary_and_revocation_balances_survive_migration() {
         TOTAL
     );
 }
+
+// ---------------------------------------------------------------------------
+// Cliffed-tranche vesting with per-tranche cliffs and durations (issue #1005)
+// ---------------------------------------------------------------------------
+
+/// Three overlapping cliffed tranches summing to 6_000:
+/// - index 0: 1_000, cliff 0,    duration 1_000
+/// - index 1: 2_000, cliff 500,  duration 2_000
+/// - index 2: 3_000, cliff 1_000, duration 4_000
+fn cliffed_tranches(env: &Env) -> SorobanVec<VestingTranche> {
+    SorobanVec::from_array(
+        env,
+        [
+            VestingTranche {
+                amount: 1_000,
+                cliff: 0,
+                duration: 1_000,
+            },
+            VestingTranche {
+                amount: 2_000,
+                cliff: 500,
+                duration: 2_000,
+            },
+            VestingTranche {
+                amount: 3_000,
+                cliff: 1_000,
+                duration: 4_000,
+            },
+        ],
+    )
+}
+
+fn create_cliffed(
+    env: &Env,
+    client: &SorobanForgeVestingClient<'_>,
+    token: &Address,
+    accounts: &TestAccounts,
+) -> u64 {
+    client.create_tranche_vesting_schedule(
+        &accounts.deployer,
+        &accounts.user1,
+        token,
+        &cliffed_tranches(env),
+    )
+}
+
+#[test]
+fn cliffed_tranches_unlock_independently_by_cliff_and_duration() {
+    let (env, token, _tc, _cid, client, accounts) = setup!();
+    let id = create_cliffed(&env, &client, &token, &accounts);
+
+    let stored = client.get_tranche_vesting_schedule(&id);
+    assert_eq!(stored.total_amount, 6_000);
+    assert_eq!(stored.tranches.len(), 3);
+    assert_eq!(
+        stored.tranche_claimed,
+        SorobanVec::from_array(&env, [0, 0, 0])
+    );
+    assert_eq!(stored.status, VestingStatus::Vesting);
+
+    env.ledger().set_timestamp(START + 499);
+    assert_eq!(client.claimable_tranche(&id, &0), 499);
+    assert_eq!(client.claimable_tranche(&id, &1), 0);
+    assert_eq!(client.claimable_tranche(&id, &2), 0);
+    assert_eq!(client.claimable(&id), 499);
+
+    env.ledger().set_timestamp(START + 500);
+    assert_eq!(client.claimable_tranche(&id, &0), 500);
+    assert_eq!(client.claimable_tranche(&id, &1), 0);
+    assert_eq!(client.claimable_tranche(&id, &2), 0);
+
+    env.ledger().set_timestamp(START + 1_000);
+    assert_eq!(client.claimable_tranche(&id, &0), 1_000);
+    assert_eq!(client.claimable_tranche(&id, &1), 666);
+    assert_eq!(client.claimable_tranche(&id, &2), 0);
+    assert_eq!(client.claimable(&id), 1_666);
+
+    env.ledger().set_timestamp(START + 2_000);
+    assert_eq!(client.claimable_tranche(&id, &0), 1_000);
+    assert_eq!(client.claimable_tranche(&id, &1), 2_000);
+    assert_eq!(client.claimable_tranche(&id, &2), 1_000);
+    assert_eq!(client.claimable(&id), 4_000);
+
+    env.ledger().set_timestamp(START + 4_000);
+    assert_eq!(client.claimable(&id), 6_000);
+    let preview = client.preview_claimable(&id);
+    assert_eq!(preview.claimable, 6_000);
+    assert_eq!(preview.next_unlock_timestamp, None);
+}
+
+#[test]
+fn claim_tranche_pays_only_selected_tranche_and_rejects_bad_index() {
+    let (env, token, tc, contract_id, client, accounts) = setup!();
+    let id = create_cliffed(&env, &client, &token, &accounts);
+
+    env.ledger().set_timestamp(START + 1_000);
+    assert_eq!(client.claim_tranche(&id, &0), 1_000);
+    assert_eq!(tc.balance(&accounts.user1), 1_000);
+    assert_eq!(tc.balance(&contract_id), 5_000);
+    let stored = client.get_tranche_vesting_schedule(&id);
+    assert_eq!(
+        stored.tranche_claimed,
+        SorobanVec::from_array(&env, [1_000, 0, 0])
+    );
+    assert_eq!(stored.claimed, 1_000);
+
+    // Repeated per-tranche claim at the same instant pays zero and moves no tokens.
+    assert_eq!(client.claim_tranche(&id, &0), 0);
+    assert_eq!(tc.balance(&accounts.user1), 1_000);
+
+    // Claiming one tranche leaves the others claimable.
+    assert_eq!(client.claim_tranche(&id, &1), 666);
+    assert_eq!(client.claimable_tranche(&id, &0), 0);
+    assert_eq!(client.claimable_tranche(&id, &1), 0);
+    assert_eq!(client.claimable_tranche(&id, &2), 0);
+    assert_eq!(client.claimable(&id), 0);
+    assert_eq!(client.claim(&id), 0);
+
+    // Out-of-range indices use the dedicated error and change nothing.
+    assert_eq!(
+        client.try_claim_tranche(&id, &3).unwrap_err().unwrap(),
+        ForgeError::TrancheIndexOutOfRange
+    );
+    assert_eq!(
+        client.try_claimable_tranche(&id, &3).unwrap_err().unwrap(),
+        ForgeError::TrancheIndexOutOfRange
+    );
+    assert_eq!(tc.balance(&accounts.user1), 1_666);
+
+    // Interleaved timestamps keep each tranche independent.
+    env.ledger().set_timestamp(START + 2_500);
+    assert_eq!(client.claimable_tranche(&id, &0), 0);
+    assert_eq!(client.claimable_tranche(&id, &1), 1_334);
+    assert_eq!(client.claimable_tranche(&id, &2), 1_500);
+    assert_eq!(client.claim(&id), 2_834);
+    let stored = client.get_tranche_vesting_schedule(&id);
+    assert_eq!(
+        stored.tranche_claimed,
+        SorobanVec::from_array(&env, [1_000, 2_000, 1_500])
+    );
+    assert_eq!(stored.claimed, 4_500);
+    env.ledger().set_timestamp(START + 4_000);
+    assert_eq!(client.claim(&id), 1_500);
+    assert_eq!(client.get_status(&id), VestingStatus::Completed);
+    assert_eq!(tc.balance(&accounts.user1), 6_000);
+    assert_eq!(tc.balance(&contract_id), 0);
+}
+
+#[test]
+fn aggregate_claims_reconcile_per_tranche_and_conserve_tokens() {
+    let (env, token, tc, contract_id, client, accounts) = setup!();
+    let id = create_cliffed(&env, &client, &token, &accounts);
+    let mut paid = 0_i128;
+
+    for (offset, expected) in [
+        (333_u64, 333_i128),
+        (777_u64, 813_i128),
+        (1_333_u64, 1_297_i128),
+        (2_345_u64, 1_902_i128),
+    ] {
+        env.ledger().set_timestamp(START + offset);
+        assert_eq!(client.claimable(&id), expected);
+        let claimed = client.claim(&id);
+        assert_eq!(claimed, expected);
+        paid += claimed;
+        let stored = client.get_tranche_vesting_schedule(&id);
+        assert_eq!(stored.claimed, paid);
+        let tranche_sum: i128 = stored.tranche_claimed.iter().sum();
+        assert_eq!(tranche_sum, paid);
+        assert_eq!(tc.balance(&accounts.user1), paid);
+        assert_eq!(tc.balance(&contract_id), 6_000 - paid);
+    }
+
+    // Final claim drains every floor-division remainder exactly.
+    env.ledger().set_timestamp(START + 4_000);
+    let remainder = client.claim(&id);
+    paid += remainder;
+    assert_eq!(paid, 6_000);
+    assert_eq!(tc.balance(&accounts.user1), 6_000);
+    assert_eq!(tc.balance(&contract_id), 0);
+    let stored = client.get_tranche_vesting_schedule(&id);
+    assert_eq!(
+        stored.tranche_claimed,
+        SorobanVec::from_array(&env, [1_000, 2_000, 3_000])
+    );
+    assert_eq!(stored.claimed, 6_000);
+    assert_eq!(client.get_status(&id), VestingStatus::Completed);
+    assert_eq!(client.claim(&id), 0);
+    assert_eq!(client.claim_tranche(&id, &2), 0);
+}
+
+#[test]
+fn create_tranche_vesting_schedule_validates_table() {
+    let (env, token, _tc, _cid, client, accounts) = setup!();
+    let empty = SorobanVec::new(&env);
+    let mut too_many = SorobanVec::new(&env);
+    for i in 0..=MAX_TRANCHES {
+        too_many.push_back(VestingTranche {
+            amount: 1,
+            cliff: 0,
+            duration: u64::from(i) + 1,
+        });
+    }
+    for tranches in [empty, too_many] {
+        assert_eq!(
+            client
+                .try_create_tranche_vesting_schedule(
+                    &accounts.deployer,
+                    &accounts.user1,
+                    &token,
+                    &tranches,
+                )
+                .unwrap_err()
+                .unwrap(),
+            ForgeError::InvalidInput
+        );
+    }
+
+    let bad_rows = [
+        VestingTranche {
+            amount: 0,
+            cliff: 0,
+            duration: 10,
+        },
+        VestingTranche {
+            amount: 100,
+            cliff: 0,
+            duration: 0,
+        },
+        VestingTranche {
+            amount: 100,
+            cliff: 11,
+            duration: 10,
+        },
+        VestingTranche {
+            amount: 100,
+            cliff: 0,
+            duration: MAX_VESTING_DURATION + 1,
+        },
+    ];
+    for row in bad_rows {
+        let tranches = SorobanVec::from_array(&env, [row]);
+        assert_eq!(
+            client
+                .try_create_tranche_vesting_schedule(
+                    &accounts.deployer,
+                    &accounts.user1,
+                    &token,
+                    &tranches,
+                )
+                .unwrap_err()
+                .unwrap(),
+            ForgeError::InvalidInput
+        );
+    }
+
+    // Funder equal to beneficiary rejects before any transfer.
+    let tranches = cliffed_tranches(&env);
+    assert_eq!(
+        client
+            .try_create_tranche_vesting_schedule(
+                &accounts.user1,
+                &accounts.user1,
+                &token,
+                &tranches,
+            )
+            .unwrap_err()
+            .unwrap(),
+        ForgeError::InvalidInput
+    );
+
+    // Amount sum overflow is reported as ArithmeticOverflow.
+    let overflow = SorobanVec::from_array(
+        &env,
+        [
+            VestingTranche {
+                amount: i128::MAX,
+                cliff: 0,
+                duration: 10,
+            },
+            VestingTranche {
+                amount: 1,
+                cliff: 0,
+                duration: 10,
+            },
+        ],
+    );
+    assert_eq!(
+        client
+            .try_create_tranche_vesting_schedule(
+                &accounts.deployer,
+                &accounts.user1,
+                &token,
+                &overflow,
+            )
+            .unwrap_err()
+            .unwrap(),
+        ForgeError::ArithmeticOverflow
+    );
+    assert_eq!(
+        client
+            .schedules_for_beneficiary(&accounts.user1, &0, &10)
+            .len(),
+        0
+    );
+}
+
+#[test]
+fn cliffed_tranch_events_and_persistent_keeper_paths() {
+    let (env, token, tc, contract_id, client, accounts) = setup!();
+    let id = create_cliffed(&env, &client, &token, &accounts);
+
+    let emitted = env.events().all().filter_by_contract(&contract_id);
+    let created = events::TrancheVestingCreated {
+        schedule_id: id,
+        beneficiary: accounts.user1.clone(),
+        total_amount: 6_000,
+        tranche_count: 3,
+    }
+    .to_xdr(&env, &contract_id);
+    assert_eq!(emitted.events(), std::slice::from_ref(&created));
+
+    env.ledger().set_timestamp(START + 1_000);
+    assert_eq!(client.claim_tranche(&id, &2), 0);
+    assert_eq!(client.claim_tranche(&id, &1), 666);
+    let emitted = env.events().all().filter_by_contract(&contract_id);
+    let claimed = events::TrancheClaimed {
+        schedule_id: id,
+        tranche_index: 1,
+        beneficiary: accounts.user1.clone(),
+        amount: 666,
+    }
+    .to_xdr(&env, &contract_id);
+    assert_eq!(emitted.events(), std::slice::from_ref(&claimed));
+
+    // Persistent record + keeper support; unrelated mutation paths reject it
+    // without touching balances.
+    let key = DataKey::TrancheVesting(id);
+    assert_eq!(entry_ttl(&env, &contract_id, &key), BUMP_AMOUNT);
+    advance_ledger(&env, BUMP_THRESHOLD + 1);
+    client.touch_ttl(&id);
+    assert_eq!(entry_ttl(&env, &contract_id, &key), BUMP_AMOUNT);
+    assert_eq!(
+        client.schedules_for_beneficiary(&accounts.user1, &0, &10),
+        SorobanVec::from_array(&env, [id])
+    );
+    assert_eq!(
+        client.try_revoke(&id).unwrap_err().unwrap(),
+        ForgeError::NotFound
+    );
+    assert_eq!(
+        client
+            .try_reassign_beneficiary(&id, &accounts.user2)
+            .unwrap_err()
+            .unwrap(),
+        ForgeError::NotFound
+    );
+    assert_eq!(
+        client.try_refund_revoked(&id).unwrap_err().unwrap(),
+        ForgeError::NotFound
+    );
+    assert_eq!(
+        client.try_get_schedule(&id).unwrap_err().unwrap(),
+        ForgeError::NotFound
+    );
+    assert_eq!(
+        client.try_get_tranche_schedule(&id).unwrap_err().unwrap(),
+        ForgeError::NotFound
+    );
+    assert_eq!(tc.balance(&accounts.user1), 666);
+    assert_eq!(tc.balance(&contract_id), 5_334);
+}

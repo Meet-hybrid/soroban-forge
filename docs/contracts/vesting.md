@@ -1,7 +1,8 @@
 # Vesting Contract
 
-Time-locked token release in two shapes: a cliff plus linear release, or an
-explicit table of unlock tranches.
+Time-locked token release in three shapes: a cliff plus linear release, an
+explicit table of discrete unlock tranches, or a table of independently
+cliffed linear tranches.
 
 ## Interface
 
@@ -16,7 +17,12 @@ fn reassign_beneficiary(schedule_id, new_beneficiary) -> Result<(), ForgeError>
 fn create_tranche_schedule(funder, beneficiary, token, tranches: Vec<Tranche>) -> Result<u64, ForgeError>
 fn get_tranche_schedule(schedule_id) -> Result<TrancheSchedule, ForgeError>
 fn revoke_tranche_schedule(schedule_id) -> Result<i128, ForgeError>
-// both kinds
+// cliffed tranches (per-tranche cliff + linear duration)
+fn create_tranche_vesting_schedule(funder, beneficiary, token, tranches: Vec<VestingTranche>) -> Result<u64, ForgeError>
+fn get_tranche_vesting_schedule(schedule_id) -> Result<TrancheVestingSchedule, ForgeError>
+fn claim_tranche(schedule_id, tranche_index: u32) -> Result<i128, ForgeError>
+fn claimable_tranche(schedule_id, tranche_index: u32) -> Result<i128, ForgeError>
+// all kinds
 fn claim(schedule_id) -> Result<i128, ForgeError>
 fn claim_for(schedule_id, beneficiary) -> Result<i128, ForgeError>
 fn claimable(schedule_id) -> Result<i128, ForgeError>
@@ -89,6 +95,43 @@ creation:
 A first tranche at `unlock_at == 0` unlocks at the creation timestamp — the
 "TGE tranche" of a typical agreement. The table is validated, stored once, and
 immutable afterwards.
+
+### Cliffed-tranche shape (issue #1005)
+
+`VestingTranche { amount, cliff, duration }` is a different shape from the
+discrete `Tranche { unlock_at, amount }`: each entry vests its own `amount`
+**linearly** from its own `cliff` offset through its own `duration` offset
+(both seconds measured from the shared schedule start), independently of every
+other entry. Tranches may overlap or have unrelated cliffs and durations.
+
+```text
+tranche 0: 0 ----cliff 0-------------------- duration 1_000  => 1_000 linear
+tranche 1: 0 --------cliff 500-------------------- duration 2_000 => 2_000 linear
+tranche 2: 0 -------------cliff 1_000-------------------- duration 4_000 => 3_000 linear
+```
+
+Validation at creation: non-empty table of at most `MAX_TRANCHES` entries,
+every `amount > 0`, `duration > 0`, `duration <= MAX_VESTING_DURATION`,
+`cliff <= duration`, sum fitting in `i128`, and `funder != beneficiary`.
+Creation requires both funder and beneficiary signatures and pulls the total
+from the funder into custody before writing the persistent record.
+
+- Each tranche's vested amount at elapsed time `t` is `0` before its cliff,
+  `amount` at/after its duration, and
+  `floor(amount * (t - cliff) / (duration - cliff))` in between.
+- `claimable(schedule_id)` / `claim(schedule_id)` aggregate all tranches;
+  `claimable_tranche` / `claim_tranche(schedule_id, index)` read or claim one
+  zero-based tranche and leave the others untouched. Per-tranche claimed
+  counters (`tranche_claimed`) keep both entrypoints reconciled, and each
+  tranche's floor residue is paid by its final claim.
+- An out-of-range index returns `ForgeError::TrancheIndexOutOfRange`.
+- `create_tranche_vesting_schedule` publishes `TrancheVestingCreated`;
+  `claim_tranche` and aggregate `claim` publish `TrancheClaimed` for each
+  tranche that paid a non-zero amount.
+- Reassignment and the existing revocation/refund entrypoints remain scoped
+  to linear and discrete-tranche schedules; a cliffed-tranche id returns
+  `NotFound` there and cannot be reassigned. All three kinds share the id
+  counter, persistent storage layout, TTL keeper, and enumeration indexes.
 
 ## Release Formula
 
@@ -286,6 +329,8 @@ enum DataKey {
     Schedule(u64),
     /// Persistent discrete-unlock `TrancheSchedule` record.
     TrancheSchedule(u64),
+    /// Persistent cliffed-tranche `TrancheVestingSchedule` record.
+    TrancheVesting(u64),
     /// Instance-only monotonic id counter (`u64`).
     Count,
     /// Persistent frozen, unclaimed amount owed to a former beneficiary.
@@ -305,7 +350,8 @@ enum DataKey {
 ### Storage Model & TTL Keepers
 
 - **`DataKey::Schedule(u64)`** and **`DataKey::TrancheSchedule(u64)`**
-  hold the full schedule records described above.
+  hold the full linear and discrete-tranche records; **`DataKey::TrancheVesting(u64)`**
+  holds the cliffed-tranche record described above.
 - **`FormerBeneficiaryClaim(u64, Address)`**, **`RevokedRefund(u64)`** and
   **`PendingBeneficiary(u64)`** are persistent per-id companion entries, so a
   reassignment or revocation balance survives independently of the schedule

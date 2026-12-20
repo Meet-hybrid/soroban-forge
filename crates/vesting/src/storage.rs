@@ -12,7 +12,7 @@ use soroban_forge_shared_utils::ttl::{BUMP_AMOUNT, BUMP_THRESHOLD};
 use soroban_forge_shared_utils::ForgeError;
 use soroban_sdk::{Address, Env};
 
-use crate::{DataKey, TrancheSchedule, Vesting, VestingSchedule};
+use crate::{DataKey, TrancheSchedule, TrancheVestingSchedule, Vesting, VestingSchedule};
 
 impl Vesting {
     pub(super) fn load_linear(env: &Env, schedule_id: u64) -> Result<VestingSchedule, ForgeError> {
@@ -46,6 +46,31 @@ impl Vesting {
 
     pub(super) fn store_tranche(env: &Env, schedule_id: u64, schedule: &TrancheSchedule) {
         let key = DataKey::TrancheSchedule(schedule_id);
+        env.storage().persistent().set(&key, schedule);
+        bump_entry(env, &key);
+        remove_instance_if_present(env, &key);
+    }
+
+    pub(super) fn load_tranche_vesting(
+        env: &Env,
+        schedule_id: u64,
+    ) -> Result<TrancheVestingSchedule, ForgeError> {
+        let key = DataKey::TrancheVesting(schedule_id);
+        if let Some(schedule) = env.storage().persistent().get(&key) {
+            return Ok(schedule);
+        }
+        env.storage()
+            .instance()
+            .get(&key)
+            .ok_or(ForgeError::NotFound)
+    }
+
+    pub(super) fn store_tranche_vesting(
+        env: &Env,
+        schedule_id: u64,
+        schedule: &TrancheVestingSchedule,
+    ) {
+        let key = DataKey::TrancheVesting(schedule_id);
         env.storage().persistent().set(&key, schedule);
         bump_entry(env, &key);
         remove_instance_if_present(env, &key);
@@ -119,6 +144,7 @@ impl Vesting {
     pub(super) fn touch_schedule_ttl(env: &Env, schedule_id: u64) -> Result<(), ForgeError> {
         let linear_key = DataKey::Schedule(schedule_id);
         let tranche_key = DataKey::TrancheSchedule(schedule_id);
+        let cliffed_key = DataKey::TrancheVesting(schedule_id);
 
         if env.storage().persistent().has(&linear_key) {
             bump_entry(env, &linear_key);
@@ -134,6 +160,11 @@ impl Vesting {
         } else if env.storage().instance().has(&tranche_key) {
             let schedule = Self::load_tranche(env, schedule_id)?;
             Self::store_tranche(env, schedule_id, &schedule);
+        } else if env.storage().persistent().has(&cliffed_key) {
+            bump_entry(env, &cliffed_key);
+        } else if env.storage().instance().has(&cliffed_key) {
+            let schedule = Self::load_tranche_vesting(env, schedule_id)?;
+            Self::store_tranche_vesting(env, schedule_id, &schedule);
         } else {
             return Err(ForgeError::NotFound);
         }

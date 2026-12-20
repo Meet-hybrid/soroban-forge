@@ -66,6 +66,10 @@ pub enum ForgeError {
     ReleasePending = 16,
     /// The current lifecycle state does not allow the operation.
     InvalidState = 17,
+    /// A tranche index passed to a per-tranche vesting operation is outside
+    /// the schedule's tranche table; inspect the recorded tranche count and
+    /// retry with a valid zero-based index.
+    TrancheIndexOutOfRange = 18,
 }
 
 /// Broad class of a [`ForgeError`], for clients that branch on the kind of
@@ -470,6 +474,10 @@ mod tests {
             (
                 ForgeError::InvalidState,
                 "the current lifecycle state does not allow the operation; the caller should inspect the entity's current state and retry when it enters an appropriate state"
+            ),
+            (
+                ForgeError::TrancheIndexOutOfRange,
+                "a tranche index passed to a per-tranche vesting operation is outside the schedule's tranche table; the caller should inspect the recorded tranche count and retry with a valid zero-based index"
             ),
         ];
     }
