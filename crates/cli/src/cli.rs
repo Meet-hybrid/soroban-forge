@@ -429,3 +429,244 @@ pub struct TtlAuditArgs {
     #[arg(long)]
     pub source: Option<String>,
 }
+
+#[derive(Args, Debug, Clone)]
+pub struct WalletArgs {
+    #[command(subcommand)]
+    pub command: WalletCommand,
+}
+
+#[derive(Subcommand, Debug, Clone)]
+pub enum WalletCommand {
+    /// Display wallet owners, threshold, and optional token balance.
+    Info(WalletInfoArgs),
+    /// List wallet owners.
+    Owners(WalletViewArgs),
+    /// Show wallet approval threshold.
+    Threshold(WalletViewArgs),
+    /// Show wallet balance for a SEP-41 token.
+    Balance(WalletBalanceArgs),
+    /// Inspect a multi-sig transaction and its preview/approval status.
+    Tx(WalletTxArgs),
+    /// List recent wallet transactions.
+    List(WalletListArgs),
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct WalletViewArgs {
+    /// Multi-sig wallet contract address or alias.
+    #[arg(long)]
+    pub contract: String,
+    /// Network name to use.
+    #[arg(long)]
+    pub network: Option<String>,
+    #[arg(long)]
+    pub network_profile: Option<String>,
+    #[arg(long)]
+    pub rpc_url: Option<String>,
+    #[arg(long)]
+    pub network_passphrase: Option<String>,
+    /// Public source account used for read-only simulation; no keys are needed.
+    #[arg(
+        long = "source-account",
+        default_value = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF"
+    )]
+    pub source_account: String,
+    /// Output as JSON.
+    #[arg(long, default_value_t = false)]
+    pub json: bool,
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct WalletInfoArgs {
+    /// Multi-sig wallet contract address or alias.
+    #[arg(long)]
+    pub contract: String,
+    /// Optional SEP-41 token contract address to also query balance.
+    #[arg(long)]
+    pub token: Option<String>,
+    /// Network name to use.
+    #[arg(long)]
+    pub network: Option<String>,
+    #[arg(long)]
+    pub network_profile: Option<String>,
+    #[arg(long)]
+    pub rpc_url: Option<String>,
+    #[arg(long)]
+    pub network_passphrase: Option<String>,
+    #[arg(
+        long = "source-account",
+        default_value = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF"
+    )]
+    pub source_account: String,
+    /// Output as JSON.
+    #[arg(long, default_value_t = false)]
+    pub json: bool,
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct WalletBalanceArgs {
+    /// Multi-sig wallet contract address or alias.
+    #[arg(long)]
+    pub contract: String,
+    /// SEP-41 token contract address.
+    #[arg(long)]
+    pub token: String,
+    /// Network name to use.
+    #[arg(long)]
+    pub network: Option<String>,
+    #[arg(long)]
+    pub network_profile: Option<String>,
+    #[arg(long)]
+    pub rpc_url: Option<String>,
+    #[arg(long)]
+    pub network_passphrase: Option<String>,
+    #[arg(
+        long = "source-account",
+        default_value = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF"
+    )]
+    pub source_account: String,
+    /// Output as JSON.
+    #[arg(long, default_value_t = false)]
+    pub json: bool,
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct WalletTxArgs {
+    /// Multi-sig wallet contract address or alias.
+    #[arg(long)]
+    pub contract: String,
+    /// Transaction ID to inspect.
+    #[arg(long = "tx-id")]
+    pub tx_id: u64,
+    /// Include `get_tx_preview` output.
+    #[arg(long, default_value_t = true)]
+    pub preview: bool,
+    /// Network name to use.
+    #[arg(long)]
+    pub network: Option<String>,
+    #[arg(long)]
+    pub network_profile: Option<String>,
+    #[arg(long)]
+    pub rpc_url: Option<String>,
+    #[arg(long)]
+    pub network_passphrase: Option<String>,
+    #[arg(
+        long = "source-account",
+        default_value = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF"
+    )]
+    pub source_account: String,
+    /// Output as JSON.
+    #[arg(long, default_value_t = false)]
+    pub json: bool,
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct WalletListArgs {
+    /// Multi-sig wallet contract address or alias.
+    #[arg(long)]
+    pub contract: String,
+    /// Maximum number of recent transactions to show.
+    #[arg(long, default_value_t = 10)]
+    pub limit: u64,
+    /// Network name to use.
+    #[arg(long)]
+    pub network: Option<String>,
+    #[arg(long)]
+    pub network_profile: Option<String>,
+    #[arg(long)]
+    pub rpc_url: Option<String>,
+    #[arg(long)]
+    pub network_passphrase: Option<String>,
+    #[arg(
+        long = "source-account",
+        default_value = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF"
+    )]
+    pub source_account: String,
+    /// Output as JSON.
+    #[arg(long, default_value_t = false)]
+    pub json: bool,
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct VestingArgs {
+    #[command(subcommand)]
+    pub command: VestingCommand,
+}
+
+#[derive(Subcommand, Debug, Clone)]
+pub enum VestingCommand {
+    /// Inspect a linear or tranche vesting schedule by ID.
+    Show(VestingShowArgs),
+    /// List vesting schedules for an owner with filtering and pagination.
+    List(VestingListArgs),
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct VestingShowArgs {
+    /// Vesting contract address or alias.
+    #[arg(long)]
+    pub contract: String,
+    /// Vesting schedule ID.
+    #[arg(long = "schedule-id")]
+    pub schedule_id: u64,
+    /// Schedule kind (`auto`, `linear`, or `tranche`).
+    #[arg(long, default_value = "auto", value_parser = ["auto", "linear", "tranche"])]
+    pub kind: String,
+    /// Network name to use.
+    #[arg(long)]
+    pub network: Option<String>,
+    #[arg(long)]
+    pub network_profile: Option<String>,
+    #[arg(long)]
+    pub rpc_url: Option<String>,
+    #[arg(long)]
+    pub network_passphrase: Option<String>,
+    #[arg(
+        long = "source-account",
+        default_value = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF"
+    )]
+    pub source_account: String,
+    /// Output as JSON.
+    #[arg(long, default_value_t = false)]
+    pub json: bool,
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct VestingListArgs {
+    /// Vesting contract address or alias.
+    #[arg(long)]
+    pub contract: String,
+    /// Beneficiary/owner address to filter schedules.
+    #[arg(long)]
+    pub owner: String,
+    /// Optional status filter (e.g. `Active`, `Revoked`, `Completed`).
+    #[arg(long)]
+    pub filter: Option<String>,
+    /// Pagination offset.
+    #[arg(long, default_value_t = 0)]
+    pub offset: usize,
+    /// Maximum number of matching schedules to return.
+    #[arg(long, default_value_t = 10)]
+    pub limit: usize,
+    /// Highest schedule ID to probe when scanning schedules.
+    #[arg(long = "max-id", default_value_t = 20)]
+    pub max_id: u64,
+    /// Network name to use.
+    #[arg(long)]
+    pub network: Option<String>,
+    #[arg(long)]
+    pub network_profile: Option<String>,
+    #[arg(long)]
+    pub rpc_url: Option<String>,
+    #[arg(long)]
+    pub network_passphrase: Option<String>,
+    #[arg(
+        long = "source-account",
+        default_value = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF"
+    )]
+    pub source_account: String,
+    /// Output as JSON.
+    #[arg(long, default_value_t = false)]
+    pub json: bool,
+}
