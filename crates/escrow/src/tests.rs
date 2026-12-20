@@ -153,6 +153,8 @@ fn legacy_record_fixture_decodes_and_round_trips_through_current_schema() {
     assert_eq!(round_tripped.remaining(), AMOUNT);
 }
 
+/// Verifies that escrow policy violations and cross-contract token failures
+/// remain in their distinct shared error categories at observable boundaries.
 #[test]
 fn escrow_error_surface_keeps_validation_and_token_failures_distinct() {
     let (env, token, _tc, _contract_id, client, accounts) = setup!();
