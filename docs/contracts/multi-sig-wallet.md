@@ -210,6 +210,9 @@ an owner clears their pending approvals, including those made in a batch.
 
 ## Guardian-based time-locked recovery (issue #717)
 
+For a call-by-call example and troubleshooting, see the
+[guardian recovery walkthrough](multi-sig-wallet-recovery.md).
+
 If owners of a wallet lose enough keys to drop below the approval threshold,
 the normal flow stops working: there is no way to `add_owner` or
 `remove_owner` without the existing threshold. The recovery flow lets
