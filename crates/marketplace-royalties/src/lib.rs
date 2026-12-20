@@ -4556,8 +4556,9 @@ mod tests {
         ];
         client.set_royalty_splits(collection, &splits);
 
-        let cfg_events = env.events().all().filter_by_contract(&contract_id).events();
-        assert_eq!(cfg_events.len(), 2);
+        let all_events = env.events().all();
+        let cfg_events = all_events.filter_by_contract(&contract_id);
+        assert_eq!(cfg_events.events().len(), 2);
 
         // 101 * 333 / 10_000 = 3; 101 * 333 / 10_000 = 3; 101 * 334 / 10_000 = 3.
         // Total royalties = 9, seller receives 92 (including dust).
