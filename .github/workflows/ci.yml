@@ -21,6 +21,15 @@ jobs:
         run: bash scripts/forgeguard/test-scan.sh
       - name: ForgeReview regression tests
         run: bash scripts/forgereview/test-review.sh
+      - name: TTL health-check script self-test
+        run: |
+          bash -n scripts/ttl-health-check.sh
+          bash scripts/ttl-health-check.sh --self-test
+      - name: TypeScript SDK tests and coverage
+        working-directory: packages/typescript-sdk
+        run: |
+          npm ci --ignore-scripts
+          npm run test:coverage
       - name: GitHub Actions workflow lint
         run: python3 scripts/ci/lint-workflows.py
       - name: Focused crate path-matrix regression tests

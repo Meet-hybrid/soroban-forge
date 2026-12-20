@@ -19,3 +19,5 @@ pub mod storage_diff;
 pub mod test;
 pub mod ttl_audit;
 pub mod verify;
+pub mod vesting;
+pub mod wallet;
