@@ -46,6 +46,10 @@ Signers/wallets are supplied per call via `MethodOptions` (`sign`, `simulate`,
 etc.) — see the
 [stellar-sdk contract client docs](https://stellar.github.io/js-stellar-sdk/).
 
+## Examples
+
+[Worked example (read, write, errors, retry)](../../docs/sdk/examples/dao-governance.md).
+
 ## Provenance
 
 Regenerate after any contract interface change:
