@@ -17,6 +17,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Block auto-run configs, binary payloads and npm lifecycle hooks
         run: bash scripts/check-repo-hygiene.sh
+      - name: Contract API reference drift check
+        run: node scripts/generate-contract-api-reference.mjs --check
       - name: ForgeGuard scanner regression tests
         run: bash scripts/forgeguard/test-scan.sh
       - name: ForgeReview regression tests

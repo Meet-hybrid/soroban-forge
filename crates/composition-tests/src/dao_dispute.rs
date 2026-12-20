@@ -114,6 +114,20 @@ fn dao_proposal_resolves_disputed_escrow() {
     );
     assert_balances(&token, minted, &holders, &bond_posted);
 
+    // The target resolves the escrow, then reports failure. The DAO dispatch
+    // error must roll back the escrow resolution, transfer, and proposal state.
+    resolver.set_fail_after_resolve(&true);
+    assert_eq!(
+        dao.try_execute(&proposal_id).unwrap_err().unwrap(),
+        ForgeError::ContractInvocationFailed
+    );
+    let after_failed_dispatch = dao.get_proposal(&proposal_id);
+    assert_eq!(after_failed_dispatch.state, ProposalState::Succeeded);
+    assert_eq!(after_failed_dispatch.bond_state, BondState::Posted);
+    assert_eq!(escrow.get_status(&escrow_number), EscrowStatus::Disputed);
+    assert_balances(&token, minted, &holders, &bond_posted);
+
+    resolver.set_fail_after_resolve(&false);
     dao.execute(&proposal_id);
     let proposal = dao.get_proposal(&proposal_id);
     assert_eq!(proposal.state, ProposalState::Executed);
@@ -131,6 +145,7 @@ struct EscrowDaoResolver;
 enum ResolverKey {
     Escrow,
     EscrowId,
+    FailAfterResolve,
 }
 
 #[contractimpl]
@@ -139,6 +154,12 @@ impl EscrowDaoResolver {
         let storage = env.storage().instance();
         storage.set(&ResolverKey::Escrow, &escrow);
         storage.set(&ResolverKey::EscrowId, &escrow_id);
+    }
+
+    pub fn set_fail_after_resolve(env: Env, fail: bool) {
+        env.storage()
+            .instance()
+            .set(&ResolverKey::FailAfterResolve, &fail);
     }
 
     pub fn execute(env: Env, action: Bytes) -> Result<(), ForgeError> {
@@ -150,6 +171,9 @@ impl EscrowDaoResolver {
         let escrow_address: Address = storage.get(&ResolverKey::Escrow).unwrap();
         let escrow_id: u64 = storage.get(&ResolverKey::EscrowId).unwrap();
         SorobanForgeEscrowClient::new(&env, &escrow_address).resolve(&escrow_id, &true);
+        if storage.get(&ResolverKey::FailAfterResolve).unwrap_or(false) {
+            return Err(ForgeError::ContractInvocationFailed);
+        }
         Ok(())
     }
 }

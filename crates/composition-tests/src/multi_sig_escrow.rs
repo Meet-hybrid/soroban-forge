@@ -2,7 +2,7 @@
 
 use super::*;
 use soroban_forge_escrow::{Escrow, EscrowStatus, SorobanForgeEscrowClient};
-use soroban_forge_multi_sig_wallet::{MultiSigWallet, SorobanForgeMultiSigWalletClient};
+use soroban_forge_multi_sig_wallet::{MultiSigWallet, SorobanForgeMultiSigWalletClient, TxStatus};
 use soroban_forge_shared_utils::ForgeError;
 use soroban_sdk::testutils::{Address as _, Ledger as _};
 use soroban_sdk::token::{Client as TokenClient, StellarAssetClient};
@@ -112,6 +112,97 @@ fn threshold_approved_wallet_action_funds_and_releases_escrow() {
     );
     let seller_paid = [0, 0, 0, 0, AMOUNT, 0, 0, 0, 0, 0, 0];
     assert_balances(&token, AMOUNT, &holders, &seller_paid);
+}
+
+#[test]
+fn wallet_escrow_insufficient_funds_rolls_back_and_retry_conserves() {
+    let (env, accounts) = setup_env();
+    env.ledger().set_timestamp(START);
+
+    let token_admin_id = Address::generate(&env);
+    let token_id = env
+        .register_stellar_asset_contract_v2(token_admin_id.clone())
+        .address();
+    let token_admin = StellarAssetClient::new(&env, &token_id);
+    let token = TokenClient::new(&env, &token_id);
+    let wallet_id = env.register(MultiSigWallet, ());
+    let wallet = SorobanForgeMultiSigWalletClient::new(&env, &wallet_id);
+    let escrow_id = env.register(Escrow, ());
+    let escrow = SorobanForgeEscrowClient::new(&env, &escrow_id);
+    let adapter_id = env.register(EscrowFundingAdapter, ());
+    let adapter = EscrowFundingAdapterClient::new(&env, &adapter_id);
+
+    let owners = soroban_sdk::vec![
+        &env,
+        accounts.user1.clone(),
+        accounts.user2.clone(),
+        accounts.user3.clone()
+    ];
+    wallet.initialize(&owners, &2);
+    adapter.initialize(
+        &wallet_id,
+        &escrow_id,
+        &accounts.validator,
+        &accounts.arbiter,
+        &token_id,
+        &AMOUNT,
+        &TIMEOUT,
+        &REVIEW_PERIOD,
+    );
+
+    // Wallet is one token short: the adapter creates the escrow, then the
+    // deposit token transfer fails inside the wallet execution frame.
+    token_admin.mint(&accounts.deployer, &1);
+    token_admin.mint(&wallet_id, &(AMOUNT - 1));
+
+    let holders = [
+        accounts.deployer.clone(),
+        accounts.user1.clone(),
+        accounts.user2.clone(),
+        accounts.user3.clone(),
+        accounts.validator.clone(),
+        accounts.arbiter.clone(),
+        token_admin_id,
+        token_id.clone(),
+        wallet_id,
+        escrow_id,
+        adapter_id.clone(),
+    ];
+    let short_wallet = [1, 0, 0, 0, 0, 0, 0, 0, AMOUNT - 1, 0, 0];
+    assert_balances(&token, AMOUNT, &holders, &short_wallet);
+
+    let payload = Bytes::from_slice(&env, b"fund-escrow");
+    let args = soroban_sdk::vec![&env, payload.into_val(&env)];
+    let tx_id = wallet.submit_call(
+        &accounts.user1,
+        &adapter_id,
+        &Symbol::new(&env, "execute"),
+        &args,
+        &None,
+    );
+    wallet.confirm(&tx_id, &accounts.user1);
+    wallet.confirm(&tx_id, &accounts.user2);
+
+    assert_eq!(
+        wallet.try_execute(&tx_id),
+        Err(Ok(ForgeError::ContractInvocationFailed))
+    );
+    assert_eq!(wallet.get_tx(&tx_id).status, TxStatus::Pending);
+    assert_eq!(adapter.escrow_id(), None);
+    assert_eq!(escrow.try_get_status(&1), Err(Ok(ForgeError::NotFound)));
+    assert_balances(&token, AMOUNT, &holders, &short_wallet);
+
+    // Top up without minting so conservation tracks the same supply, then retry.
+    wallet.deposit(&token_id, &accounts.deployer, &1);
+    let wallet_ready = [0, 0, 0, 0, 0, 0, 0, 0, AMOUNT, 0, 0];
+    assert_balances(&token, AMOUNT, &holders, &wallet_ready);
+
+    wallet.execute(&tx_id);
+    let created_escrow_id = adapter.escrow_id().expect("escrow created on retry");
+    assert_eq!(created_escrow_id, 1);
+    assert_eq!(escrow.get_status(&created_escrow_id), EscrowStatus::Funded);
+    let escrow_funded = [0, 0, 0, 0, 0, 0, 0, 0, 0, AMOUNT, 0];
+    assert_balances(&token, AMOUNT, &holders, &escrow_funded);
 }
 
 #[contract]
