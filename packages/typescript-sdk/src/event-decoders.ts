@@ -40,6 +40,7 @@ export interface ForgeAbiTypeMap {
   "udt:Proposal": ForgeStruct;
   "udt:ProposalState": ForgeEnum;
   "vec<udt:MetricQuota>": ForgeVec;
+  "vec<udt:RoyaltyShare>": ForgeVec;
 }
 export type ForgeAbiType = keyof ForgeAbiTypeMap;
 
@@ -61,7 +62,11 @@ const SUBSCRIPTION_BALANCE = {
 export const ESCROW_EVENT_SPECS = {
   ArbiterReplaced: {
     topics: 1,
-    fields: { escrow_id: "u64", old_arbiter: "address", new_arbiter: "address" },
+    fields: {
+      escrow_id: "u64",
+      old_arbiter: "address",
+      new_arbiter: "address",
+    },
   },
   BasketCancelled: { topics: 1, fields: BASKET_DATA },
   BasketCreated: { topics: 1, fields: BASKET_DATA },
@@ -211,7 +216,11 @@ export const VESTING_EVENT_SPECS = {
 export const MULTISIG_EVENT_SPECS = {
   GuardiansSet: {
     topics: 0,
-    fields: { guardian_count: "u32", guardian_threshold: "u32", delay_seconds: "u64" },
+    fields: {
+      guardian_count: "u32",
+      guardian_threshold: "u32",
+      delay_seconds: "u64",
+    },
   },
   RecoveryApproved: {
     topics: 1,
@@ -222,8 +231,14 @@ export const MULTISIG_EVENT_SPECS = {
       executable_after: "option<u64>",
     },
   },
-  RecoveryCancelled: { topics: 1, fields: { lost_owner: "address", canceller: "address" } },
-  RecoveryExecuted: { topics: 1, fields: { lost_owner: "address", new_owner: "address" } },
+  RecoveryCancelled: {
+    topics: 1,
+    fields: { lost_owner: "address", canceller: "address" },
+  },
+  RecoveryExecuted: {
+    topics: 1,
+    fields: { lost_owner: "address", new_owner: "address" },
+  },
   RecoveryProposed: {
     topics: 1,
     fields: {
@@ -310,19 +325,39 @@ export const SUBSCRIPTION_EVENT_SPECS = {
 export const MARKETPLACE_EVENT_SPECS = {
   RecipientRotationAccepted: {
     topics: 1,
-    fields: { collection: "address", previous: "address", new_recipient: "address" },
+    fields: {
+      collection: "address",
+      previous: "address",
+      new_recipient: "address",
+    },
   },
   RecipientRotationCancelled: {
     topics: 1,
-    fields: { collection: "address", current: "address", new_recipient: "address" },
+    fields: {
+      collection: "address",
+      current: "address",
+      new_recipient: "address",
+    },
   },
   RecipientRotationProposed: {
     topics: 1,
-    fields: { collection: "address", current: "address", new_recipient: "address" },
+    fields: {
+      collection: "address",
+      current: "address",
+      new_recipient: "address",
+    },
   },
   RoyaltyConfigured: {
     topics: 1,
     fields: { collection: "address", recipient: "address", bps: "u32" },
+  },
+  RoyaltySplitsConfigured: {
+    topics: 1,
+    fields: {
+      collection: "address",
+      recipients: "vec<udt:RoyaltyShare>",
+      total_bps: "u32",
+    },
   },
   SaleSettled: {
     topics: 1,
@@ -438,11 +473,26 @@ export type ForgeEventsOf<C extends string, S extends ForgeEventSpecs> = {
   };
 }[keyof S & string];
 
-export type EscrowContractEvent = ForgeEventsOf<"escrow", typeof ESCROW_EVENT_SPECS>;
-export type VestingContractEvent = ForgeEventsOf<"vesting", typeof VESTING_EVENT_SPECS>;
-export type MultisigContractEvent = ForgeEventsOf<"multisig", typeof MULTISIG_EVENT_SPECS>;
-export type SubscriptionContractEvent = ForgeEventsOf<"subscription", typeof SUBSCRIPTION_EVENT_SPECS>;
-export type MarketplaceContractEvent = ForgeEventsOf<"marketplace", typeof MARKETPLACE_EVENT_SPECS>;
+export type EscrowContractEvent = ForgeEventsOf<
+  "escrow",
+  typeof ESCROW_EVENT_SPECS
+>;
+export type VestingContractEvent = ForgeEventsOf<
+  "vesting",
+  typeof VESTING_EVENT_SPECS
+>;
+export type MultisigContractEvent = ForgeEventsOf<
+  "multisig",
+  typeof MULTISIG_EVENT_SPECS
+>;
+export type SubscriptionContractEvent = ForgeEventsOf<
+  "subscription",
+  typeof SUBSCRIPTION_EVENT_SPECS
+>;
+export type MarketplaceContractEvent = ForgeEventsOf<
+  "marketplace",
+  typeof MARKETPLACE_EVENT_SPECS
+>;
 export type DaoContractEvent = ForgeEventsOf<"dao", typeof DAO_EVENT_SPECS>;
 
 /** Any decoded event from any of the six contracts (discriminate on `contract` then `event`). */
@@ -498,6 +548,7 @@ const SCVAL_KINDS: Record<ForgeAbiType, ReadonlyArray<string>> = {
   "udt:Proposal": ["scvMap"],
   "udt:ProposalState": ["scvVec", "scvU32"],
   "vec<udt:MetricQuota>": ["scvVec"],
+  "vec<udt:RoyaltyShare>": ["scvVec"],
 };
 
 /** `EscrowCreated` -> `escrow_created`: the symbol a contract publishes in `topic[0]`. */
@@ -634,9 +685,14 @@ function decodeUnchecked(
   try {
     valueScVal = xdr.ScVal.fromXDR(raw.value, "base64");
   } catch {
-    return fail(contract, "malformed_value", "value is not valid base64 ScVal XDR", {
-      eventName: name,
-    });
+    return fail(
+      contract,
+      "malformed_value",
+      "value is not valid base64 ScVal XDR",
+      {
+        eventName: name,
+      },
+    );
   }
 
   const entries = new Map<string, xdr.ScVal>();
@@ -645,9 +701,14 @@ function decodeUnchecked(
     for (const entry of valueScVal.map() ?? []) {
       const key = entry.key();
       if (scvKind(key) !== "scvSymbol") {
-        return fail(contract, "malformed_value", "value map contains a non-symbol key", {
-          eventName: name,
-        });
+        return fail(
+          contract,
+          "malformed_value",
+          "value map contains a non-symbol key",
+          {
+            eventName: name,
+          },
+        );
       }
       const keyName = String(scValToNative(key));
       if (entries.has(keyName)) {
@@ -672,10 +733,15 @@ function decodeUnchecked(
   for (const field of dataNames) {
     const entry = entries.get(field);
     if (entry === undefined) {
-      return fail(contract, "missing_field", `value is missing field '${field}'`, {
-        eventName: name,
-        field,
-      });
+      return fail(
+        contract,
+        "missing_field",
+        `value is missing field '${field}'`,
+        {
+          eventName: name,
+          field,
+        },
+      );
     }
     const converted = convertField(field, spec.fields[field], entry);
     if ("message" in converted) {
@@ -706,26 +772,64 @@ function decodeWithSpecs(
   }
 }
 
-export function decodeEscrowEvent(raw: RawContractEvent): EventDecodeResult<EscrowContractEvent> {
-  return decodeWithSpecs("escrow", ESCROW_EVENT_SPECS, raw) as EventDecodeResult<EscrowContractEvent>;
+export function decodeEscrowEvent(
+  raw: RawContractEvent,
+): EventDecodeResult<EscrowContractEvent> {
+  return decodeWithSpecs(
+    "escrow",
+    ESCROW_EVENT_SPECS,
+    raw,
+  ) as EventDecodeResult<EscrowContractEvent>;
 }
-export function decodeVestingEvent(raw: RawContractEvent): EventDecodeResult<VestingContractEvent> {
-  return decodeWithSpecs("vesting", VESTING_EVENT_SPECS, raw) as EventDecodeResult<VestingContractEvent>;
+export function decodeVestingEvent(
+  raw: RawContractEvent,
+): EventDecodeResult<VestingContractEvent> {
+  return decodeWithSpecs(
+    "vesting",
+    VESTING_EVENT_SPECS,
+    raw,
+  ) as EventDecodeResult<VestingContractEvent>;
 }
-export function decodeMultisigEvent(raw: RawContractEvent): EventDecodeResult<MultisigContractEvent> {
-  return decodeWithSpecs("multisig", MULTISIG_EVENT_SPECS, raw) as EventDecodeResult<MultisigContractEvent>;
+export function decodeMultisigEvent(
+  raw: RawContractEvent,
+): EventDecodeResult<MultisigContractEvent> {
+  return decodeWithSpecs(
+    "multisig",
+    MULTISIG_EVENT_SPECS,
+    raw,
+  ) as EventDecodeResult<MultisigContractEvent>;
 }
-export function decodeSubscriptionEvent(raw: RawContractEvent): EventDecodeResult<SubscriptionContractEvent> {
-  return decodeWithSpecs("subscription", SUBSCRIPTION_EVENT_SPECS, raw) as EventDecodeResult<SubscriptionContractEvent>;
+export function decodeSubscriptionEvent(
+  raw: RawContractEvent,
+): EventDecodeResult<SubscriptionContractEvent> {
+  return decodeWithSpecs(
+    "subscription",
+    SUBSCRIPTION_EVENT_SPECS,
+    raw,
+  ) as EventDecodeResult<SubscriptionContractEvent>;
 }
-export function decodeMarketplaceEvent(raw: RawContractEvent): EventDecodeResult<MarketplaceContractEvent> {
-  return decodeWithSpecs("marketplace", MARKETPLACE_EVENT_SPECS, raw) as EventDecodeResult<MarketplaceContractEvent>;
+export function decodeMarketplaceEvent(
+  raw: RawContractEvent,
+): EventDecodeResult<MarketplaceContractEvent> {
+  return decodeWithSpecs(
+    "marketplace",
+    MARKETPLACE_EVENT_SPECS,
+    raw,
+  ) as EventDecodeResult<MarketplaceContractEvent>;
 }
-export function decodeDaoEvent(raw: RawContractEvent): EventDecodeResult<DaoContractEvent> {
-  return decodeWithSpecs("dao", DAO_EVENT_SPECS, raw) as EventDecodeResult<DaoContractEvent>;
+export function decodeDaoEvent(
+  raw: RawContractEvent,
+): EventDecodeResult<DaoContractEvent> {
+  return decodeWithSpecs(
+    "dao",
+    DAO_EVENT_SPECS,
+    raw,
+  ) as EventDecodeResult<DaoContractEvent>;
 }
 
-export function isForgeContractName(value: unknown): value is ForgeContractName {
+export function isForgeContractName(
+  value: unknown,
+): value is ForgeContractName {
   return (
     typeof value === "string" &&
     (FORGE_CONTRACT_NAMES as ReadonlyArray<string>).includes(value)
@@ -766,7 +870,10 @@ export function decodeIndexedEvents(
   decoders: ContractDecoderMap = {},
 ): DecodedIndexedEvent[] {
   return records.map((record) => {
-    const contract = Object.prototype.hasOwnProperty.call(decoders, record.contractId)
+    const contract = Object.prototype.hasOwnProperty.call(
+      decoders,
+      record.contractId,
+    )
       ? decoders[record.contractId]
       : undefined;
     if (contract === undefined) {
