@@ -9,6 +9,8 @@ Soroban smart contracts and developer tooling for the Stellar ecosystem.
   contributor feedback (not an official Drips or Stellar bot)
 - [Focused Crate CI Validation](FOCUSED-CI.md) — changed-crate path-matrix
   resolution, workflow linting, and local regression tests
+- [WASM Size Budgets](WASM-SIZE-BUDGETS.md) — per-contract size budgets, CI
+  reports, PR comments, and the budget update process
 - [Architecture](architecture/architecture.md)
 - [TTL Keeper Operations Runbook](ops/ttl-keeper-runbook.md) — keeper entrypoints, alert thresholds, scheduling, and archival recovery
 - [Best Practices](best-practices/index.md)

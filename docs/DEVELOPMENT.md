@@ -602,7 +602,20 @@ The project uses `-D warnings` (fail on warnings). Fix issues reported by clippy
 
 ## WASM Size Budget
 
-Contracts have a maximum size of 150,000 bytes. This is enforced in CI.
+Every contract is measured in CI and checked against its per-contract
+`baseline_bytes` and `budget_bytes` in
+[`reports/wasm-size-budgets.json`](../reports/wasm-size-budgets.json)
+(150,000-byte repository ceiling). The report fails on over-budget artifacts,
+regressions, missing artifacts, and unbudgeted contracts, uploads a report
+artifact, and updates a sticky table comment on same-repo PRs.
+
+```bash
+python3 scripts/wasm-size-report.py --dry-run
+python3 scripts/ci/test-wasm-size-report.py
+```
+
+See [WASM Size Budgets](WASM-SIZE-BUDGETS.md) for the budget file format and
+the reviewed process for raising a budget.
 
 ### Deployment attestation bundles
 
