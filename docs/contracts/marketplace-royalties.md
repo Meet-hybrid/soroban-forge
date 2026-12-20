@@ -257,7 +257,8 @@ extend it, and proposing the rotation again renews it.
 
 ## Events
 
-- `RoyaltyConfigured` (topic: `collection`) — emitted on `set_royalty` / `set_royalty_splits`. Contains `recipient` and `bps`.
+- `RoyaltyConfigured` (topic: `collection`) — emitted on `set_royalty` / `set_royalty_splits`. Contains `recipient` and `bps` (for multi-recipient splits, the first recipient and total `bps`).
+- `RoyaltySplitsConfigured` (topic: `collection`) — emitted on `set_royalty_splits`. Contains the full ordered `recipients: Vec<RoyaltyShare>` list and `total_bps`.
 - `SaleSettled` (topic: `collection`) — emitted on `settle_sale` / `settle_sales` / `distribute`. Contains `token`, `payer`, `seller`, `royalty_recipient`, `gross_amount`, `seller_net`, `royalty_share`.
 - `RecipientRotationProposed` (topic: `collection`) — emitted on `propose_recipient_rotation`. Contains `current` and `new_recipient`.
 - `RecipientRotationAccepted` (topic: `collection`) — emitted on `accept_recipient_rotation`. Contains `previous` and `new_recipient`.
