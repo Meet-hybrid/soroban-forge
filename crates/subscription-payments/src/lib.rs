@@ -416,6 +416,26 @@ pub trait SorobanForgeSubscriptionPayments {
         amount: i128,
     ) -> Result<i128, soroban_forge_shared_utils::ForgeError>;
 
+    /// Recover surplus prepaid custody without any admin path (#968).
+    ///
+    /// Requires only the subscriber. While `Active`/`Paused`, the surplus is
+    /// the prepaid balance above the amount the open period would bill, so
+    /// recovery can never starve the next charge. Once a charge has failed
+    /// (`PastDue`) or the subscription is `Cancelled`, the whole remaining
+    /// balance is recoverable: no further period can be billed from it
+    /// without the subscriber first topping up. Returns the amount paid
+    /// back; `InsufficientFunds` when nothing is recoverable.
+    fn recover_surplus(
+        env: Env,
+        subscription_id: u64,
+    ) -> Result<i128, soroban_forge_shared_utils::ForgeError>;
+
+    /// Amount `recover_surplus` would pay right now (read-only view, #968).
+    fn recoverable_surplus(
+        env: Env,
+        subscription_id: u64,
+    ) -> Result<i128, soroban_forge_shared_utils::ForgeError>;
+
     /// Authorize automatic prepaid top-ups for `subscription_id` (see the
     /// module docs on prepaid auto-topup), replacing any earlier setting.
     ///
@@ -1537,6 +1557,56 @@ impl SubscriptionPayments {
         Self::store_subscription(&env, subscription_id, &subscription);
         events::balance_refunded(&env, subscription_id, amount, remaining);
         Ok(remaining)
+    }
+
+    fn recoverable_surplus_impl(
+        env: &Env,
+        subscription: &Subscription,
+    ) -> Result<i128, ForgeError> {
+        let balance = subscription.prepaid_balance.unwrap_or(0);
+        if balance <= 0 {
+            return Ok(0);
+        }
+        match subscription.status {
+            SubscriptionStatus::PastDue | SubscriptionStatus::Cancelled => Ok(balance),
+            SubscriptionStatus::Active | SubscriptionStatus::Paused => {
+                let reserve = apply_credit(
+                    Self::derive_period_amount(env, subscription)?,
+                    Self::available_credit(env, subscription.subscription_id),
+                )
+                .0;
+                Ok((balance - reserve).max(0))
+            }
+        }
+    }
+
+    /// Recover surplus prepaid custody; subscriber-only, no admin (#968).
+    pub fn recover_surplus(env: Env, subscription_id: u64) -> Result<i128, ForgeError> {
+        let mut subscription = Self::get_subscription_impl(&env, subscription_id)?;
+        subscription.subscriber.require_auth();
+        let amount = Self::recoverable_surplus_impl(&env, &subscription)?;
+        if amount <= 0 {
+            return Err(ForgeError::InsufficientFunds);
+        }
+        let remaining = subscription.prepaid_balance.unwrap_or(0) - amount;
+        let transfer_result = token::TokenClient::new(&env, &subscription.token).try_transfer(
+            &env.current_contract_address(),
+            &subscription.subscriber,
+            &amount,
+        );
+        if !matches!(transfer_result, Ok(Ok(()))) {
+            return Err(ForgeError::TokenTransferFailed);
+        }
+        subscription.prepaid_balance = Some(remaining);
+        Self::store_subscription(&env, subscription_id, &subscription);
+        events::balance_refunded(&env, subscription_id, amount, remaining);
+        Ok(amount)
+    }
+
+    /// Read-only view of the recoverable surplus (#968).
+    pub fn recoverable_surplus(env: Env, subscription_id: u64) -> Result<i128, ForgeError> {
+        let subscription = Self::get_subscription_impl(&env, subscription_id)?;
+        Self::recoverable_surplus_impl(&env, &subscription)
     }
 
     /// Authorize automatic prepaid top-ups (see the trait docs).

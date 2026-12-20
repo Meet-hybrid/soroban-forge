@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Real-time indexer ingestion with reorg handling.** `createIngestor` streams
+  the six contracts' events from RPC with cursor pagination, persists its cursor
+  and recent ledger hashes (`FileIngestionStore` writes atomically), resumes after
+  a restart, and rolls back and replays ledgers when a stored ledger hash changes.
+  It exposes metrics (with a Prometheus renderer) and alert hooks. Docs:
+  `indexer/docs/ingestion.md` (#1004).
 - **Royalty split dry run.** `validate_royalty_splits` returns the error
   `set_royalty_splits` would, or success, without authorization or writes (#864).
 - **Batch quote for marketplace royalties.** `quote_sales(collection, sales)`

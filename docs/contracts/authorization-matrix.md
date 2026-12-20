@@ -276,6 +276,7 @@ opt-in.
 | `charge` | provider | `NotFound`; `InvalidInput` (not due, paused, cancelled, or past due); `ArithmeticOverflow`; `TokenTransferFailed` | pull mode: subscriber → provider by `transfer_from` under the subscriber's allowance (no subscriber signature); prepaid mode: contract → provider |
 | `deposit` | subscriber | `NotFound`; `InvalidInput` (cancelled or non-positive amount); `ArithmeticOverflow`; `TokenTransferFailed` | subscriber → contract, credited as prepaid balance |
 | `withdraw_balance` | subscriber | `NotFound`; `InsufficientFunds`; `InvalidInput` (non-positive amount); `TokenTransferFailed` | contract → subscriber |
+| `recover_surplus` | subscriber | `NotFound`; `InsufficientFunds` (nothing recoverable); `ArithmeticOverflow` (period derivation); `TokenTransferFailed` | contract → subscriber, prepaid balance above the open period's amount while `Active`/`Paused`, or the whole remainder once `PastDue`/`Cancelled` |
 | `configure_auto_topup` | subscriber | `NotFound`; `Unauthorized`; `InvalidInput` (non-positive topup, negative threshold, cancelled) | none now; authorizes a subscriber → contract pull during a later charge, spending the subscriber's allowance |
 | `disable_auto_topup` | subscriber | `NotFound`; `Unauthorized`; idempotent | none |
 | `charge_catchup` | provider | `NotFound`; `InvalidInput` (past due, bad period count, cancelled, paused); `ArithmeticOverflow`; `TokenTransferFailed` | pull mode: subscriber → provider by `transfer_from` under the subscriber's allowance (no subscriber signature) |
@@ -299,6 +300,7 @@ opt-in.
 | `get_auto_topup` | none | Returns `None` when auto-topup is not configured |
 | `get_usage` | none | `NotFound`; an unused metric reads as a zeroed record |
 | `quote_period` | none | `NotFound`; uses the same derivation as `charge` |
+| `recoverable_surplus` | none | `NotFound`; `ArithmeticOverflow` (period derivation); returns `0` when nothing is recoverable |
 | `get_subscription` | none | `NotFound` for an unknown subscription |
 | `get_trial_end` | none | Trial end timestamp, or `None` when the subscription has no trial |
 | `get_subscription_count` | none | No errors |
