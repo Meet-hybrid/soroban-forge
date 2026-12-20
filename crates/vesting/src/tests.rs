@@ -1,8 +1,9 @@
 use super::*;
 use soroban_forge_shared_utils::{
-    jump_after, jump_before, jump_to, jump_to_timestamp, BalanceSnapshot, TestSac,
-    TEST_START_TIMESTAMP,
+    jump_after, jump_before, jump_to, jump_to_timestamp, BalanceSnapshot, TestSac, BUMP_AMOUNT,
+    BUMP_THRESHOLD, TEST_START_TIMESTAMP,
 };
+use soroban_forge_test_utils::ttl::{advance_ledger, entry_ttl};
 use soroban_forge_test_utils::TestAccounts;
 use soroban_sdk::events::Event as _;
 use soroban_sdk::testutils::{Address as _, Events as _, Ledger as _};
@@ -2431,4 +2432,282 @@ fn revoke_tranche_emits_tranche_revoked_event() {
     }
     .to_xdr(&env, &contract_id)];
     assert_eq!(emitted.events(), expected.as_slice());
+}
+
+// ---------------------------------------------------------------------------
+// Persistent schedule records and TTL keepers (issue #998)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn schedule_records_live_in_persistent_storage_with_ttl() {
+    let (env, token, _tc, contract_id, client, accounts) = setup!();
+    let id = create(&client, &token, &accounts);
+    let key = DataKey::Schedule(id);
+
+    assert_eq!(entry_ttl(&env, &contract_id, &key), BUMP_AMOUNT);
+    env.as_contract(&contract_id, || {
+        assert!(env.storage().persistent().has(&key));
+        assert!(!env.storage().instance().has(&key));
+    });
+
+    env.ledger().set_timestamp(START + DURATION / 2);
+    assert!(client.claim(&id) > 0);
+    assert_eq!(entry_ttl(&env, &contract_id, &key), BUMP_AMOUNT);
+    env.as_contract(&contract_id, || {
+        assert!(!env.storage().instance().has(&key));
+    });
+
+    // A tranche schedule uses its own persistent key, not instance storage.
+    StellarAssetClient::new(&env, &token).mint(&accounts.deployer, &TOTAL);
+    let tranches = soroban_sdk::Vec::from_array(
+        &env,
+        [Tranche {
+            unlock_at: 0,
+            amount: TOTAL,
+        }],
+    );
+    let tranche_id =
+        client.create_tranche_schedule(&accounts.deployer, &accounts.user1, &token, &tranches);
+    let tranche_key = DataKey::TrancheSchedule(tranche_id);
+    assert_eq!(entry_ttl(&env, &contract_id, &tranche_key), BUMP_AMOUNT);
+    env.as_contract(&contract_id, || {
+        assert!(!env.storage().instance().has(&tranche_key));
+    });
+}
+
+#[test]
+fn touch_ttl_extends_without_state_change_and_requires_no_auth() {
+    let (env, token, tc, contract_id, client, accounts) = setup!();
+    let id = create(&client, &token, &accounts);
+    let key = DataKey::Schedule(id);
+    let before = client.get_schedule(&id);
+    let count_before: u64 = env.as_contract(&contract_id, || {
+        env.storage().instance().get(&DataKey::Count).unwrap()
+    });
+
+    advance_ledger(&env, BUMP_THRESHOLD + 1);
+    let aged = entry_ttl(&env, &contract_id, &key);
+    assert_eq!(aged, BUMP_AMOUNT - BUMP_THRESHOLD - 1);
+
+    // Permissionless: an empty auth envelope still succeeds.
+    env.set_auths(&[]);
+    client.touch_ttl(&id);
+
+    assert_eq!(entry_ttl(&env, &contract_id, &key), BUMP_AMOUNT);
+    assert_eq!(client.get_schedule(&id).claimed, before.claimed);
+    assert_eq!(client.get_schedule(&id).status, before.status);
+    assert_eq!(client.get_schedule(&id).beneficiary, before.beneficiary);
+    assert_eq!(tc.balance(&accounts.user1), 0);
+    assert_eq!(tc.balance(&contract_id), TOTAL);
+    let count_after: u64 = env.as_contract(&contract_id, || {
+        env.storage().instance().get(&DataKey::Count).unwrap()
+    });
+    assert_eq!(count_after, count_before);
+
+    // Unknown ids fail loudly without creating an entry.
+    assert_eq!(
+        client.try_touch_ttl(&999).unwrap_err().unwrap(),
+        ForgeError::NotFound
+    );
+    env.as_contract(&contract_id, || {
+        assert!(!env.storage().persistent().has(&DataKey::Schedule(999)));
+    });
+
+    // Tranche schedules support the same keeper call.
+    env.mock_all_auths();
+    StellarAssetClient::new(&env, &token).mint(&accounts.deployer, &TOTAL);
+    let tranches = soroban_sdk::Vec::from_array(
+        &env,
+        [Tranche {
+            unlock_at: 1_000,
+            amount: TOTAL,
+        }],
+    );
+    let tranche_id =
+        client.create_tranche_schedule(&accounts.deployer, &accounts.user1, &token, &tranches);
+    let tranche_key = DataKey::TrancheSchedule(tranche_id);
+    let tranche_before = client.get_tranche_schedule(&tranche_id);
+    advance_ledger(&env, BUMP_THRESHOLD + 1);
+    assert!(entry_ttl(&env, &contract_id, &tranche_key) < BUMP_AMOUNT);
+    client.touch_ttl(&tranche_id);
+    assert_eq!(entry_ttl(&env, &contract_id, &tranche_key), BUMP_AMOUNT);
+    assert_eq!(
+        client.get_tranche_schedule(&tranche_id).claimed,
+        tranche_before.claimed
+    );
+    assert_eq!(
+        client.get_tranche_schedule(&tranche_id).status,
+        tranche_before.status
+    );
+}
+
+#[test]
+fn expired_schedule_fails_loudly_and_recovers_after_restore() {
+    let (env, token, tc, contract_id, client, accounts) = setup!();
+    let id = create(&client, &token, &accounts);
+    let key = DataKey::Schedule(id);
+
+    // Partial claim before simulated archival.
+    env.ledger().set_timestamp(START + CLIFF + DURATION / 2);
+    let first = client.claim(&id);
+    assert_eq!(first, 6_666);
+    let saved = client.get_schedule(&id);
+    let paid_before = tc.balance(&accounts.user1);
+
+    // Archived persistent entry: every path fails loudly and nothing moves.
+    env.as_contract(&contract_id, || {
+        env.storage().persistent().remove(&key);
+    });
+    env.ledger().set_timestamp(START + DURATION);
+    assert_eq!(
+        client.try_claim(&id).unwrap_err().unwrap(),
+        ForgeError::NotFound
+    );
+    assert_eq!(
+        client.try_claimable(&id).unwrap_err().unwrap(),
+        ForgeError::NotFound
+    );
+    assert_eq!(
+        client.try_get_schedule(&id).unwrap_err().unwrap(),
+        ForgeError::NotFound
+    );
+    assert_eq!(
+        client.try_touch_ttl(&id).unwrap_err().unwrap(),
+        ForgeError::NotFound
+    );
+    assert_eq!(tc.balance(&accounts.user1), paid_before);
+    assert_eq!(tc.balance(&contract_id), TOTAL - paid_before);
+
+    // Recovery: a restored ledger entry resumes with the saved state intact.
+    env.as_contract(&contract_id, || {
+        env.storage().persistent().set(&key, &saved);
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, BUMP_THRESHOLD, BUMP_AMOUNT);
+    });
+    assert_eq!(client.claimable(&id), TOTAL - first);
+    assert_eq!(client.claim(&id), TOTAL - first);
+    assert_eq!(
+        client.get_schedule(&id).claimed,
+        saved.claimed + (TOTAL - first)
+    );
+    assert_eq!(client.get_schedule(&id).status, VestingStatus::Completed);
+    assert_eq!(tc.balance(&accounts.user1), TOTAL);
+    assert_eq!(tc.balance(&contract_id), 0);
+    assert_eq!(entry_ttl(&env, &contract_id, &key), BUMP_AMOUNT);
+}
+
+#[test]
+fn legacy_instance_schedule_is_read_and_migrated_on_write_or_touch() {
+    let (env, token, tc, contract_id, client, accounts) = setup!();
+    let id = create(&client, &token, &accounts);
+    let key = DataKey::Schedule(id);
+    let saved = client.get_schedule(&id);
+
+    // Simulate a record written by the instance-only build.
+    env.as_contract(&contract_id, || {
+        env.storage().persistent().remove(&key);
+        env.storage().instance().set(&key, &saved);
+    });
+    assert_eq!(client.get_schedule(&id).total_amount, TOTAL);
+    assert_eq!(client.claimable(&id), 0);
+
+    env.ledger().set_timestamp(START + CLIFF + DURATION / 2);
+    let paid = client.claim(&id);
+    assert_eq!(paid, 6_666);
+    assert_eq!(tc.balance(&accounts.user1), paid);
+    env.as_contract(&contract_id, || {
+        assert!(env.storage().persistent().has(&key));
+        assert!(!env.storage().instance().has(&key));
+    });
+    assert_eq!(entry_ttl(&env, &contract_id, &key), BUMP_AMOUNT);
+
+    // A legacy record is also migrated by the keeper without changing state.
+    StellarAssetClient::new(&env, &token).mint(&accounts.deployer, &TOTAL);
+    let second_id = client.create_schedule(
+        &accounts.deployer,
+        &accounts.user1,
+        &token,
+        &TOTAL,
+        &0,
+        &DURATION,
+    );
+    assert_eq!(second_id, 2);
+    let legacy_id = 2;
+    let legacy = client.get_schedule(&legacy_id);
+    let legacy_key = DataKey::Schedule(legacy_id);
+    env.as_contract(&contract_id, || {
+        env.storage().persistent().remove(&legacy_key);
+        env.storage().instance().set(&legacy_key, &legacy);
+    });
+    client.touch_ttl(&legacy_id);
+    env.as_contract(&contract_id, || {
+        assert!(env.storage().persistent().has(&legacy_key));
+        assert!(!env.storage().instance().has(&legacy_key));
+    });
+    assert_eq!(entry_ttl(&env, &contract_id, &legacy_key), BUMP_AMOUNT);
+    assert_eq!(
+        client.get_schedule(&legacy_id).beneficiary,
+        legacy.beneficiary
+    );
+}
+
+#[test]
+fn former_beneficiary_and_revocation_balances_survive_migration() {
+    let (env, token, tc, contract_id, client, accounts) = setup!();
+    // Second schedule needs fresh funding; mint enough for both tests.
+    StellarAssetClient::new(&env, &token).mint(&accounts.deployer, &(TOTAL * 2));
+
+    // Former beneficiary balance written by the instance-only build.
+    let id = create(&client, &token, &accounts);
+    env.ledger().set_timestamp(START + CLIFF + DURATION / 2);
+    client.reassign_beneficiary(&id, &accounts.user2);
+    let old = accounts.user1.clone();
+    let old_key = DataKey::FormerBeneficiaryClaim(id, old.clone());
+    let legacy_balance: i128 = 6_666;
+    env.as_contract(&contract_id, || {
+        env.storage().persistent().remove(&old_key);
+        env.storage().instance().set(&old_key, &legacy_balance);
+    });
+    assert_eq!(client.claimable_for(&id, &old), legacy_balance);
+    assert_eq!(client.claim_for(&id, &old), legacy_balance);
+    assert_eq!(tc.balance(&old), legacy_balance);
+    env.as_contract(&contract_id, || {
+        assert!(!env.storage().instance().has(&old_key));
+        assert!(!env.storage().persistent().has(&old_key));
+    });
+
+    // Revoked linear schedule: the recorded refunded amount is preserved
+    // across a legacy instance placement and a repeated call pays nothing.
+    let rev_id = client.create_schedule(
+        &accounts.deployer,
+        &accounts.user1,
+        &token,
+        &TOTAL,
+        &CLIFF,
+        &DURATION,
+    );
+    env.ledger()
+        .set_timestamp(START + 3_000 + CLIFF + DURATION / 2);
+    client.revoke(&rev_id);
+    let refund = client.refund_revoked(&rev_id);
+    assert_eq!(refund, TOTAL - 6_666);
+    let refund_key = DataKey::RevokedRefund(rev_id);
+    let stored_refund: i128 = env.as_contract(&contract_id, || {
+        env.storage().persistent().get(&refund_key).unwrap()
+    });
+    env.as_contract(&contract_id, || {
+        env.storage().persistent().remove(&refund_key);
+        env.storage().instance().set(&refund_key, &stored_refund);
+    });
+    let funder_before = tc.balance(&accounts.deployer);
+    assert_eq!(client.refund_revoked(&rev_id), 0);
+    assert_eq!(tc.balance(&accounts.deployer), funder_before);
+
+    // Both balances remain conserved against the schedule allocation.
+    let rev_schedule = client.get_schedule(&rev_id);
+    assert_eq!(
+        rev_schedule.claimed + refund + client.claimable(&rev_id),
+        TOTAL
+    );
 }

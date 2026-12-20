@@ -12,7 +12,7 @@ alerting, and archival recovery for all Soroban Forge contract crates.
 | `soroban-forge-dao-governance` | `touch_ttl(proposal_id: u64)` | Extends instance + proposal persistent storage TTL. |
 | `soroban-forge-subscription-payments` | `touch_ttl(subscription_id: u64)` | Extends instance + subscription persistent storage TTL. |
 | `soroban-forge-marketplace-royalties` | `touch_ttl(collection: Address)` | Extends instance + collection royalty config TTL. |
-| `soroban-forge-vesting` | *(none)* | No dedicated `touch_ttl` entrypoint; use `soroban-forge ttl-audit` + `stellar contract extend`. |
+| `soroban-forge-vesting` | `touch_ttl(schedule_id: u64)` | Extends the persistent schedule record and present per-id companion entries; permissionless, `NotFound` for unknown/archived ids. |
 | `soroban-forge-cli` | `soroban-forge ttl-audit` | Off-chain RPC audit (`getLedgerEntries` + `getLatestLedger`) and extend-TTL plan generator. |
 
 ## 2. Reading Remaining TTL and Setting Thresholds
