@@ -231,6 +231,22 @@
       ]
     },
     {
+      "name": "quote_sales",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "sales",
+          "type": "vec<tuple<address,i128>>"
+        }
+      ],
+      "outputs": [
+        "result<udt:BatchQuote,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "set_max_royalty_cap",
       "inputs": [
         {
@@ -492,6 +508,28 @@
     }
   ],
   "types": [
+    {
+      "kind": "struct",
+      "name": "BatchQuote",
+      "fields": [
+        {
+          "name": "gross_total",
+          "type": "i128"
+        },
+        {
+          "name": "quotes",
+          "type": "vec<udt:SaleQuote>"
+        },
+        {
+          "name": "royalty_total",
+          "type": "i128"
+        },
+        {
+          "name": "seller_total",
+          "type": "i128"
+        }
+      ]
+    },
     {
       "kind": "struct",
       "name": "CollectionConfig",

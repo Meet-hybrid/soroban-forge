@@ -10,6 +10,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **Royalty split dry run.** `validate_royalty_splits` returns the error
   `set_royalty_splits` would, or success, without authorization or writes (#864).
+- **Batch quote for marketplace royalties.** `quote_sales(collection, sales)`
+  quotes up to 20 sales at once, taking the same `sales` argument as
+  `settle_sales`, and returns every per-sale quote with the gross, royalty and
+  seller totals. It runs the same validation and split code as `settle_sales`,
+  so it fails with the same errors and matches what settlement pays, and it
+  moves no tokens and writes nothing. The generated TypeScript clients, ABI
+  fixture and manifest include it.
+- **Marketplace integration guide.** `docs/contracts/marketplace-royalties-integration.md`
+  walks through quoting, authorizing, `settle_sale`, `settle_sales` and the
+  errors to handle. Its code samples run against the generated client in the
+  SDK tests.
+- **Royalty cap and TTL tests.** Property tests check that tiers, splits and
+  the max cap never let a royalty exceed the cap, and TTL boundary tests cover
+  configurations and pending rotations across long gaps between sales.
 - **Admin area on the example site.** `/admin` asks for a password, then lets
   a maintainer assign issues to their Drips applicants (read from the
   application comments Drips posts, with each applicant's message), approve fork
@@ -20,6 +34,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   secrets are set (see `docs/VERCEL-DEPLOYMENT.md`).
 
 ### Changed
+- **Settlement keeps the max royalty cap alive.** `distribute`, `settle_sale`
+  and `settle_sales` now extend the collection's max-cap entry along with its
+  split, tiers and summary. Before, only `touch_ttl` did, so a collection that
+  kept selling could let its cap entry run out while the rest stayed alive.
 - **Testnet runs the v0.2.1 release.** All six contracts are deployed from
   the v0.2.1 release WASMs and proven in one run
   (`docs/testnet/contracts-v0.2.1-receipt.json`); the proof script now
