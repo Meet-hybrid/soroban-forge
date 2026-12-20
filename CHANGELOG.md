@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **DAO snapshot voting with delegation.** Proposals now fix vote weight at
+  creation using per-account balance checkpoints (`checkpoint`,
+  `get_snapshot_balance`, `get_voting_power_at`), delegated weight is spent at
+  most once per proposal, and `SnapshotRecorded` / `BalanceCheckpointed` events
+  are emitted. Behaviour change: accounts need a checkpoint before a proposal
+  is created to vote on it (#1002).
 - **Real-time indexer ingestion with reorg handling.** `createIngestor` streams
   the six contracts' events from RPC with cursor pagination, persists its cursor
   and recent ledger hashes (`FileIngestionStore` writes atomically), resumes after

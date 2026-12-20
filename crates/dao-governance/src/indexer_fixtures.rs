@@ -59,6 +59,9 @@ fn generate() -> Value {
     let token_admin = StellarAssetClient::new(&env, &token);
     token_admin.mint(&accounts.user1, &1_000_i128);
     token_admin.mint(&accounts.user2, &250_i128);
+    client.checkpoint(&accounts.user1);
+    client.checkpoint(&accounts.user2);
+    env.ledger().with_mut(|l| l.sequence_number += 1);
     let target = Address::generate(&env);
     env.register_at(&target, MockTarget, ());
     let payload = Bytes::from_slice(&env, b"fixture");

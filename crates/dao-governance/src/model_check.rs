@@ -424,6 +424,10 @@ impl DaoModelDriver {
 
         client.initialize(&gov_token);
         client.configure_bond(&bond_token, &BOND_AMOUNT, &treasury);
+        for v in &voters {
+            client.checkpoint(v);
+        }
+        env.ledger().with_mut(|l| l.sequence_number += 1);
 
         Self {
             contract_id,

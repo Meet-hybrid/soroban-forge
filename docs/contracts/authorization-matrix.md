@@ -218,10 +218,11 @@ The proposal bond is the only token custody in this contract.
 | `set_governance_policy` | governance address (the contract itself until one is set) | `InvalidInput` (quorum above 10 000 bps, negative minimum participation, zero voting period); authorization failure | none; applies to proposals created afterwards |
 | `propose` | proposer | `NotInitialized` (no bond configured); `InvalidInput` (zero duration or invalid dependency edge); `NotFound` (unknown dependency); `ProposerCooldown`; `ArithmeticOverflow`; `TokenTransferFailed` | proposer → contract, bond pulled before any state write |
 | `propose_with_delay` | proposer | Same failures as `propose`, plus `InvalidInput` for an invalid voting delay | proposer → contract, bond pulled before the proposal is stored |
-| `vote` | voter | `NotInitialized`; `InvalidInput` (inactive proposal, duplicate vote, zero token balance); `DeadlineReached`; `ArithmeticOverflow` | none |
+| `vote` | voter | `NotInitialized`; `InvalidInput` (inactive proposal, duplicate vote, weight already spent, zero snapshot weight); `DeadlineReached`; `ArithmeticOverflow` | none; weight is the creation-time snapshot plus unspent delegated snapshot weight; checkpoints the voter |
 | `revise_vote` | voter who already voted | `InvalidState` (proposal not `Active`); `InvalidInput` (no prior vote or same direction); `DeadlineReached`; `ArithmeticOverflow` | none; moves the weight locked at first vote between tally sides |
 | `delegate` | delegator (`from`) | `InvalidInput` (self-delegation, a cycle, or a chain longer than `MAX_DELEGATION_DEPTH` = 8 hops counting existing delegators); `NotInitialized` | none; moves voting weight, not tokens, and the delegator can no longer vote directly |
 | `undelegate` | delegator (`from`) | `NotInitialized`; a no-op when there is no active delegation | none; restores direct voting |
+| `checkpoint` | none (permissionless) | `NotInitialized` | none; records the account's live balance, emits `BalanceCheckpointed` |
 | `execute` | none (permissionless after voting ends) | `NotFound`; `InvalidInput` (voting open, terminal, or conflict executed); `DeadlineReached` (required proposal not yet executed); `ContractInvocationFailed` (target reverted or dependency blocked); `TokenTransferFailed` (bond refund or forfeit); `ArithmeticOverflow` | contract → proposer on success or cancel, contract → treasury on defeat |
 | `cancel_proposal` | original proposer only | `NotFound`; `Unauthorized` (not the proposer); `InvalidInput` (not `Active`); `TokenTransferFailed` | contract → proposer, bond refunded before the state write |
 | `touch_ttl` | none (keeper) | `NotFound` (no proposal record) | none; extends the persistent entry TTL only |
@@ -248,6 +249,8 @@ The proposal bond is the only token custody in this contract.
 | `get_governance_policy` | none | Currently configured governance policy |
 | `get_delegate` | none | Address the account delegated to, or `None` |
 | `get_voting_power` | none | Own balance plus weight delegated in transitively; `0` for an account that has delegated away or before initialization |
+| `get_snapshot_balance` | none | Latest checkpoint before the proposal's creation ledger, capped by the live balance; `NotFound` for an unknown proposal |
+| `get_voting_power_at` | none | Weight the account could cast on the proposal now; `0` if delegated away or already spent |
 | `get_active_proposal_count` | none | No errors |
 
 ## Subscription Payments

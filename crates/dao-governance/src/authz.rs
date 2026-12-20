@@ -82,7 +82,9 @@ macro_rules! setup {
             &accounts.validator,
         ] {
             token_admin.mint(who, &FUNDS);
+            client.checkpoint(who);
         }
+        env.ledger().with_mut(|l| l.sequence_number += 1);
         let target_id = env.register(MockTarget, ());
 
         (

@@ -39,7 +39,7 @@ proptest! {
     })]
 
     #[test]
-    fn tallies_match_balance_snapshots_under_transfers(steps in actions()) {
+    fn tallies_match_capped_snapshot_weight_under_transfers(steps in actions()) {
         let env = Env::default();
         env.mock_all_auths();
         let proposer = Address::generate(&env);
@@ -49,13 +49,15 @@ proptest! {
         let token_client = TokenClient::new(&env, &token);
         let voters: [Address; VOTERS] = core::array::from_fn(|_| Address::generate(&env));
         mint.mint(&proposer, &(PROPOSALS as i128));
-        for voter in &voters {
-            mint.mint(voter, &INITIAL_BALANCE);
-        }
         let dao = env.register(DaoGovernance, ());
         let client = SorobanForgeDaoGovernanceClient::new(&env, &dao);
         client.configure_bond(&token, &1, &treasury);
         client.initialize(&token);
+        for voter in &voters {
+            mint.mint(voter, &INITIAL_BALANCE);
+            client.checkpoint(voter);
+        }
+        env.ledger().with_mut(|l| l.sequence_number += 1);
         let target = env.register(MockTarget, ());
         let proposals: [u64; PROPOSALS] = core::array::from_fn(|_| {
             client.propose(
@@ -83,7 +85,9 @@ proptest! {
                 }
                 Action::Vote(proposal, voter, support) => {
                     let result = client.try_vote(&proposals[proposal], &voters[voter], &support);
-                    let weight = balances[voter];
+                    // Weight is the creation-time snapshot (INITIAL_BALANCE),
+                    // capped by what the voter still holds.
+                    let weight = balances[voter].min(INITIAL_BALANCE);
                     if receipts[proposal][voter].is_some() || weight == 0 {
                         prop_assert_eq!(result, Err(Ok(ForgeError::InvalidInput)));
                     } else {
