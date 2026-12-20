@@ -29,13 +29,19 @@ fn get_vote_receipt(proposal_id, voter) -> Result<VoteReceipt, ForgeError>
 fn get_vote_revision_count(proposal_id, voter) -> Result<u32, ForgeError>
 fn get_active_proposal_count(proposer) -> u32
 fn touch_ttl(proposal_id) -> Result<(), ForgeError>
+fn delegate(from, to) -> Result<(), ForgeError>
+fn undelegate(from) -> Result<(), ForgeError>
+fn checkpoint(account) -> Result<i128, ForgeError>
+fn get_snapshot_balance(proposal_id, account) -> Result<i128, ForgeError>
+fn get_voting_power_at(proposal_id, account) -> Result<i128, ForgeError>
 ```
 
 `initialize(governance_token)` must configure a SEP-41 token once before
 voting; a second call returns `ForgeError::AlreadyInitialized`. `action` is
 forwarded as a single `Bytes` argument to the target contract's `execute`
-entrypoint. Each voter may vote once, and the current governance-token
-balance at vote time is added to the selected tally. A zero-balance vote is
+entrypoint. Each voter may vote once, and the voter's creation-time snapshot
+weight (see [Snapshot voting and delegation](#snapshot-voting-and-delegation))
+is added to the selected tally. A zero-balance vote is
 rejected with `ForgeError::InvalidInput`. Finalisation still requires a
 strict weighted majority. After the deadline, the first `execute` call finalises the vote; a
 succeeded proposal is then dispatched by a subsequent permissionless
@@ -360,6 +366,16 @@ monitoring, each keyed by the standard `proposal_id` topic:
 - **`VoteCast`** — emitted by `vote` for each accepted vote.
   - Topics: `proposal_id: u64`
   - Data: `voter: Address`, `support: bool`, `weight: i128`
+- **`SnapshotRecorded`** — emitted by `propose` after the bond is posted.
+  - Topics: `proposal_id: u64`
+  - Data: `snapshot_ledger: u32`
+- **`BalanceCheckpointed`** — emitted by the public `checkpoint` call
+  (automatic checkpoints in `vote`/`delegate`/`undelegate` are silent).
+  - Topics: `account: Address`
+  - Data: `ledger: u32`, `balance: i128`
+- **`Delegated`** / **`Undelegated`** — emitted by `delegate` / `undelegate`.
+  - Topics: `from: Address`
+  - Data: `to: Address` (`Delegated` only)
 - **`VoteRevised`** — emitted by `revise_vote` for each accepted revision.
   - Topics: `proposal_id: u64`
   - Data: `voter: Address`, `new_support: bool`, `weight: i128`
@@ -384,17 +400,51 @@ address to separate the DAO's records from the token's.
 
 Proposal records (`DataKey::Proposal(u64)`) are stored in persistent storage. `DataKey::Count`, `DataKey::Bond`, `DataKey::BondHeld`, and `DataKey::Vote` entries remain in instance storage.
 
-## Vote Delegation
+## Snapshot voting and delegation
 
-`delegate(to)` and `undelegate()` require the delegator's authorization and
-apply to proposals created after the change. Self-delegation and cycles are
-rejected. Proposal creation resolves active delegation chains and stores an
-immutable per-proposal snapshot, so later changes cannot change that
-proposal's voting power. When a delegate votes, the vote consumes its own
-mark and all unspent marks in that snapshot. `VoteCast` remains unchanged;
-the additive `VotePowerCast` event reports the counted weight. The delegation
-graph is bounded to `MAX_DELEGATION_MEMBERS = 100`, and snapshots use the
-proposal's persistent TTL horizon.
+SEP-41 tokens expose no historical balances, so the DAO keeps its own
+per-account balance checkpoints and fixes vote weight against them.
+
+**Model**
+
+- `propose` records the creation ledger (`get_proposal_snapshot`) and emits
+  `SnapshotRecorded`.
+- `checkpoint(account)` is permissionless and records the account's live token
+  balance at the current ledger (emits `BalanceCheckpointed`). `vote`,
+  `delegate` and `undelegate` also checkpoint the caller silently.
+- An account's weight on a proposal is its latest checkpoint taken **strictly
+  before** the creation ledger, capped by its live balance at vote time
+  (`get_snapshot_balance`). Tokens received, minted or moved after creation add
+  nothing, and tokens moved away reduce weight, so a token can never be counted
+  twice.
+- `delegate(from, to)` / `undelegate(from)` require `from`'s authorization.
+  Self-delegation, cycles and chains longer than `MAX_DELEGATION_DEPTH` (8) are
+  rejected. A delegator cannot vote directly while delegated. A delegate's
+  weight is its own snapshot balance plus the snapshot balances of everyone who
+  delegates to it, transitively (`get_voting_power_at`).
+- Each account's weight is spent **at most once per proposal**, whether cast
+  directly or through a delegate. If a delegate has voted, the delegator
+  undelegating afterwards cannot vote that weight again on the same proposal;
+  if an account voted directly and then delegates, the delegate does not
+  receive that weight. Delegation changes apply to later votes and proposals;
+  they never change a recorded receipt or tally.
+- Bond custody, dependency checks and execution are unchanged. `revise_vote`
+  keeps the weight locked in the receipt.
+
+**Limits**
+
+- An account with no checkpoint before a proposal's creation ledger has zero
+  weight on it and `vote` fails with `InvalidInput`. Holders should call
+  `checkpoint` (or vote/delegate once) ahead of proposals; keepers may
+  checkpoint on their behalf.
+- A checkpoint in the same ledger as `propose` does not count.
+- Each account keeps at most `MAX_CHECKPOINTS` (16) checkpoints; the oldest is
+  dropped, so very old proposals may lose the snapshot for an account.
+- The weight cap uses the live balance, so a holder who sells after creation
+  loses weight (never gains it).
+- Proposals created before this version have no recorded snapshot and keep
+  using the live balance.
+- Delegator walks are bounded only by `MAX_DELEGATION_DEPTH`, not by breadth.
 
 `propose`, `vote`, `execute`, and `cancel_proposal` extend proposal persistent storage TTL on every write to a 30-day horizon (`30 * DAY_IN_LEDGERS = 518,400` ledgers).
 

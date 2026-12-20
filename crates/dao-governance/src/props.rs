@@ -102,13 +102,16 @@ fn setup_world() -> World {
     client.configure_bond(&token, &BOND, &accounts.deployer);
     client.initialize(&token);
     token_admin.mint(&accounts.user1, &FUNDS);
+    client.checkpoint(&accounts.user1);
 
     let mut voters = std::vec::Vec::with_capacity(VOTER_POOL_SIZE);
     for _ in 0..VOTER_POOL_SIZE {
         let voter = Address::generate(&env);
         token_admin.mint(&voter, &FUNDS);
+        client.checkpoint(&voter);
         voters.push(voter);
     }
+    env.ledger().with_mut(|l| l.sequence_number += 1);
 
     let target = env.register(MockTarget, ());
 

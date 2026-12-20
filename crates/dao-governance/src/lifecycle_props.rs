@@ -248,7 +248,9 @@ impl<'a> EnvHarness<'a> {
         token_admin.mint(&accounts.user1, &INITIAL_PROPOSER_MINT);
         for who in [&accounts.user2, &accounts.user3, &accounts.validator] {
             token_admin.mint(who, &VOTER_WEIGHT);
+            client.checkpoint(who);
         }
+        env.ledger().with_mut(|l| l.sequence_number += 1);
 
         let target = env.register(MockTarget, ());
 

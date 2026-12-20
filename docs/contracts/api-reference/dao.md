@@ -5,7 +5,7 @@
 - **Contract**: `soroban-forge-dao-governance`
 - **Crate**: `crates/dao-governance`
 - **Spec**: `packages/typescript-sdk/src/abi-fixtures/dao.json` (`soroban-forge/contract-abi@1`)
-- **Entrypoints**: 32
+- **Entrypoints**: 35
 
 See also the [DAO Governance guide](../dao-governance.md) and the [API reference index](./README.md).
 
@@ -15,6 +15,12 @@ See also the [DAO Governance guide](../dao-governance.md) and the [API reference
 
 - **Args**: `proposal_id`: `u64`, `proposer`: `address`
 - **Returns**: `result<void,udt:ForgeError>`
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+
+### `checkpoint`
+
+- **Args**: `account`: `address`
+- **Returns**: `result<i128,udt:ForgeError>`
 - **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
 
 ### `configure_bond`
@@ -107,6 +113,12 @@ See also the [DAO Governance guide](../dao-governance.md) and the [API reference
 - **Returns**: `result<vec<udt:ProposalLookupResult>,udt:ForgeError>`
 - **Errors**: `ProposalLookupResult`, `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
 
+### `get_snapshot_balance`
+
+- **Args**: `proposal_id`: `u64`, `account`: `address`
+- **Returns**: `result<i128,udt:ForgeError>`
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+
 ### `get_vote_receipt`
 
 - **Args**: `proposal_id`: `u64`, `voter`: `address`
@@ -136,6 +148,12 @@ See also the [DAO Governance guide](../dao-governance.md) and the [API reference
 - **Args**: `account`: `address`
 - **Returns**: `i128`
 - **Errors**: None (function does not return a `Result`)
+
+### `get_voting_power_at`
+
+- **Args**: `proposal_id`: `u64`, `account`: `address`
+- **Returns**: `result<i128,udt:ForgeError>`
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
 
 ### `get_voting_start`
 

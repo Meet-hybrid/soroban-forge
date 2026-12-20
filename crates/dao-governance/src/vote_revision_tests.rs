@@ -85,7 +85,9 @@ fn revise_for_to_against() {
     client.configure_bond(&token, &BOND, &accounts.deployer);
     for who in [&accounts.user1, &accounts.user2] {
         token_admin.mint(who, &FUNDS);
+        client.checkpoint(who);
     }
+    env.ledger().with_mut(|l| l.sequence_number += 1);
     let target = env.register(MockTarget, ());
 
     let id = client.propose(
@@ -130,7 +132,9 @@ fn revise_against_to_for() {
     client.configure_bond(&token, &BOND, &accounts.deployer);
     for who in [&accounts.user1, &accounts.user2] {
         token_admin.mint(who, &FUNDS);
+        client.checkpoint(who);
     }
+    env.ledger().with_mut(|l| l.sequence_number += 1);
     let target = env.register(MockTarget, ());
 
     let id = client.propose(
@@ -178,7 +182,9 @@ fn repeated_revisions_track_count_and_tally() {
     client.configure_bond(&token, &BOND, &accounts.deployer);
     for who in [&accounts.user1, &accounts.user2] {
         token_admin.mint(who, &FUNDS);
+        client.checkpoint(who);
     }
+    env.ledger().with_mut(|l| l.sequence_number += 1);
     let target = env.register(MockTarget, ());
 
     let id = client.propose(
@@ -231,7 +237,9 @@ fn revisions_never_change_total_voted_weight() {
     client.configure_bond(&token, &BOND, &accounts.deployer);
     for who in [&accounts.user1, &accounts.user2, &accounts.user3] {
         token_admin.mint(who, &FUNDS);
+        client.checkpoint(who);
     }
+    env.ledger().with_mut(|l| l.sequence_number += 1);
     let target = env.register(MockTarget, ());
 
     let id = client.propose(
@@ -281,6 +289,9 @@ fn revise_non_voter_returns_invalid_input() {
     client.configure_bond(&token, &BOND, &accounts.deployer);
     token_admin.mint(&accounts.user1, &FUNDS);
     token_admin.mint(&accounts.user2, &FUNDS);
+    client.checkpoint(&accounts.user1);
+    client.checkpoint(&accounts.user2);
+    env.ledger().with_mut(|l| l.sequence_number += 1);
     let target = env.register(MockTarget, ());
 
     let id = client.propose(
@@ -314,7 +325,9 @@ fn revise_unchanged_direction_returns_invalid_input() {
     client.configure_bond(&token, &BOND, &accounts.deployer);
     for who in [&accounts.user1, &accounts.user2] {
         token_admin.mint(who, &FUNDS);
+        client.checkpoint(who);
     }
+    env.ledger().with_mut(|l| l.sequence_number += 1);
     let target = env.register(MockTarget, ());
 
     let id = client.propose(
@@ -349,7 +362,9 @@ fn revise_at_deadline_returns_deadline_reached() {
     client.configure_bond(&token, &BOND, &accounts.deployer);
     for who in [&accounts.user1, &accounts.user2] {
         token_admin.mint(who, &FUNDS);
+        client.checkpoint(who);
     }
+    env.ledger().with_mut(|l| l.sequence_number += 1);
     let target = env.register(MockTarget, ());
 
     let id = client.propose(
@@ -391,7 +406,9 @@ fn revise_one_second_before_deadline_succeeds() {
     client.configure_bond(&token, &BOND, &accounts.deployer);
     for who in [&accounts.user1, &accounts.user2] {
         token_admin.mint(who, &FUNDS);
+        client.checkpoint(who);
     }
+    env.ledger().with_mut(|l| l.sequence_number += 1);
     let target = env.register(MockTarget, ());
 
     let id = client.propose(
@@ -434,7 +451,9 @@ fn revise_on_cancelled_proposal_returns_invalid_state() {
     client.configure_bond(&token, &BOND, &accounts.deployer);
     for who in [&accounts.user1, &accounts.user2] {
         token_admin.mint(who, &FUNDS);
+        client.checkpoint(who);
     }
+    env.ledger().with_mut(|l| l.sequence_number += 1);
     let target = env.register(MockTarget, ());
 
     let id = client.propose(
@@ -470,7 +489,9 @@ fn revise_on_defeated_proposal_returns_invalid_state() {
     client.configure_bond(&token, &BOND, &accounts.deployer);
     for who in [&accounts.user1, &accounts.user2] {
         token_admin.mint(who, &FUNDS);
+        client.checkpoint(who);
     }
+    env.ledger().with_mut(|l| l.sequence_number += 1);
     let target = env.register(MockTarget, ());
 
     let id = client.propose(
@@ -509,7 +530,9 @@ fn revise_on_executed_proposal_returns_invalid_state() {
     client.configure_bond(&token, &BOND, &accounts.deployer);
     for who in [&accounts.user1, &accounts.user2] {
         token_admin.mint(who, &FUNDS);
+        client.checkpoint(who);
     }
+    env.ledger().with_mut(|l| l.sequence_number += 1);
     let target = env.register(MockTarget, ());
 
     let id = client.propose(
@@ -549,7 +572,9 @@ fn revise_on_succeeded_proposal_returns_invalid_state() {
     client.configure_bond(&token, &BOND, &accounts.deployer);
     for who in [&accounts.user1, &accounts.user2] {
         token_admin.mint(who, &FUNDS);
+        client.checkpoint(who);
     }
+    env.ledger().with_mut(|l| l.sequence_number += 1);
     let target = env.register(MockTarget, ());
 
     let id = client.propose(
@@ -593,7 +618,9 @@ fn token_transfer_after_vote_does_not_change_revision_weight() {
     client.configure_bond(&token, &BOND, &accounts.deployer);
     for who in [&accounts.user1, &accounts.user2, &accounts.user3] {
         token_admin.mint(who, &FUNDS);
+        client.checkpoint(who);
     }
+    env.ledger().with_mut(|l| l.sequence_number += 1);
     let target = env.register(MockTarget, ());
 
     let id = client.propose(
@@ -653,7 +680,9 @@ fn revision_can_flip_outcome_from_passing_to_defeated() {
         &accounts.validator,
     ] {
         token_admin.mint(who, &FUNDS);
+        client.checkpoint(who);
     }
+    env.ledger().with_mut(|l| l.sequence_number += 1);
     let target = env.register(MockTarget, ());
 
     let id = client.propose(
@@ -719,7 +748,9 @@ fn revision_atomicity_leaves_tally_unchanged_on_error() {
     client.configure_bond(&token, &BOND, &accounts.deployer);
     for who in [&accounts.user1, &accounts.user2] {
         token_admin.mint(who, &FUNDS);
+        client.checkpoint(who);
     }
+    env.ledger().with_mut(|l| l.sequence_number += 1);
     let target = env.register(MockTarget, ());
 
     let id = client.propose(
@@ -769,7 +800,9 @@ fn revise_vote_emits_vote_revised_event() {
     client.configure_bond(&token, &BOND, &accounts.deployer);
     for who in [&accounts.user1, &accounts.user2] {
         token_admin.mint(who, &FUNDS);
+        client.checkpoint(who);
     }
+    env.ledger().with_mut(|l| l.sequence_number += 1);
     let target = env.register(MockTarget, ());
 
     let id = client.propose(
@@ -836,7 +869,9 @@ fn multi_voter_tally_correct_after_all_revise() {
         &accounts.validator,
     ] {
         token_admin.mint(who, &FUNDS);
+        client.checkpoint(who);
     }
+    env.ledger().with_mut(|l| l.sequence_number += 1);
     let target = env.register(MockTarget, ());
 
     let id = client.propose(
@@ -886,7 +921,9 @@ fn receipt_initial_state_is_zero_revisions() {
     client.configure_bond(&token, &BOND, &accounts.deployer);
     for who in [&accounts.user1, &accounts.user2] {
         token_admin.mint(who, &FUNDS);
+        client.checkpoint(who);
     }
+    env.ledger().with_mut(|l| l.sequence_number += 1);
     let target = env.register(MockTarget, ());
 
     let id = client.propose(

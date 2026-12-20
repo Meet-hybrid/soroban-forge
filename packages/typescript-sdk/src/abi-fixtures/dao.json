@@ -19,6 +19,18 @@
       ]
     },
     {
+      "name": "checkpoint",
+      "inputs": [
+        {
+          "name": "account",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<i128,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "configure_bond",
       "inputs": [
         {
@@ -200,6 +212,22 @@
       ]
     },
     {
+      "name": "get_snapshot_balance",
+      "inputs": [
+        {
+          "name": "proposal_id",
+          "type": "u64"
+        },
+        {
+          "name": "account",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<i128,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "get_vote_receipt",
       "inputs": [
         {
@@ -273,6 +301,22 @@
       ],
       "outputs": [
         "i128"
+      ]
+    },
+    {
+      "name": "get_voting_power_at",
+      "inputs": [
+        {
+          "name": "proposal_id",
+          "type": "u64"
+        },
+        {
+          "name": "account",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<i128,udt:ForgeError>"
       ]
     },
     {
@@ -482,6 +526,24 @@
   ],
   "events": [
     {
+      "name": "BalanceCheckpointed",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "account",
+          "type": "address"
+        },
+        {
+          "name": "ledger",
+          "type": "u32"
+        },
+        {
+          "name": "balance",
+          "type": "i128"
+        }
+      ]
+    },
+    {
       "name": "BondPosted",
       "dataFormat": "scSpecEventDataFormatMap",
       "params": [
@@ -590,6 +652,20 @@
         {
           "name": "data",
           "type": "udt:Proposal"
+        }
+      ]
+    },
+    {
+      "name": "SnapshotRecorded",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "proposal_id",
+          "type": "u64"
+        },
+        {
+          "name": "snapshot_ledger",
+          "type": "u32"
         }
       ]
     },

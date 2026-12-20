@@ -116,10 +116,21 @@
 //!
 //! The `Queued` state is reserved for an optional timelock that lands in a
 //! follow-up; it is not reachable through the current public interface.
-//! `initialize` configures the SEP-41 governance token once. Each accepted
-//! vote is weighted by the voter's token balance at vote time; the balance is
-//! not snapshotted, so moving tokens between votes can change influence.
-//! Proposal bonds are separate custody and never enter the vote tally.
+//! `initialize` configures the SEP-41 governance token once. Proposal bonds
+//! are separate custody and never enter the vote tally.
+//!
+//! Snapshot voting and delegation:
+//! - SEP-41 tokens expose no historical balances, so the contract keeps its
+//!   own per-account balance checkpoints (see `checkpoint`). A proposal
+//!   records its creation ledger; a vote is weighted by the account's latest
+//!   checkpoint taken **strictly before** that ledger, capped by the live
+//!   balance so tokens moved away never count twice.
+//! - Accounts with no checkpoint before a proposal was created carry no
+//!   weight on it. `vote`, `delegate` and `undelegate` checkpoint the caller
+//!   automatically; anyone may call `checkpoint` for any account.
+//! - `delegate` / `undelegate` move snapshot weight between accounts. Each
+//!   account's weight is consumed at most once per proposal, whether it is
+//!   cast directly or through a delegate.
 
 #[cfg(test)]
 extern crate std;
@@ -425,6 +436,33 @@ pub trait SorobanForgeDaoGovernance {
     /// weight transitively delegated to `account`, minus anything `account`
     /// has itself delegated away.
     fn get_voting_power(env: Env, account: Address) -> i128;
+
+    /// Record `account`'s current governance-token balance as a checkpoint.
+    ///
+    /// Permissionless: it only ever records the true live balance. Returns
+    /// the recorded balance. Checkpoints taken strictly before a proposal's
+    /// creation ledger define the weight `account` carries on it.
+    fn checkpoint(
+        env: Env,
+        account: Address,
+    ) -> Result<i128, soroban_forge_shared_utils::ForgeError>;
+
+    /// Balance `account` carries on `proposal_id`: its latest checkpoint taken
+    /// before the proposal was created, capped by its live balance.
+    fn get_snapshot_balance(
+        env: Env,
+        proposal_id: u64,
+        account: Address,
+    ) -> Result<i128, soroban_forge_shared_utils::ForgeError>;
+
+    /// Weight `account` could cast on `proposal_id` right now: snapshot
+    /// balance plus unspent snapshot weight delegated to it. Zero if
+    /// `account` has delegated away or already spent its weight.
+    fn get_voting_power_at(
+        env: Env,
+        proposal_id: u64,
+        account: Address,
+    ) -> Result<i128, soroban_forge_shared_utils::ForgeError>;
     /// Configure quorum basis points, minimum participation and voting period.
     ///
     /// Requires governance authorization.
@@ -506,6 +544,11 @@ pub struct VoteReceipt {
 /// Kept deliberately small (8) so that `get_voting_power` and `vote` both
 /// traverse chains in bounded time without deep recursion.
 pub const MAX_DELEGATION_DEPTH: u32 = 8;
+
+/// Maximum number of balance checkpoints retained per account. When full the
+/// oldest checkpoint is dropped, so proposals created more than this many
+/// distinct checkpoint-ledgers ago may lose their snapshot for that account.
+pub const MAX_CHECKPOINTS: u32 = 16;
 
 /// Maximum number of proposal IDs accepted in a single batch lookup call.
 pub const MAX_BATCH_PROPOSAL_LOOKUP: u32 = 50;
@@ -731,6 +774,11 @@ enum DataKey {
     ProposalSnapshot(u64),
     /// Ledger sequence and timestamp recorded when `voter` cast a vote on `proposal_id`.
     VoteSnapshot(u64, Address),
+    /// Ascending `(ledger_sequence, balance)` checkpoints for an account.
+    Checkpoints(Address),
+    /// Marks that an account's snapshot weight has been consumed on a proposal,
+    /// either by its own vote or by a delegate's vote.
+    PowerUsed(u64, Address),
 }
 
 /// Maximum number of concurrent active proposals a single proposer may have by default.
@@ -933,6 +981,7 @@ impl DaoGovernance {
         Self::inc_active_proposals(&env, &proposer)?;
         events::proposed(&env, &proposal);
         events::bond_posted(&env, proposal_id, &bond.token, bond.amount);
+        events::snapshot_recorded(&env, proposal_id, env.ledger().sequence());
         Ok(proposal_id)
     }
 
@@ -1038,11 +1087,26 @@ impl DaoGovernance {
             return Err(ForgeError::InvalidInput);
         }
 
-        // Effective weight: voter's own balance plus all weight transitively
-        // delegated to them, snapshotted at vote time.
-        let weight = Self::voting_power_impl(&env, &governance_token, &voter);
+        // Weight already spent on this proposal (by the voter's own earlier
+        // vote or by a delegate) cannot be spent again.
+        let used_key = DataKey::PowerUsed(proposal_id, voter.clone());
+        if env.storage().persistent().has(&used_key) {
+            return Err(ForgeError::InvalidInput);
+        }
+
+        // Effective weight: the voter's snapshot balance plus all unspent
+        // snapshot weight transitively delegated to them.
+        let (weight, contributors) =
+            Self::proposal_power(&env, &governance_token, proposal_id, &voter)?;
         if weight == 0 {
             return Err(ForgeError::InvalidInput);
+        }
+        env.storage().persistent().set(&used_key, &true);
+        bump_entry(&env, &used_key);
+        for account in contributors.iter() {
+            let key = DataKey::PowerUsed(proposal_id, account);
+            env.storage().persistent().set(&key, &true);
+            bump_entry(&env, &key);
         }
 
         if support {
@@ -1073,6 +1137,9 @@ impl DaoGovernance {
         env.storage().persistent().set(&key, &proposal);
         bump_entry(&env, &key);
         events::vote_cast(&env, proposal_id, &voter, support, weight);
+        // Voting silently doubles as a checkpoint so the voter carries weight
+        // on later proposals without a separate call.
+        Self::checkpoint_impl(&env, &governance_token, &voter)?;
         Ok(())
     }
 
@@ -1767,7 +1834,7 @@ impl DaoGovernance {
             .instance()
             .get(&DataKey::GovernanceToken)
             .ok_or(ForgeError::NotInitialized)?;
-        let _ = governance_token;
+        Self::checkpoint_impl(&env, &governance_token, &from)?;
 
         // Walk the chain starting at `to` to detect cycles and enforce depth.
         // The chain we are creating is: … → from → to → …, so count the
@@ -1832,7 +1899,7 @@ impl DaoGovernance {
             .instance()
             .get(&DataKey::GovernanceToken)
             .ok_or(ForgeError::NotInitialized)?;
-        let _ = governance_token;
+        Self::checkpoint_impl(&env, &governance_token, &from)?;
 
         if let Some(to) = env
             .storage()
@@ -1853,6 +1920,64 @@ impl DaoGovernance {
         env.storage().persistent().get(&DataKey::Delegate(account))
     }
 
+    /// Record `account`'s current governance-token balance (permissionless).
+    pub fn checkpoint(env: Env, account: Address) -> Result<i128, ForgeError> {
+        let governance_token: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::GovernanceToken)
+            .ok_or(ForgeError::NotInitialized)?;
+        let balance = Self::checkpoint_impl(&env, &governance_token, &account)?;
+        events::balance_checkpointed(&env, &account, env.ledger().sequence(), balance);
+        Ok(balance)
+    }
+
+    /// Balance `account` carries on `proposal_id` (read-only).
+    pub fn get_snapshot_balance(
+        env: Env,
+        proposal_id: u64,
+        account: Address,
+    ) -> Result<i128, ForgeError> {
+        let governance_token: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::GovernanceToken)
+            .ok_or(ForgeError::NotInitialized)?;
+        Self::get_proposal_impl(&env, proposal_id)?;
+        Ok(Self::snapshot_balance_impl(
+            &env,
+            &governance_token,
+            proposal_id,
+            &account,
+        ))
+    }
+
+    /// Weight `account` could cast on `proposal_id` right now (read-only).
+    pub fn get_voting_power_at(
+        env: Env,
+        proposal_id: u64,
+        account: Address,
+    ) -> Result<i128, ForgeError> {
+        let governance_token: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::GovernanceToken)
+            .ok_or(ForgeError::NotInitialized)?;
+        Self::get_proposal_impl(&env, proposal_id)?;
+        let spent = env
+            .storage()
+            .persistent()
+            .has(&DataKey::PowerUsed(proposal_id, account.clone()))
+            || env
+                .storage()
+                .persistent()
+                .has(&DataKey::Delegate(account.clone()));
+        if spent {
+            return Ok(0);
+        }
+        Ok(Self::proposal_power(&env, &governance_token, proposal_id, &account)?.0)
+    }
+
     /// Return the effective voting power of `account` (read-only).
     ///
     /// Effective power = own token balance + sum of delegated-in weight
@@ -1865,6 +1990,119 @@ impl DaoGovernance {
                 None => return 0,
             };
         Self::voting_power_impl(&env, &governance_token, &account)
+    }
+
+    /// Record the live balance of `account` at the current ledger.
+    fn checkpoint_impl(
+        env: &Env,
+        governance_token: &Address,
+        account: &Address,
+    ) -> Result<i128, ForgeError> {
+        let balance = token::TokenClient::new(env, governance_token).balance(account);
+        let ledger = env.ledger().sequence();
+        let key = DataKey::Checkpoints(account.clone());
+        let mut list: soroban_sdk::Vec<(u32, i128)> = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .unwrap_or_else(|| soroban_sdk::Vec::new(env));
+        // Several checkpoints in one ledger collapse to the last one.
+        if matches!(list.last(), Some((last, _)) if last == ledger) {
+            list.pop_back();
+        }
+        list.push_back((ledger, balance));
+        if list.len() > MAX_CHECKPOINTS {
+            list.pop_front();
+        }
+        env.storage().persistent().set(&key, &list);
+        bump_entry(env, &key);
+        Ok(balance)
+    }
+
+    /// Balance `account` carries on `proposal_id`: the latest checkpoint taken
+    /// strictly before the proposal's creation ledger, capped by the live
+    /// balance. Proposals created before snapshots existed (no recorded
+    /// snapshot) fall back to the live balance.
+    fn snapshot_balance_impl(
+        env: &Env,
+        governance_token: &Address,
+        proposal_id: u64,
+        account: &Address,
+    ) -> i128 {
+        let live = token::TokenClient::new(env, governance_token).balance(account);
+        let snapshot: Option<ProposalSnapshot> = env
+            .storage()
+            .instance()
+            .get(&DataKey::ProposalSnapshot(proposal_id));
+        let Some(snapshot) = snapshot else {
+            return live;
+        };
+        let list: soroban_sdk::Vec<(u32, i128)> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Checkpoints(account.clone()))
+            .unwrap_or_else(|| soroban_sdk::Vec::new(env));
+        let mut recorded: i128 = 0;
+        for (ledger, balance) in list.iter() {
+            if ledger >= snapshot.snapshot_ledger {
+                break;
+            }
+            recorded = balance;
+        }
+        recorded.min(live).max(0)
+    }
+
+    /// Snapshot weight `account` would cast on `proposal_id`, plus the
+    /// delegators whose unspent weight it absorbs. Delegators already spent on
+    /// this proposal contribute nothing (their sub-delegators still do).
+    fn proposal_power(
+        env: &Env,
+        governance_token: &Address,
+        proposal_id: u64,
+        account: &Address,
+    ) -> Result<(i128, soroban_sdk::Vec<Address>), ForgeError> {
+        let mut total = Self::snapshot_balance_impl(env, governance_token, proposal_id, account);
+        let mut contributors: soroban_sdk::Vec<Address> = soroban_sdk::Vec::new(env);
+        let mut queue: soroban_sdk::Vec<(Address, Address)> = soroban_sdk::Vec::new(env);
+        let direct: soroban_sdk::Vec<Address> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Delegators(account.clone()))
+            .unwrap_or_else(|| soroban_sdk::Vec::new(env));
+        for d in direct.iter() {
+            queue.push_back((d, account.clone()));
+        }
+        while let Some((delegator, parent)) = queue.pop_back() {
+            match env
+                .storage()
+                .persistent()
+                .get::<DataKey, Address>(&DataKey::Delegate(delegator.clone()))
+            {
+                Some(ref target) if *target == parent => {}
+                _ => continue,
+            }
+            if !env
+                .storage()
+                .persistent()
+                .has(&DataKey::PowerUsed(proposal_id, delegator.clone()))
+            {
+                let weight =
+                    Self::snapshot_balance_impl(env, governance_token, proposal_id, &delegator);
+                total = total
+                    .checked_add(weight)
+                    .ok_or(ForgeError::ArithmeticOverflow)?;
+                contributors.push_back(delegator.clone());
+            }
+            let sub: soroban_sdk::Vec<Address> = env
+                .storage()
+                .persistent()
+                .get(&DataKey::Delegators(delegator.clone()))
+                .unwrap_or_else(|| soroban_sdk::Vec::new(env));
+            for d in sub.iter() {
+                queue.push_back((d, delegator.clone()));
+            }
+        }
+        Ok((total, contributors))
     }
 
     /// Internal: compute effective voting power for `account`.
@@ -2301,6 +2539,40 @@ mod events {
     pub fn undelegated(env: &Env, from: &Address) {
         Undelegated { from: from.clone() }.publish(env);
     }
+
+    /// Emitted when a proposal is created and its snapshot ledger is fixed.
+    #[contractevent]
+    pub struct SnapshotRecorded {
+        #[topic]
+        pub proposal_id: u64,
+        pub snapshot_ledger: u32,
+    }
+
+    pub fn snapshot_recorded(env: &Env, proposal_id: u64, snapshot_ledger: u32) {
+        SnapshotRecorded {
+            proposal_id,
+            snapshot_ledger,
+        }
+        .publish(env);
+    }
+
+    /// Emitted when a balance checkpoint is recorded for `account`.
+    #[contractevent]
+    pub struct BalanceCheckpointed {
+        #[topic]
+        pub account: Address,
+        pub ledger: u32,
+        pub balance: i128,
+    }
+
+    pub fn balance_checkpointed(env: &Env, account: &Address, ledger: u32, balance: i128) {
+        BalanceCheckpointed {
+            account: account.clone(),
+            ledger,
+            balance,
+        }
+        .publish(env);
+    }
     #[contractevent]
     pub struct PolicyUpdated {
         pub quorum_bps: u32,
@@ -2376,7 +2648,9 @@ mod tests {
                 &accounts.validator,
             ] {
                 token_admin.mint(who, &FUNDS);
+                client.checkpoint(who);
             }
+            env.ledger().with_mut(|l| l.sequence_number += 1);
             (env, token, token_client, contract_id, client, accounts)
         }};
     }
@@ -3124,6 +3398,9 @@ mod tests {
         // balances to demonstrate that the weight is read from SEP-41.
         token_admin.mint(&accounts.user2, &17);
         token_admin.mint(&accounts.user3, &43);
+        client.checkpoint(&accounts.user2);
+        client.checkpoint(&accounts.user3);
+        env.ledger().with_mut(|l| l.sequence_number += 1);
         let id = client.propose(
             &accounts.user1,
             &target_id,
@@ -3210,10 +3487,9 @@ mod tests {
     // Delegated-voting conservation and duplicate-vote coverage (issue #607)
     // -------------------------------------------------------------------
 
-    /// Delegation is modeled as a token transfer before voting: when user1
-    /// transfers tokens to user2, user2's vote weight reflects the transferred
-    /// balance and user1's remaining balance still votes correctly. No voting
-    /// power is created or duplicated by the transfer.
+    /// Moving tokens after proposal creation neither creates nor duplicates
+    /// voting power: user2 keeps its snapshot weight, and user1 is capped by
+    /// the balance it still holds.
     #[test]
     fn delegated_voting_power_is_counted_once() {
         let (env, token, _tc, _contract_id, client, accounts, target_id) = fresh_bond!();
@@ -3221,6 +3497,8 @@ mod tests {
 
         // Give user1 extra tokens to delegate so the numbers are readable.
         stellar.mint(&accounts.user1, &(FUNDS * 2));
+        client.checkpoint(&accounts.user1);
+        env.ledger().with_mut(|l| l.sequence_number += 1);
 
         let proposal_id = client.propose(
             &accounts.user1,
@@ -3234,7 +3512,9 @@ mod tests {
         // Delegation: user1 -> user2 via token transfer.
         stellar.transfer(&accounts.user1, &accounts.user2, &FUNDS);
 
-        let user2_weight = stellar.balance(&accounts.user2);
+        // Weight is fixed at creation: user2 does not gain the transferred
+        // tokens, and user1 is capped by the balance it still holds.
+        let user2_weight = FUNDS;
         let user1_weight = stellar.balance(&accounts.user1);
 
         // user2 votes with the delegated power.
@@ -3310,6 +3590,9 @@ mod tests {
         // Distribute tokens unevenly across three voters.
         stellar.mint(&accounts.user2, &FUNDS);
         stellar.mint(&accounts.user3, &(FUNDS * 2));
+        client.checkpoint(&accounts.user2);
+        client.checkpoint(&accounts.user3);
+        env.ledger().with_mut(|l| l.sequence_number += 1);
 
         let proposal_id = client.propose(
             &accounts.user1,
@@ -3397,7 +3680,8 @@ mod tests {
 
         // Delegate before voting (half of user1's balance).
         stellar.transfer(&accounts.user1, &accounts.user2, &(FUNDS / 2));
-        let weight_before = stellar.balance(&accounts.user2);
+        // The transfer happened after creation, so only the snapshot counts.
+        let weight_before = FUNDS;
 
         client.vote(&proposal_id, &accounts.user2, &true);
 
@@ -4311,10 +4595,10 @@ mod tests {
             &soroban_sdk::Vec::new(&env),
             &None,
         );
-        assert_eq!(env.events().all().events().len(), 3); // transfer + 2
+        assert_eq!(env.events().all().events().len(), 4); // transfer + 3
         assert_transfer_event(&env, &accounts.user1, &contract_id, BOND);
         let events = dao_events(&env, &contract_id);
-        assert_eq!(events.len(), 2);
+        assert_eq!(events.len(), 3);
         let event = &events[0];
         let xdr::ContractEventBody::V0(body) = &event.body;
         assert_eq!(
@@ -4653,6 +4937,8 @@ mod tests {
     fn vote_receipts_are_independent_per_account_and_direction() {
         let (env, token, token_client, _contract_id, client, accounts, target_id) = fresh_bond!();
         StellarAssetClient::new(&env, &token).mint(&accounts.user2, &500);
+        client.checkpoint(&accounts.user2);
+        env.ledger().with_mut(|l| l.sequence_number += 1);
         let proposal_id = client.propose(
             &accounts.user1,
             &target_id,
@@ -5830,3 +6116,6 @@ mod model_check;
 
 #[cfg(test)]
 mod vote_transfer_props;
+
+#[cfg(test)]
+mod snapshot_tests;

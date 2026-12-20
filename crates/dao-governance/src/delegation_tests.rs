@@ -56,6 +56,10 @@ fn setup() -> (
 
     dao.initialize(&token);
     dao.configure_bond(&token, &BOND, &accounts[0]);
+    for acc in &accounts {
+        dao.checkpoint(acc);
+    }
+    env.ledger().with_mut(|l| l.sequence_number += 1);
 
     // Safety: the references are tied to `env` which outlives this fn; the
     // 'static bound is satisfied because `Env::default()` is `'static` in
@@ -176,6 +180,10 @@ fn test_chain_at_depth_limit_accepted() {
     let dao = SorobanForgeDaoGovernanceClient::new(&env, &contract_id);
     dao.initialize(&token);
     dao.configure_bond(&token, &BOND, &accs.get(0).unwrap());
+    for a in accs.iter() {
+        dao.checkpoint(&a);
+    }
+    env.ledger().with_mut(|l| l.sequence_number += 1);
 
     // Chain: accs[0] → accs[1] → … → accs[MAX_DELEGATION_DEPTH]
     for i in 0..(n - 1) {
@@ -219,6 +227,10 @@ fn test_chain_beyond_depth_limit_rejected() {
     let dao = SorobanForgeDaoGovernanceClient::new(&env, &contract_id);
     dao.initialize(&token);
     dao.configure_bond(&token, &BOND, &accs.get(0).unwrap());
+    for a in accs.iter() {
+        dao.checkpoint(&a);
+    }
+    env.ledger().with_mut(|l| l.sequence_number += 1);
 
     // Build a chain of MAX_DELEGATION_DEPTH hops first (accepted).
     for i in 0..(n - 2) {
@@ -339,11 +351,19 @@ fn test_delegation_change_after_vote_does_not_affect_tally() {
 
     assert_eq!(receipt_before.weight, receipt_after.weight);
 
-    // `a` can now vote independently.
-    dao.vote(&pid, a, &false);
-    let a_bal = tc.balance(a);
-    let a_receipt = dao.get_vote_receipt(&pid, a);
-    assert_eq!(a_receipt.weight, a_bal);
+    // `a`'s weight on this proposal was already spent through `b`, so it
+    // cannot be cast a second time...
+    assert_eq!(
+        dao.try_vote(&pid, a, &false).unwrap_err().unwrap(),
+        ForgeError::InvalidInput
+    );
+    assert_eq!(dao.get_voting_power_at(&pid, a), 0);
+
+    // ...but `a` carries full weight on a proposal created afterwards.
+    env.ledger().with_mut(|l| l.sequence_number += 1);
+    let pid2 = make_proposal(&env, &dao, proposer);
+    dao.vote(&pid2, a, &false);
+    assert_eq!(dao.get_vote_receipt(&pid2, a).weight, tc.balance(a));
 }
 
 // ── events ───────────────────────────────────────────────────────────────────
@@ -444,6 +464,10 @@ fn proptest_weight_conservation_and_no_double_count() {
     let dao = SorobanForgeDaoGovernanceClient::new(&env, &contract_id);
     dao.initialize(&token);
     dao.configure_bond(&token, &BOND, &accs[0]);
+    for a in &accs {
+        dao.checkpoint(a);
+    }
+    env.ledger().with_mut(|l| l.sequence_number += 1);
 
     // Run 200 random operations.
     for _ in 0..200 {
