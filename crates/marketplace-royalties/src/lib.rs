@@ -1286,12 +1286,12 @@ impl MarketplaceRoyalties {
         sales: soroban_sdk::Vec<(Address, i128)>,
     ) -> Result<soroban_sdk::Vec<Settlement>, ForgeError> {
         let royalty = validate_batch(&env, &collection, &sales)?;
-    for (_, amount) in sales.iter() {
-        if amount <= 0 {
-            return Err(ForgeError::InvalidInput);
+        for (_, amount) in sales.iter() {
+            if amount <= 0 {
+                return Err(ForgeError::InvalidInput);
+            }
+            check_minimum_sale(&env, &collection, amount)?;
         }
-        check_minimum_sale(env, collection, amount)?;
-    }
         collection.require_auth();
         payer.require_auth();
 
@@ -1313,33 +1313,6 @@ impl MarketplaceRoyalties {
         let mut staged_earnings = soroban_sdk::Vec::new(&env);
         for shares in per_sale_shares.iter() {
             stage_recipient_earnings(&env, &token, &recipients, &shares, &mut staged_earnings)?;
-
-    for (seller, amount) in sales.iter() {
-        let (mut shares, mut royalty_share, mut seller_net) =
-            split_recipients_for_amount(env, amount, royalty, &recipients, tiers.as_ref())?;
-        let exempt = is_exempt_seller_impl(env, collection, &seller);
-        if exempt {
-            shares = zero_shares(env, recipients.len());
-            royalty_share = 0;
-            seller_net = amount;
-        }
-        gross_volume = gross_volume
-            .checked_add(amount)
-            .ok_or(ForgeError::ArithmeticOverflow)?;
-        royalties_paid = royalties_paid
-            .checked_add(royalty_share)
-            .ok_or(ForgeError::ArithmeticOverflow)?;
-        royalty_bps.push_back(if exempt {
-            0
-        } else {
-            effective_bps_for_amount(royalty, tiers.as_ref(), amount)
-        });
-        settlements.push_back(Settlement {
-            royalty_share,
-            seller_net,
-        });
-        per_sale_shares.push_back(shares);
-    }
         }
 
         // Transfer-before-state (escrow pattern), per sale in sale order:
@@ -1508,7 +1481,11 @@ impl MarketplaceRoyalties {
         sales: soroban_sdk::Vec<(Address, i128)>,
     ) -> Result<BatchQuote, ForgeError> {
         let royalty = validate_batch(&env, &collection, &sales)?;
+        for (_, amount) in sales.iter() {
+            check_minimum_sale(&env, &collection, amount)?;
+        }
         let plan = plan_batch(&env, &collection, &royalty, &sales)?;
+        let minimum_sale_amount = get_minimum_sale_amount_impl(&env, &collection);
         let mut quotes = soroban_sdk::Vec::new(&env);
         for (index, (_, gross)) in sales.iter().enumerate() {
             let index = index as u32;
@@ -1522,6 +1499,7 @@ impl MarketplaceRoyalties {
                 .ok_or(ForgeError::InvalidInput)?;
             quotes.push_back(SaleQuote {
                 gross,
+                minimum_sale_amount,
                 royalty_bps,
                 royalty_amount: settlement.royalty_share,
                 seller_net: settlement.seller_net,
@@ -1892,16 +1870,26 @@ fn plan_batch(
     let mut per_sale_shares = soroban_sdk::Vec::new(env);
     let mut gross_volume: i128 = 0;
     let mut royalties_paid: i128 = 0;
-    for (_, amount) in sales.iter() {
-        let (shares, royalty_share, seller_net) =
+    for (seller, amount) in sales.iter() {
+        let (mut shares, mut royalty_share, mut seller_net) =
             split_recipients_for_amount(env, amount, royalty, &recipients, tiers.as_ref())?;
+        let exempt = is_exempt_seller_impl(env, collection, &seller);
+        if exempt {
+            shares = zero_shares(env, recipients.len());
+            royalty_share = 0;
+            seller_net = amount;
+        }
         gross_volume = gross_volume
             .checked_add(amount)
             .ok_or(ForgeError::ArithmeticOverflow)?;
         royalties_paid = royalties_paid
             .checked_add(royalty_share)
             .ok_or(ForgeError::ArithmeticOverflow)?;
-        royalty_bps.push_back(effective_bps_for_amount(royalty, tiers.as_ref(), amount));
+        royalty_bps.push_back(if exempt {
+            0
+        } else {
+            effective_bps_for_amount(royalty, tiers.as_ref(), amount)
+        });
         settlements.push_back(Settlement {
             royalty_share,
             seller_net,
@@ -1918,7 +1906,6 @@ fn plan_batch(
         royalties_paid,
         summary,
     })
-}
 }
 
 fn quote_inputs(
@@ -5139,3 +5126,5 @@ mod tests {
             client.try_get_settlement_summary(collection),
             Err(Ok(ForgeError::NotFound))
         );
+    }
+}
