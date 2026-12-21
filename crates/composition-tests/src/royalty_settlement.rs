@@ -100,3 +100,80 @@ fn escrow_sale_proceeds_settle_to_seller_and_royalty_holder() {
     assert_eq!(summary.royalties_paid, 50);
     assert_balances(&token, SALE_AMOUNT, &holders, &settled);
 }
+
+#[test]
+fn royalty_settlement_insufficient_funds_rolls_back_seller_transfer_and_retry_conserves() {
+    let (env, accounts) = setup_env();
+    env.ledger().set_timestamp(START);
+
+    let token_admin_id = Address::generate(&env);
+    let token_id = env
+        .register_stellar_asset_contract_v2(token_admin_id.clone())
+        .address();
+    let token_admin = StellarAssetClient::new(&env, &token_id);
+    let token = TokenClient::new(&env, &token_id);
+    let royalties_id = env.register(MarketplaceRoyalties, ());
+    let royalties = SorobanForgeMarketplaceRoyaltiesClient::new(&env, &royalties_id);
+    let collection_id = Address::generate(&env);
+
+    let holders = [
+        accounts.deployer.clone(),
+        accounts.user1.clone(),
+        accounts.user2.clone(),
+        accounts.user3.clone(),
+        accounts.validator.clone(),
+        accounts.arbiter.clone(),
+        token_admin_id,
+        token_id.clone(),
+        royalties_id.clone(),
+        collection_id.clone(),
+    ];
+    royalties.set_royalty(&collection_id, &accounts.validator, &ROYALTY_BPS);
+
+    // The payer is 20 tokens short of the 500 sale amount: the seller leg
+    // (450) succeeds, then the 50 royalty leg fails and rolls both back.
+    token_admin.mint(&accounts.user1, &480);
+    let short_payer = [0, 480, 0, 0, 0, 0, 0, 0, 0, 0];
+    assert_balances(&token, 480, &holders, &short_payer);
+
+    assert_eq!(
+        royalties.try_settle_sale(
+            &collection_id,
+            &token_id,
+            &accounts.user1,
+            &accounts.user2,
+            &SALE_AMOUNT,
+        ),
+        Err(Ok(ForgeError::TokenTransferFailed))
+    );
+    assert_eq!(
+        royalties.try_get_settlement_summary(&collection_id),
+        Err(Ok(ForgeError::NotFound))
+    );
+    assert_eq!(
+        royalties.get_recipient_earnings(&accounts.validator, &token_id),
+        0
+    );
+    assert_balances(&token, 480, &holders, &short_payer);
+
+    // Top up the payer to the full 500 sale amount and retry.
+    token_admin.mint(&accounts.user1, &20);
+    let fully_funded = [0, 500, 0, 0, 0, 0, 0, 0, 0, 0];
+    assert_balances(&token, 500, &holders, &fully_funded);
+
+    let settlement = royalties.settle_sale(
+        &collection_id,
+        &token_id,
+        &accounts.user1,
+        &accounts.user2,
+        &SALE_AMOUNT,
+    );
+    assert_eq!(settlement.seller_net, 450);
+    assert_eq!(settlement.royalty_share, 50);
+    let summary = royalties.get_settlement_summary(&collection_id);
+    assert_eq!(summary.sales, 1);
+    assert_eq!(summary.gross_volume, SALE_AMOUNT);
+    assert_eq!(summary.royalties_paid, 50);
+    let settled = [0, 0, 450, 0, 50, 0, 0, 0, 0, 0];
+    assert_balances(&token, 500, &holders, &settled);
+}

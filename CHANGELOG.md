@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Shared error mapping for clients.** `soroban-forge-shared-utils` adds
+  `ForgeError::ALL`, `code`/`from_code`/`TryFrom<u32>`, `name`, `category`
+  and `is_retryable`, and a typed `SdkError` (contract, unknown code, abort,
+  decode, RPC and timeout failures) with `from_try_call` for generated clients'
+  `try_*` results and helpers for RPC and timeout errors. Tests cover the
+  round-trips and check the names against the TypeScript `FORGE_ERRORS`
+  registry. Docs: `docs/contracts/errors.md` (#1011).
 - **Real-time indexer ingestion with reorg handling.** `createIngestor` streams
   the six contracts' events from RPC with cursor pagination, persists its cursor
   and recent ledger hashes (`FileIngestionStore` writes atomically), resumes after

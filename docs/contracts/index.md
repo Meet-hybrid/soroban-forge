@@ -13,6 +13,9 @@ For integrators, the [Authorization Matrix](./authorization-matrix.md) lists
 every mutating entrypoint, its required signer(s), failure behavior, token
 transfer authority, and all read-only views across all six contracts.
 
+For per-entrypoint arguments, return types, and error codes across all six
+contracts, see the generated [Contract API Reference](./api-reference/README.md).
+
 Per-entrypoint detail lives in the [Feature Status Matrix](../FEATURE-STATUS.md);
 the aggregate gaps (token settlement, events, storage TTL, deployments) are
 documented in [Known Limitations](../KNOWN-LIMITATIONS.md).

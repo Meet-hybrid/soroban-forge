@@ -1,0 +1,36 @@
+{
+  "schema": "soroban-forge/wasm-size-budgets@1",
+  "max_regression_percent": 5,
+  "contracts": {
+    "soroban-forge-dao-governance": {
+      "artifact": "soroban_forge_dao_governance.wasm",
+      "baseline_bytes": 87199,
+      "budget_bytes": 96000
+    },
+    "soroban-forge-escrow": {
+      "artifact": "soroban_forge_escrow.wasm",
+      "baseline_bytes": 119171,
+      "budget_bytes": 131100
+    },
+    "soroban-forge-marketplace-royalties": {
+      "artifact": "soroban_forge_marketplace_royalties.wasm",
+      "baseline_bytes": 79153,
+      "budget_bytes": 87100
+    },
+    "soroban-forge-multi-sig-wallet": {
+      "artifact": "soroban_forge_multi_sig_wallet.wasm",
+      "baseline_bytes": 96656,
+      "budget_bytes": 106400
+    },
+    "soroban-forge-subscription-payments": {
+      "artifact": "soroban_forge_subscription_payments.wasm",
+      "baseline_bytes": 95085,
+      "budget_bytes": 104600
+    },
+    "soroban-forge-vesting": {
+      "artifact": "soroban_forge_vesting.wasm",
+      "baseline_bytes": 79710,
+      "budget_bytes": 87700
+    }
+  }
+}

@@ -30,6 +30,39 @@ Error codes start at `1` (`0` is reserved by the Soroban host runtime).
 
 ---
 
+## Mapping errors in clients
+
+`soroban-forge-shared-utils` exports the mapping that Rust callers (tests,
+off-chain tools, other contracts) use to turn any failure into one typed value.
+The TypeScript SDK's `FORGE_ERRORS` registry is generated from the same enum,
+and a test checks that the names and codes on both sides agree.
+
+| Item | Use |
+| :--- | :--- |
+| `ForgeError::ALL`, `code()`, `from_code(u32)`, `TryFrom<u32>` | Convert between a variant and its on-chain code. Unknown codes return `None` / `Err(code)`. |
+| `ForgeError::name()` | Variant name, as in `errors.json` and `FORGE_ERRORS`. |
+| `ForgeError::category()` | Broad class (`ErrorCategory`): `Authorization`, `NotFound`, `Validation`, `Funds`, `State`, `Timing`, `Arithmetic`, `External`, `ContractSpecific`. |
+| `ForgeError::is_retryable()` | `true` for `DeadlineReached`, `WithdrawalLimitExceeded`, `SubscriptionPastDue` and `ProposerCooldown`: the same call can succeed later. |
+| `SdkError` | Typed client error: `Contract(ForgeError)`, `UnknownContract(u32)`, `Aborted`, `Decode`, `Rpc(RpcErrorKind)`, `Timeout { waited_ledgers }`. |
+| `SdkError::from_try_call` | Maps a generated client's `try_*` result to `Result<T, SdkError>`. |
+| `SdkError::from_host_error`, `from_invoke_error`, `From` impls | Map a host `Error` or `InvokeError`; non-contract host errors become `Aborted`. |
+| `SdkError::rpc(code)`, `RpcErrorKind::from_code` | Classify a JSON-RPC error code (`-32700`, `-32600..=-32603`, server range `-32099..=-32000`). |
+| `SdkError::timeout(ledgers)` | A transaction that was not confirmed in time. |
+| `SdkError::is_retryable()` | Retryable contract errors, `Internal`/server RPC errors and timeouts. |
+
+```rust
+use soroban_forge_shared_utils::{ForgeError, SdkError};
+
+match SdkError::from_try_call(client.try_release(&escrow_id)) {
+    Ok(()) => {}
+    Err(SdkError::Contract(ForgeError::Unauthorized)) => { /* ask the right party to sign */ }
+    Err(error) if error.is_retryable() => { /* back off and retry */ }
+    Err(error) => return Err(error),
+}
+```
+
+---
+
 ## Detailed Error Semantics
 
 ### `ForgeError::Unauthorized` (1)
