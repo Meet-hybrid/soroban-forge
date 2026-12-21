@@ -280,6 +280,15 @@ snapshot_ledger: u32;
 snapshot_timestamp: u64;
 }
 
+
+
+
+
+
+
+
+
+
 /**
  * Typed per-item result returned by [`DaoGovernance::get_proposals_batch`].
  */
