@@ -345,6 +345,18 @@
       "outputs": [
         "result<vec<u64>,udt:ForgeError>"
       ]
+    },
+    {
+      "name": "touch_ttl",
+      "inputs": [
+        {
+          "name": "schedule_id",
+          "type": "u64"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
     }
   ],
   "events": [

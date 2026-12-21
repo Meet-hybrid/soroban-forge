@@ -5,7 +5,7 @@
 - **Contract**: `soroban-forge-vesting`
 - **Crate**: `crates/vesting`
 - **Spec**: `packages/typescript-sdk/src/abi-fixtures/vesting.json` (`soroban-forge/contract-abi@1`)
-- **Entrypoints**: 23
+- **Entrypoints**: 24
 
 See also the [Vesting guide](../vesting.md) and the [API reference index](./README.md).
 
@@ -147,6 +147,12 @@ See also the [Vesting guide](../vesting.md) and the [API reference index](./READ
 
 - **Args**: `funder`: `address`, `offset`: `u32`, `limit`: `u32`
 - **Returns**: `result<vec<u64>,udt:ForgeError>`
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+
+### `touch_ttl`
+
+- **Args**: `schedule_id`: `u64`
+- **Returns**: `result<void,udt:ForgeError>`
 - **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
 
 ## Error codes

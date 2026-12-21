@@ -16,7 +16,7 @@
       "clientModule": "vesting",
       "contractVersion": "0.2.1",
       "generatedFiles": {
-        "src/clients/vesting.ts": "a8285c91612a1ab05dac1364eea454ebfefe2ead9bdc9a89f7385219b645a076"
+        "src/clients/vesting.ts": "189245f8a6d02a84ebb96ceebeec459c289d49706ff644aa646c8aea4a99f15f"
       },
       "standalonePackage": "vesting-client"
     },

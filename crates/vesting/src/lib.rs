@@ -115,7 +115,7 @@
 //! frozen amount and the status and moves no tokens. The frozen remainder is
 //! settled through the same SEP-41 transfer path as any other claim (issue
 //! #50), and the unvested remainder is returned through `refund_revoked`.
-//! Revocation itself adds no storage tier (issue #55).
+//! Revocation writes the frozen amount into the schedule's persistent record.
 //!
 //! ## Tranche revocation
 //!
@@ -176,11 +176,13 @@
 //!   or storage reset on upgrade.
 //! - The existing `DataKey::Schedule(u64)`,
 //!   `DataKey::TrancheSchedule(u64)`, and `DataKey::Count` keys retain their
-//!   meaning. `FormerBeneficiaryClaim(u64, Address)` is additive; all remain
-//!   in instance storage pending the persistent-storage migration (issue
-//!   #55). `RevokedRefund(u64)` is likewise additive and leaves the stored
-//!   `VestingSchedule` shape unchanged. The SEP-41 settlement path (issue
-//!   #50) is unchanged.
+//!   meaning. Schedule records, `FormerBeneficiaryClaim(u64, Address)`,
+//!   `RevokedRefund(u64)`, and `PendingBeneficiary(u64)` live in persistent
+//!   storage with per-entry TTL maintenance; only `DataKey::Count` and
+//!   `DataKey::LegacyIndexEnd` remain in instance storage. `touch_ttl`
+//!   extends a schedule and its associated persistent entries, and the
+//!   per-party beneficiary/funder indexes are persistent as well. The SEP-41
+//!   settlement path (issue #50) is unchanged.
 //! - `claimable`, `claimable_for`, `get_status`, `get_schedule`, and
 //!   `get_tranche_schedule` are read-only views.
 //!
@@ -200,7 +202,7 @@
 #[cfg(test)]
 extern crate std;
 
-use soroban_forge_shared_utils::{transfer_to_contract, ForgeError};
+use soroban_forge_shared_utils::{bump_entry, transfer_to_contract, ForgeError};
 use soroban_sdk::{contract, contractclient, contractimpl, contracttype, token, Address, Env, Vec};
 
 /// Maximum number of tranches a single schedule may carry.
@@ -565,6 +567,20 @@ pub trait SorobanForgeVesting {
         env: Env,
         schedule_id: u64,
     ) -> Result<ScheduleStatus, soroban_forge_shared_utils::ForgeError>;
+
+    /// Permissionless TTL keeper: bump the schedule record and its
+    /// associated persistent entries to the 30-day
+    /// [`soroban_forge_shared_utils::ttl::BUMP_AMOUNT`] horizon when any of
+    /// them falls within [`soroban_forge_shared_utils::ttl::BUMP_THRESHOLD`].
+    ///
+    /// Works for both schedule kinds. Costs fees; changes no schedule state.
+    /// A missing id returns [`ForgeError::NotFound`], so a keeper can
+    /// distinguish "extended" from "no such schedule".
+    ///
+    /// # Errors
+    ///
+    /// * [`ForgeError::NotFound`] — no linear or tranche schedule with this id.
+    fn touch_ttl(env: Env, schedule_id: u64) -> Result<(), soroban_forge_shared_utils::ForgeError>;
 }
 
 /// Preview of claimable tokens and tranche/unlock timing.
@@ -754,31 +770,40 @@ pub struct TrancheSchedule {
     pub status: VestingStatus,
 }
 
-/// Instance-storage keys.
+/// Storage keys.
 ///
-/// Both schedule kinds are instance-only entries (see the persistent-storage
-/// migration tracked in issue #55) keyed by the same id, so the variants
-/// partition the id space: an id addresses a linear record or a tranche
-/// record, never both.
+/// Schedule records (both kinds) and every per-schedule auxiliary entry are
+/// persistent, so each carries its own TTL that [`Vesting::touch_ttl`] can
+/// extend. `Count` and `LegacyIndexEnd` stay in instance storage: they are a
+/// single bounded pair of counters shared by the contract, not per-schedule
+/// records. Both schedule kinds are keyed by the same id space, so the
+/// variants partition the id space: an id addresses a linear record or a
+/// tranche record, never both.
 #[contracttype]
 enum DataKey {
-    /// The linear vesting record for `u64` id.
+    /// The linear vesting record for `u64` id (persistent).
     Schedule(u64),
-    /// The tranche vesting record for `u64` id, unlock table included.
+    /// The tranche vesting record for `u64` id, unlock table included
+    /// (persistent).
     TrancheSchedule(u64),
-    /// Monotonic id counter, shared by both kinds.
+    /// Monotonic id counter, shared by both kinds (instance).
     Count,
-    /// Frozen, unclaimed amount owed to a former beneficiary.
+    /// Frozen, unclaimed amount owed to a former beneficiary (persistent).
     FormerBeneficiaryClaim(u64, Address),
     /// Unvested amount of a revoked linear schedule already refunded to its
-    /// funder. Absent until the first refund.
+    /// funder (persistent). Absent until the first refund.
     RevokedRefund(u64),
+    /// Beneficiary schedule-id index (persistent).
     BeneficiaryIndex(Address),
+    /// Funder schedule-id index (persistent).
     FunderIndex(Address),
-    /// Highest ID created before indexing was introduced.
+    /// Highest ID created before indexing was introduced (instance).
     LegacyIndexEnd,
-    /// Pending proposed beneficiary awaiting acceptance.
+    /// Pending proposed beneficiary awaiting acceptance (persistent).
     PendingBeneficiary(u64),
+    /// Former beneficiary addresses with claim records for a schedule
+    /// (persistent), used by `touch_ttl` to keep those balances alive.
+    FormerBeneficiaries(u64),
 }
 
 /// A stored schedule of either kind, as returned by [`Vesting::load`].
@@ -850,9 +875,7 @@ impl Vesting {
         };
         // Derive the initial status from time (cliff == 0 starts `Vesting`).
         schedule.status = Self::current_status(&schedule, start)?;
-        env.storage()
-            .instance()
-            .set(&DataKey::Schedule(id), &schedule);
+        Self::store_linear(&env, id, &schedule);
         Self::index_schedule(&env, id, &schedule.beneficiary, &schedule.funder);
         Ok(id)
     }
@@ -905,9 +928,7 @@ impl Vesting {
         // Derive the initial status from time (a table starting at 0 begins
         // `Vesting`, mirroring the linear `cliff == 0` case).
         schedule.status = Self::tranche_status(&schedule, start)?;
-        env.storage()
-            .instance()
-            .set(&DataKey::TrancheSchedule(id), &schedule);
+        Self::store_tranche(&env, id, &schedule);
         Self::index_schedule(&env, id, &schedule.beneficiary, &schedule.funder);
         Ok(id)
     }
@@ -976,9 +997,7 @@ impl Vesting {
                 status: VestingStatus::Locked,
             };
             schedule.status = Self::current_status(&schedule, start)?;
-            env.storage()
-                .instance()
-                .set(&DataKey::Schedule(id), &schedule);
+            Self::store_linear(&env, id, &schedule);
             Self::index_schedule(&env, id, &schedule.beneficiary, &schedule.funder);
             events::schedule_created(
                 &env,
@@ -1015,7 +1034,7 @@ impl Vesting {
     pub fn revoke(env: Env, schedule_id: u64) -> Result<(), ForgeError> {
         let mut schedule: VestingSchedule = env
             .storage()
-            .instance()
+            .persistent()
             .get(&DataKey::Schedule(schedule_id))
             .ok_or(ForgeError::NotFound)?;
         schedule.funder.require_auth();
@@ -1025,9 +1044,7 @@ impl Vesting {
                 let now = env.ledger().timestamp();
                 schedule.revoked_vested = Some(Self::vested_amount(&schedule, now)?);
                 schedule.status = VestingStatus::Revoked;
-                env.storage()
-                    .instance()
-                    .set(&DataKey::Schedule(schedule_id), &schedule);
+                Self::store_linear(&env, schedule_id, &schedule);
                 Ok(())
             }
         }
@@ -1053,7 +1070,7 @@ impl Vesting {
     pub fn refund_revoked(env: Env, schedule_id: u64) -> Result<i128, ForgeError> {
         let schedule: VestingSchedule = env
             .storage()
-            .instance()
+            .persistent()
             .get(&DataKey::Schedule(schedule_id))
             .ok_or(ForgeError::NotFound)?;
         let revoked_vested = match (&schedule.status, schedule.revoked_vested) {
@@ -1063,7 +1080,7 @@ impl Vesting {
         schedule.funder.require_auth();
 
         let key = DataKey::RevokedRefund(schedule_id);
-        let refunded: i128 = env.storage().instance().get(&key).unwrap_or(0);
+        let refunded: i128 = env.storage().persistent().get(&key).unwrap_or(0);
         let amount = schedule
             .total_amount
             .checked_sub(revoked_vested)
@@ -1078,7 +1095,8 @@ impl Vesting {
         let total_refunded = refunded
             .checked_add(amount)
             .ok_or(ForgeError::ArithmeticOverflow)?;
-        env.storage().instance().set(&key, &total_refunded);
+        env.storage().persistent().set(&key, &total_refunded);
+        bump_entry(&env, &key);
         events::revoked_refunded(&env, schedule_id, &schedule.funder, amount);
         Ok(amount)
     }
@@ -1105,7 +1123,7 @@ impl Vesting {
     pub fn revoke_tranche_schedule(env: Env, schedule_id: u64) -> Result<i128, ForgeError> {
         let mut schedule: TrancheSchedule = env
             .storage()
-            .instance()
+            .persistent()
             .get(&DataKey::TrancheSchedule(schedule_id))
             .ok_or(ForgeError::NotFound)?;
         schedule.funder.require_auth();
@@ -1141,9 +1159,7 @@ impl Vesting {
         schedule.revoked_unlocked = Some(unlocked_at_revocation);
         schedule.refunded_amount = locked_remainder;
         schedule.status = VestingStatus::Revoked;
-        env.storage()
-            .instance()
-            .set(&DataKey::TrancheSchedule(schedule_id), &schedule);
+        Self::store_tranche(&env, schedule_id, &schedule);
 
         events::tranche_revoked(
             &env,
@@ -1174,7 +1190,7 @@ impl Vesting {
     ) -> Result<(), ForgeError> {
         let mut schedule: VestingSchedule = env
             .storage()
-            .instance()
+            .persistent()
             .get(&DataKey::Schedule(schedule_id))
             .ok_or(ForgeError::NotFound)?;
         if schedule.revoked_vested.is_some() || schedule.claimed >= schedule.total_amount {
@@ -1196,7 +1212,7 @@ impl Vesting {
             .checked_add(1)
             .ok_or(ForgeError::ArithmeticOverflow)?;
         let old_key = DataKey::FormerBeneficiaryClaim(schedule_id, schedule.beneficiary.clone());
-        let prior_balance: i128 = env.storage().instance().get(&old_key).unwrap_or(0);
+        let prior_balance: i128 = env.storage().persistent().get(&old_key).unwrap_or(0);
         let old_balance = prior_balance
             .checked_add(old_entitlement)
             .ok_or(ForgeError::ArithmeticOverflow)?;
@@ -1210,7 +1226,9 @@ impl Vesting {
             reassignment_count,
         );
         if old_balance > 0 {
-            env.storage().instance().set(&old_key, &old_balance);
+            env.storage().persistent().set(&old_key, &old_balance);
+            bump_entry(&env, &old_key);
+            Self::record_former_beneficiary(&env, schedule_id, &schedule.beneficiary);
         }
         if let Some(legacy_end) = env
             .storage()
@@ -1235,9 +1253,7 @@ impl Vesting {
         schedule.reassignment_vested = vested;
         schedule.beneficiary_claimed = 0;
         schedule.reassignment_count = reassignment_count;
-        env.storage()
-            .instance()
-            .set(&DataKey::Schedule(schedule_id), &schedule);
+        Self::store_linear(&env, schedule_id, &schedule);
         Ok(())
     }
 
@@ -1254,7 +1270,7 @@ impl Vesting {
     ) -> Result<(), ForgeError> {
         let schedule: VestingSchedule = env
             .storage()
-            .instance()
+            .persistent()
             .get(&DataKey::Schedule(schedule_id))
             .ok_or(ForgeError::NotFound)?;
         if schedule.revoked_vested.is_some() || schedule.claimed >= schedule.total_amount {
@@ -1265,9 +1281,11 @@ impl Vesting {
         }
         schedule.funder.require_auth();
 
+        let pending_key = DataKey::PendingBeneficiary(schedule_id);
         env.storage()
-            .instance()
-            .set(&DataKey::PendingBeneficiary(schedule_id), &new_beneficiary);
+            .persistent()
+            .set(&pending_key, &new_beneficiary);
+        bump_entry(&env, &pending_key);
 
         events::reassignment_proposed(
             &env,
@@ -1283,12 +1301,12 @@ impl Vesting {
     pub fn pending_beneficiary(env: Env, schedule_id: u64) -> Result<Option<Address>, ForgeError> {
         let _schedule: VestingSchedule = env
             .storage()
-            .instance()
+            .persistent()
             .get(&DataKey::Schedule(schedule_id))
             .ok_or(ForgeError::NotFound)?;
         Ok(env
             .storage()
-            .instance()
+            .persistent()
             .get(&DataKey::PendingBeneficiary(schedule_id)))
     }
 
@@ -1298,18 +1316,18 @@ impl Vesting {
     pub fn cancel_reassignment(env: Env, schedule_id: u64) -> Result<(), ForgeError> {
         let schedule: VestingSchedule = env
             .storage()
-            .instance()
+            .persistent()
             .get(&DataKey::Schedule(schedule_id))
             .ok_or(ForgeError::NotFound)?;
         let pending: Address = env
             .storage()
-            .instance()
+            .persistent()
             .get(&DataKey::PendingBeneficiary(schedule_id))
             .ok_or(ForgeError::InvalidInput)?;
         schedule.funder.require_auth();
 
         env.storage()
-            .instance()
+            .persistent()
             .remove(&DataKey::PendingBeneficiary(schedule_id));
 
         events::reassignment_cancelled(&env, schedule_id, &schedule.funder, &pending);
@@ -1322,7 +1340,7 @@ impl Vesting {
     pub fn accept_reassignment(env: Env, schedule_id: u64) -> Result<(), ForgeError> {
         let mut schedule: VestingSchedule = env
             .storage()
-            .instance()
+            .persistent()
             .get(&DataKey::Schedule(schedule_id))
             .ok_or(ForgeError::NotFound)?;
         if schedule.revoked_vested.is_some() || schedule.claimed >= schedule.total_amount {
@@ -1330,7 +1348,7 @@ impl Vesting {
         }
         let pending: Address = env
             .storage()
-            .instance()
+            .persistent()
             .get(&DataKey::PendingBeneficiary(schedule_id))
             .ok_or(ForgeError::InvalidInput)?;
         pending.require_auth();
@@ -1346,7 +1364,7 @@ impl Vesting {
             .checked_add(1)
             .ok_or(ForgeError::ArithmeticOverflow)?;
         let old_key = DataKey::FormerBeneficiaryClaim(schedule_id, schedule.beneficiary.clone());
-        let prior_balance: i128 = env.storage().instance().get(&old_key).unwrap_or(0);
+        let prior_balance: i128 = env.storage().persistent().get(&old_key).unwrap_or(0);
         let old_balance = prior_balance
             .checked_add(old_entitlement)
             .ok_or(ForgeError::ArithmeticOverflow)?;
@@ -1360,7 +1378,9 @@ impl Vesting {
             reassignment_count,
         );
         if old_balance > 0 {
-            env.storage().instance().set(&old_key, &old_balance);
+            env.storage().persistent().set(&old_key, &old_balance);
+            bump_entry(&env, &old_key);
+            Self::record_former_beneficiary(&env, schedule_id, &schedule.beneficiary);
         }
         if let Some(legacy_end) = env
             .storage()
@@ -1385,11 +1405,9 @@ impl Vesting {
         schedule.reassignment_vested = vested;
         schedule.beneficiary_claimed = 0;
         schedule.reassignment_count = reassignment_count;
+        Self::store_linear(&env, schedule_id, &schedule);
         env.storage()
-            .instance()
-            .set(&DataKey::Schedule(schedule_id), &schedule);
-        env.storage()
-            .instance()
+            .persistent()
             .remove(&DataKey::PendingBeneficiary(schedule_id));
         Ok(())
     }
@@ -1421,7 +1439,7 @@ impl Vesting {
     /// tranche id is `NotFound` here; use `get_tranche_schedule` for those.
     pub fn get_schedule(env: Env, schedule_id: u64) -> Result<VestingSchedule, ForgeError> {
         env.storage()
-            .instance()
+            .persistent()
             .get(&DataKey::Schedule(schedule_id))
             .ok_or(ForgeError::NotFound)
     }
@@ -1430,7 +1448,7 @@ impl Vesting {
     /// (read-only view; no state change).
     pub fn get_tranche_schedule(env: Env, schedule_id: u64) -> Result<TrancheSchedule, ForgeError> {
         env.storage()
-            .instance()
+            .persistent()
             .get(&DataKey::TrancheSchedule(schedule_id))
             .ok_or(ForgeError::NotFound)
     }
@@ -1648,7 +1666,7 @@ impl Vesting {
     pub fn get_schedule_status(env: Env, schedule_id: u64) -> Result<ScheduleStatus, ForgeError> {
         let schedule: VestingSchedule = env
             .storage()
-            .instance()
+            .persistent()
             .get(&DataKey::Schedule(schedule_id))
             .ok_or(ForgeError::NotFound)?;
         let now = env.ledger().timestamp();
@@ -1671,6 +1689,46 @@ impl Vesting {
         })
     }
 
+    /// Permissionless TTL keeper: extend the schedule record and every
+    /// persistent auxiliary entry that belongs to it.
+    ///
+    /// `touch_ttl` also extends the contract instance TTL because the shared
+    /// id counter and legacy-index marker remain in instance storage.
+    /// Missing ids fail with [`ForgeError::NotFound`] rather than silently
+    /// succeeding.
+    pub fn touch_ttl(env: Env, schedule_id: u64) -> Result<(), ForgeError> {
+        let schedule_key = match Self::load(&env, schedule_id)? {
+            Stored::Linear(_) => DataKey::Schedule(schedule_id),
+            Stored::Tranche(_) => DataKey::TrancheSchedule(schedule_id),
+        };
+        bump_entry(&env, &schedule_key);
+
+        let refund_key = DataKey::RevokedRefund(schedule_id);
+        if env.storage().persistent().has(&refund_key) {
+            bump_entry(&env, &refund_key);
+        }
+        let pending_key = DataKey::PendingBeneficiary(schedule_id);
+        if env.storage().persistent().has(&pending_key) {
+            bump_entry(&env, &pending_key);
+        }
+        let former_key = DataKey::FormerBeneficiaries(schedule_id);
+        if let Some(former) = env
+            .storage()
+            .persistent()
+            .get::<_, Vec<Address>>(&former_key)
+        {
+            bump_entry(&env, &former_key);
+            for beneficiary in former.iter() {
+                let claim_key = DataKey::FormerBeneficiaryClaim(schedule_id, beneficiary.clone());
+                if env.storage().persistent().has(&claim_key) {
+                    bump_entry(&env, &claim_key);
+                }
+            }
+        }
+        Self::bump_instance(&env);
+        Ok(())
+    }
+
     /// Load a schedule of either kind by id.
     ///
     /// The two kinds occupy distinct [`DataKey`] variants under one id
@@ -1679,14 +1737,14 @@ impl Vesting {
     fn load(env: &Env, schedule_id: u64) -> Result<Stored, ForgeError> {
         if let Some(schedule) = env
             .storage()
-            .instance()
+            .persistent()
             .get(&DataKey::Schedule(schedule_id))
         {
             return Ok(Stored::Linear(schedule));
         }
         if let Some(schedule) = env
             .storage()
-            .instance()
+            .persistent()
             .get(&DataKey::TrancheSchedule(schedule_id))
         {
             return Ok(Stored::Tranche(schedule));
@@ -1708,9 +1766,9 @@ impl Vesting {
             return Ok(0);
         }
         let former_key = DataKey::FormerBeneficiaryClaim(schedule_id, beneficiary.clone());
-        let former_balance: i128 = env.storage().instance().get(&former_key).unwrap_or(0);
+        let former_balance: i128 = env.storage().persistent().get(&former_key).unwrap_or(0);
         if former_balance > 0 {
-            env.storage().instance().remove(&former_key);
+            env.storage().persistent().remove(&former_key);
         }
         if beneficiary == schedule.beneficiary {
             let current_accrual = Self::current_beneficiary_accrual(&schedule, now)?;
@@ -1724,9 +1782,7 @@ impl Vesting {
             .checked_add(amount)
             .ok_or(ForgeError::ArithmeticOverflow)?;
         schedule.status = Self::current_status(&schedule, now)?;
-        env.storage()
-            .instance()
-            .set(&DataKey::Schedule(schedule_id), &schedule);
+        Self::store_linear(env, schedule_id, &schedule);
         Ok(amount)
     }
 
@@ -1761,9 +1817,7 @@ impl Vesting {
             .checked_add(amount)
             .ok_or(ForgeError::ArithmeticOverflow)?;
         schedule.status = Self::tranche_status(&schedule, now)?;
-        env.storage()
-            .instance()
-            .set(&DataKey::TrancheSchedule(schedule_id), &schedule);
+        Self::store_tranche(env, schedule_id, &schedule);
         Ok(amount)
     }
 
@@ -1818,6 +1872,44 @@ impl Vesting {
                 .ok_or(ForgeError::ArithmeticOverflow)?;
         }
         Ok(total)
+    }
+
+    /// Persist a linear schedule and refresh its TTL.
+    fn store_linear(env: &Env, schedule_id: u64, schedule: &VestingSchedule) {
+        let key = DataKey::Schedule(schedule_id);
+        env.storage().persistent().set(&key, schedule);
+        bump_entry(env, &key);
+    }
+
+    /// Persist a tranche schedule and refresh its TTL.
+    fn store_tranche(env: &Env, schedule_id: u64, schedule: &TrancheSchedule) {
+        let key = DataKey::TrancheSchedule(schedule_id);
+        env.storage().persistent().set(&key, schedule);
+        bump_entry(env, &key);
+    }
+
+    /// Remember an address that owns a frozen former-beneficiary claim for a
+    /// schedule, so `touch_ttl` can keep that claim alive too.
+    fn record_former_beneficiary(env: &Env, schedule_id: u64, beneficiary: &Address) {
+        let key = DataKey::FormerBeneficiaries(schedule_id);
+        let mut former: Vec<Address> = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .unwrap_or_else(|| Vec::new(env));
+        if !former.iter().any(|known| known == *beneficiary) {
+            former.push_back(beneficiary.clone());
+            env.storage().persistent().set(&key, &former);
+            bump_entry(env, &key);
+        }
+    }
+
+    /// Refresh the contract instance TTL for the shared id counter/marker.
+    fn bump_instance(env: &Env) {
+        env.storage().instance().extend_ttl(
+            soroban_forge_shared_utils::ttl::BUMP_THRESHOLD,
+            soroban_forge_shared_utils::ttl::BUMP_AMOUNT,
+        );
     }
 
     fn index_schedule(env: &Env, id: u64, beneficiary: &Address, funder: &Address) {
@@ -1904,6 +1996,7 @@ impl Vesting {
             storage.set(&DataKey::LegacyIndexEnd, &count);
         }
         storage.set(&DataKey::Count, &id);
+        Self::bump_instance(env);
         Ok(id)
     }
 
@@ -1982,7 +2075,7 @@ impl Vesting {
         now: u64,
     ) -> Result<i128, ForgeError> {
         let key = DataKey::FormerBeneficiaryClaim(schedule_id, beneficiary.clone());
-        let former_balance: i128 = env.storage().instance().get(&key).unwrap_or(0);
+        let former_balance: i128 = env.storage().persistent().get(&key).unwrap_or(0);
         let current_accrual = if beneficiary == &schedule.beneficiary {
             Self::current_beneficiary_accrual(schedule, now)?
         } else {
@@ -2319,3 +2412,6 @@ mod index_props;
 
 #[cfg(test)]
 mod schedule_conservation;
+
+#[cfg(test)]
+mod ttl_tests;

@@ -651,6 +651,18 @@ export interface Client {
    */
   schedules_for_beneficiary: ({beneficiary, offset, limit}: {beneficiary: string, offset: u32, limit: u32}, options?: MethodOptions) => Promise<AssembledTransaction<Result<Array<u64>>>>
 
+  /**
+   * Construct and simulate a touch_ttl transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * Permissionless TTL keeper: extend the schedule record and every
+   * persistent auxiliary entry that belongs to it.
+   *
+   * `touch_ttl` also extends the contract instance TTL because the shared
+   * id counter and legacy-index marker remain in instance storage.
+   * Missing ids fail with [`ForgeError::NotFound`] rather than silently
+   * succeeding.
+   */
+  touch_ttl: ({schedule_id}: {schedule_id: u64}, options?: MethodOptions) => Promise<AssembledTransaction<Result<void>>>
+
 }
 export class Client extends ContractClient {
   static async deploy<T = Client>(
@@ -699,6 +711,7 @@ export class Client extends ContractClient {
         "AAAAAAAAAz9SZXZva2UgYSB0cmFuY2hlIHNjaGVkdWxlIGJlZm9yZSBhbGwgdHJhbmNoZXMgaGF2ZSB1bmxvY2tlZCwgcmVmdW5kCnRoZSBsb2NrZWQgcmVtYWluZGVyIHRvIHRoZSBmdW5kZXIsIGFuZCBwZXJtYW5lbnRseSBzdG9wIGZ1cnRoZXIKdW5sb2Nrcy4KClRyYW5zaXRpb25zIGBMb2NrZWQgfCBWZXN0aW5nIC0+IFJldm9rZWRgLCBmcmVlemVzIHRoZSBjdW11bGF0aXZlCnVubG9ja2VkIGFtb3VudCBhdCB0aGUgcmV2b2NhdGlvbiBsZWRnZXIgdGltZXN0YW1wIGluCmByZXZva2VkX3VubG9ja2VkYCwgdHJhbnNmZXJzIGB0b3RhbF9hbW91bnQgLSByZXZva2VkX3VubG9ja2VkYCB0byB0aGUKZnVuZGVyIGJlZm9yZSB3cml0aW5nIHN0b3JhZ2UgKHRyYW5zZmVyLWJlZm9yZS1zdGF0ZSksIGFuZCByZWNvcmRzIHRoZQpyZWZ1bmRlZCBhbW91bnQgaW4gYHJlZnVuZGVkX2Ftb3VudGAuCgojIEVycm9ycwoKKiBbYEZvcmdlRXJyb3I6Ok5vdEZvdW5kYF0g4oCUIG5vIHRyYW5jaGUgc2NoZWR1bGUgd2l0aCB0aGlzIGlkLgoqIFtgRm9yZ2VFcnJvcjo6SW52YWxpZElucHV0YF0g4oCUIHRoZSBzY2hlZHVsZSBpcyBgQ29tcGxldGVkYCwgYWxyZWFkeQpgUmV2b2tlZGAsIG9yIGV2ZXJ5IHRyYW5jaGUgaGFzIGFscmVhZHkgdW5sb2NrZWQuCiogW2BGb3JnZUVycm9yOjpBcml0aG1ldGljT3ZlcmZsb3dgXSDigJQgY2hlY2tlZCBiYWxhbmNlIHN1YnRyYWN0aW9uCmZhaWxlZC4KKiBbYEZvcmdlRXJyb3I6OlRva2VuVHJhbnNmZXJGYWlsZWRgXSDigJQgdGhlIHRva2VuIGNvbnRyYWN0IHJlamVjdGVkCnRoZSByZWZ1bmQ7IHRoZSBzY2hlZHVsZSBpcyBsZWZ0IHVuY2hhbmdlZC4AAAAAF3Jldm9rZV90cmFuY2hlX3NjaGVkdWxlAAAAAAEAAAAAAAAAC3NjaGVkdWxlX2lkAAAAAAYAAAABAAAD6QAAAAsAAAfQAAAACkZvcmdlRXJyb3IAAA==",
         "AAAAAAAAAEBMaXN0IHNjaGVkdWxlIElEcyBpbiBjcmVhdGlvbiBvcmRlciBmb3IgdGhlIGN1cnJlbnQgYmVuZWZpY2lhcnkuAAAAGXNjaGVkdWxlc19mb3JfYmVuZWZpY2lhcnkAAAAAAAADAAAAAAAAAAtiZW5lZmljaWFyeQAAAAATAAAAAAAAAAZvZmZzZXQAAAAAAAQAAAAAAAAABWxpbWl0AAAAAAAABAAAAAEAAAPpAAAD6gAAAAYAAAfQAAAACkZvcmdlRXJyb3IAAA==",
         "AAAAAAAAADxMaXN0IHNjaGVkdWxlIElEcyBpbiBjcmVhdGlvbiBvcmRlciBmb3IgdGhlIHJlY29yZGVkIGZ1bmRlci4AAAAUc2NoZWR1bGVzX2Zvcl9mdW5kZXIAAAADAAAAAAAAAAZmdW5kZXIAAAAAABMAAAAAAAAABm9mZnNldAAAAAAABAAAAAAAAAAFbGltaXQAAAAAAAAEAAAAAQAAA+kAAAPqAAAABgAAB9AAAAAKRm9yZ2VFcnJvcgAA",
+        "AAAAAAAAAURQZXJtaXNzaW9ubGVzcyBUVEwga2VlcGVyOiBleHRlbmQgdGhlIHNjaGVkdWxlIHJlY29yZCBhbmQgZXZlcnkKcGVyc2lzdGVudCBhdXhpbGlhcnkgZW50cnkgdGhhdCBiZWxvbmdzIHRvIGl0LgoKYHRvdWNoX3R0bGAgYWxzbyBleHRlbmRzIHRoZSBjb250cmFjdCBpbnN0YW5jZSBUVEwgYmVjYXVzZSB0aGUgc2hhcmVkCmlkIGNvdW50ZXIgYW5kIGxlZ2FjeS1pbmRleCBtYXJrZXIgcmVtYWluIGluIGluc3RhbmNlIHN0b3JhZ2UuCk1pc3NpbmcgaWRzIGZhaWwgd2l0aCBbYEZvcmdlRXJyb3I6Ok5vdEZvdW5kYF0gcmF0aGVyIHRoYW4gc2lsZW50bHkKc3VjY2VlZGluZy4AAAAJdG91Y2hfdHRsAAAAAAAAAQAAAAAAAAALc2NoZWR1bGVfaWQAAAAABgAAAAEAAAPpAAAAAgAAB9AAAAAKRm9yZ2VFcnJvcgAA",
         "AAAABQAAAAAAAAAAAAAAGUJlbmVmaWNpYXJ5UmVhc3NpZ25lZEZyb20AAAAAAAABAAAAG2JlbmVmaWNpYXJ5X3JlYXNzaWduZWRfZnJvbQAAAAAFAAAAAAAAAAtzY2hlZHVsZV9pZAAAAAAGAAAAAQAAAAAAAAALYmVuZWZpY2lhcnkAAAAAEwAAAAEAAAAAAAAAD25ld19iZW5lZmljaWFyeQAAAAATAAAAAAAAAAAAAAAQdmVzdGVkX3VuY2xhaW1lZAAAAAsAAAAAAAAAAAAAABJyZWFzc2lnbm1lbnRfY291bnQAAAAAAAQAAAAAAAAAAg==",
         "AAAABQAAAAAAAAAAAAAAF0JlbmVmaWNpYXJ5UmVhc3NpZ25lZFRvAAAAAAEAAAAZYmVuZWZpY2lhcnlfcmVhc3NpZ25lZF90bwAAAAAAAAUAAAAAAAAAC3NjaGVkdWxlX2lkAAAAAAYAAAABAAAAAAAAAAtiZW5lZmljaWFyeQAAAAATAAAAAQAAAAAAAAAPb2xkX2JlbmVmaWNpYXJ5AAAAABMAAAAAAAAAAAAAABB2ZXN0ZWRfdW5jbGFpbWVkAAAACwAAAAAAAAAAAAAAEnJlYXNzaWdubWVudF9jb3VudAAAAAAABAAAAAAAAAAC",
         "AAAABQAAAAAAAAAAAAAAFVJlYXNzaWdubWVudENhbmNlbGxlZAAAAAAAAAEAAAAWcmVhc3NpZ25tZW50X2NhbmNlbGxlZAAAAAAAAwAAAAAAAAALc2NoZWR1bGVfaWQAAAAABgAAAAEAAAAAAAAABmZ1bmRlcgAAAAAAEwAAAAEAAAAAAAAAE3BlbmRpbmdfYmVuZWZpY2lhcnkAAAAAEwAAAAAAAAAC",
@@ -733,6 +746,7 @@ export class Client extends ContractClient {
         create_schedules_batch: this.txFromJSON<Result<Array<u64>>>,
         create_tranche_schedule: this.txFromJSON<Result<u64>>,
         revoke_tranche_schedule: this.txFromJSON<Result<i128>>,
-        schedules_for_beneficiary: this.txFromJSON<Result<Array<u64>>>
+        schedules_for_beneficiary: this.txFromJSON<Result<Array<u64>>>,
+        touch_ttl: this.txFromJSON<Result<void>>
   }
 }
