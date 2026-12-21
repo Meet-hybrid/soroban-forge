@@ -136,6 +136,26 @@
       ]
     },
     {
+      "name": "get_proposal_ids_by_status",
+      "inputs": [
+        {
+          "name": "state",
+          "type": "udt:ProposalState"
+        },
+        {
+          "name": "offset",
+          "type": "u32"
+        },
+        {
+          "name": "limit",
+          "type": "u32"
+        }
+      ],
+      "outputs": [
+        "result<vec<u64>,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "get_proposal_policy",
       "inputs": [
         {
