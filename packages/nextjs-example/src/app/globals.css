@@ -316,21 +316,3 @@ h3 { font-size: 15px; font-weight: 600; margin: 0; }
 .wave-link{background:none;border:0;padding:0;color:var(--accent);cursor:pointer;font:inherit}
 .wave-link:hover{text-decoration:underline}
 .wave-total td{font-weight:600;border-top:2px solid var(--border)}
-
-
-/* Multi-contract dashboard */
-.dashboard-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 28px; }
-.dashboard-contract { margin: 0; min-width: 0; }
-.dashboard-contract-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
-.dashboard-contract h2 { margin: 0; font-size: 18px; font-weight: 600; }
-.dashboard-contract p { color: var(--text-muted); margin: 0 0 16px; }
-.dashboard-eyebrow { color: var(--text-muted); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; margin: 0 0 4px !important; }
-.dashboard-facts { border-top: 1px solid var(--border); margin: 0 0 16px; }
-.dashboard-facts div { display: grid; grid-template-columns: 105px minmax(0, 1fr); gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--border); }
-.dashboard-facts dt { color: var(--text-muted); font-size: 12px; }
-.dashboard-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-.dashboard-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-@media (max-width: 720px) {
-  .dashboard-grid { grid-template-columns: 1fr; }
-  .dashboard-contract-heading { flex-wrap: wrap; }
-}

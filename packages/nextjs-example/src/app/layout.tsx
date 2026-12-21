@@ -18,9 +18,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         <header className="site-header">
           <div className="site-container site-header-inner">
-            <Link href="/" className="site-wordmark">Soroban Forge</Link>
+            <Link href="/" className="site-wordmark">
+              Soroban Forge
+            </Link>
             <nav className="site-nav" aria-label="Main">
-              <Link href="/dashboard">Dashboard</Link>
               <Link href="/#contracts">Contracts</Link>
               <Link href="/#proof">Testnet proof</Link>
               <Link href="/escrow">Escrow demo</Link>
