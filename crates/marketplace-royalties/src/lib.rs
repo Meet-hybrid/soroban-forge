@@ -704,9 +704,11 @@ impl MarketplaceRoyalties {
             }
         }
 
-        let key = DataKey::MaxCap(collection);
+        let old_cap = max_royalty_cap(&env, &collection);
+        let key = DataKey::MaxCap(collection.clone());
         env.storage().persistent().set(&key, &max_bps);
         bump_entry(&env, &key);
+        events::max_royalty_cap_changed(&env, &collection, old_cap, max_bps);
         Ok(())
     }
 
@@ -734,9 +736,13 @@ impl MarketplaceRoyalties {
     ) -> Result<(), ForgeError> {
         if tiers.is_empty() {
             collection.require_auth();
+            let old_tiers =
+                royalty_tiers(&env, &collection).unwrap_or_else(|| soroban_sdk::Vec::new(&env));
             env.storage()
                 .persistent()
-                .remove(&DataKey::Tiers(collection));
+                .remove(&DataKey::Tiers(collection.clone()));
+            let new_tiers = soroban_sdk::Vec::new(&env);
+            events::royalty_tiers_cleared(&env, &collection, &old_tiers, &new_tiers);
             return Ok(());
         }
         if tiers.len() > MAX_ROYALTY_TIERS {
@@ -778,9 +784,13 @@ impl MarketplaceRoyalties {
     /// restoring flat-rate behavior. Requires the collection's authorization.
     pub fn clear_royalty_tiers(env: Env, collection: Address) -> Result<(), ForgeError> {
         collection.require_auth();
+        let old_tiers =
+            royalty_tiers(&env, &collection).unwrap_or_else(|| soroban_sdk::Vec::new(&env));
         env.storage()
             .persistent()
-            .remove(&DataKey::Tiers(collection));
+            .remove(&DataKey::Tiers(collection.clone()));
+        let new_tiers = soroban_sdk::Vec::new(&env);
+        events::royalty_tiers_cleared(&env, &collection, &old_tiers, &new_tiers);
         Ok(())
     }
 
@@ -1980,6 +1990,22 @@ mod events {
     }
 
     #[contractevent]
+    pub struct MaxRoyaltyCapChanged {
+        #[topic]
+        pub collection: Address,
+        pub old_cap: u32,
+        pub new_cap: u32,
+    }
+
+    #[contractevent]
+    pub struct RoyaltyTiersCleared {
+        #[topic]
+        pub collection: Address,
+        pub old_tiers: soroban_sdk::Vec<(i128, u32)>,
+        pub new_tiers: soroban_sdk::Vec<(i128, u32)>,
+    }
+
+    #[contractevent]
     pub struct SaleSettled {
         #[topic]
         pub collection: Address,
@@ -2035,6 +2061,29 @@ mod events {
             collection: collection.clone(),
             recipients: recipients.clone(),
             total_bps,
+        }
+        .publish(env);
+    }
+
+    pub fn max_royalty_cap_changed(env: &Env, collection: &Address, old_cap: u32, new_cap: u32) {
+        MaxRoyaltyCapChanged {
+            collection: collection.clone(),
+            old_cap,
+            new_cap,
+        }
+        .publish(env);
+    }
+
+    pub fn royalty_tiers_cleared(
+        env: &Env,
+        collection: &Address,
+        old_tiers: &soroban_sdk::Vec<(i128, u32)>,
+        new_tiers: &soroban_sdk::Vec<(i128, u32)>,
+    ) {
+        RoyaltyTiersCleared {
+            collection: collection.clone(),
+            old_tiers: old_tiers.clone(),
+            new_tiers: new_tiers.clone(),
         }
         .publish(env);
     }
@@ -2148,7 +2197,46 @@ mod tests {
     };
     use soroban_sdk::testutils::{Address as _, Events as _};
     use soroban_sdk::token::{Client as TokenClient, StellarAssetClient};
+    use soroban_sdk::xdr::{ContractEventBody, ScVal};
     use soroban_sdk::Env;
+
+    fn contract_event(
+        env: &Env,
+        contract_id: &Address,
+        symbol: &str,
+    ) -> (std::vec::Vec<ScVal>, ScVal) {
+        let expected = ScVal::Symbol(symbol.try_into().unwrap());
+        let all_events = env.events().all();
+        let filtered = all_events.filter_by_contract(contract_id);
+        for event in filtered.events() {
+            let ContractEventBody::V0(body) = &event.body;
+            if body.topics.first() == Some(&expected) {
+                return (body.topics.iter().cloned().collect(), body.data.clone());
+            }
+        }
+        panic!("expected contract event '{symbol}' was not emitted");
+    }
+
+    fn event_field_value(data: &ScVal, field: &str) -> ScVal {
+        let ScVal::Map(Some(entries)) = data else {
+            panic!("expected event data map");
+        };
+        let key = ScVal::Symbol(field.try_into().unwrap());
+        entries
+            .iter()
+            .find(|entry| entry.key == key)
+            .unwrap_or_else(|| panic!("missing event field '{field}'"))
+            .val
+            .clone()
+    }
+
+    fn event_tiers(env: &Env, data: &ScVal, field: &str) -> soroban_sdk::Vec<(i128, u32)> {
+        let value = event_field_value(data, field);
+        <soroban_sdk::Vec<(i128, u32)> as soroban_sdk::TryFromVal<Env, ScVal>>::try_from_val(
+            env, &value,
+        )
+        .expect("event tiers should decode")
+    }
 
     /// Build a fresh env with mocked auths, a registered contract, a registered
     /// royalty config (500 bps = 5%), and named accounts.
@@ -3656,6 +3744,74 @@ mod tests {
 
         let events = env.events().all();
         assert!(!events.events().is_empty());
+    }
+
+    #[test]
+    fn set_max_royalty_cap_emits_old_and_new_cap() {
+        let (env, client, accounts) = setup!();
+        let collection = &accounts.arbiter;
+        let contract_id = client.address.clone();
+
+        client.set_max_royalty_cap(collection, &800_u32);
+        let (topics, data) = contract_event(&env, &contract_id, "max_royalty_cap_changed");
+        assert_eq!(topics.len(), 2);
+        assert_eq!(
+            topics[1],
+            ScVal::from(collection.clone()),
+            "collection should be the topic field"
+        );
+        assert_eq!(
+            event_field_value(&data, "old_cap"),
+            ScVal::U32(10_000),
+            "first change starts from the default cap"
+        );
+        assert_eq!(event_field_value(&data, "new_cap"), ScVal::U32(800));
+
+        client.set_max_royalty_cap(collection, &1_000_u32);
+        let (_, data) = contract_event(&env, &contract_id, "max_royalty_cap_changed");
+        assert_eq!(event_field_value(&data, "old_cap"), ScVal::U32(800));
+        assert_eq!(event_field_value(&data, "new_cap"), ScVal::U32(1_000));
+    }
+
+    #[test]
+    fn clear_royalty_tiers_emits_old_and_empty_new_tiers() {
+        let (env, client, accounts) = setup!();
+        let collection = &accounts.arbiter;
+        let contract_id = client.address.clone();
+        let tiers = soroban_sdk::vec![&env, (1_i128, 500_u32), (1_000_i128, 250_u32),];
+        client.set_royalty_tiers(collection, &tiers);
+
+        client.clear_royalty_tiers(collection);
+        let (topics, data) = contract_event(&env, &contract_id, "royalty_tiers_cleared");
+        assert_eq!(topics.len(), 2);
+        assert_eq!(
+            topics[1],
+            ScVal::from(collection.clone()),
+            "collection should be the topic field"
+        );
+        assert_eq!(event_tiers(&env, &data, "old_tiers"), tiers);
+        assert!(event_tiers(&env, &data, "new_tiers").is_empty());
+
+        client.clear_royalty_tiers(collection);
+        let (_, data) = contract_event(&env, &contract_id, "royalty_tiers_cleared");
+        assert!(event_tiers(&env, &data, "old_tiers").is_empty());
+        assert!(event_tiers(&env, &data, "new_tiers").is_empty());
+    }
+
+    #[test]
+    fn set_royalty_tiers_empty_emits_old_and_empty_new_tiers() {
+        let (env, client, accounts) = setup!();
+        let collection = &accounts.arbiter;
+        let contract_id = client.address.clone();
+        let tiers = soroban_sdk::vec![&env, (1_i128, 500_u32)];
+
+        client.set_royalty_tiers(collection, &tiers);
+        client.set_royalty_tiers(collection, &soroban_sdk::Vec::new(&env));
+        let (topics, data) = contract_event(&env, &contract_id, "royalty_tiers_cleared");
+        assert_eq!(topics.len(), 2);
+        assert_eq!(topics[1], ScVal::from(collection.clone()));
+        assert_eq!(event_tiers(&env, &data, "old_tiers"), tiers);
+        assert!(event_tiers(&env, &data, "new_tiers").is_empty());
     }
 
     #[test]

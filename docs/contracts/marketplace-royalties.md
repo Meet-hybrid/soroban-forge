@@ -259,6 +259,8 @@ extend it, and proposing the rotation again renews it.
 
 - `RoyaltyConfigured` (topic: `collection`) — emitted on `set_royalty` / `set_royalty_splits`. Contains `recipient` and `bps` (for multi-recipient splits, the first recipient and total `bps`).
 - `RoyaltySplitsConfigured` (topic: `collection`) — emitted on `set_royalty_splits`. Contains the full ordered `recipients: Vec<RoyaltyShare>` list and `total_bps`.
+- `MaxRoyaltyCapChanged` (topic: `collection`) — emitted on `set_max_royalty_cap`. Contains `old_cap` and `new_cap` in basis points.
+- `RoyaltyTiersCleared` (topic: `collection`) — emitted on `clear_royalty_tiers` or `set_royalty_tiers` with an empty list. Contains the cleared `old_tiers` and the empty `new_tiers`.
 - `SaleSettled` (topic: `collection`) — emitted on `settle_sale` / `settle_sales` / `distribute`. Contains `token`, `payer`, `seller`, `royalty_recipient`, `gross_amount`, `seller_net`, `royalty_share`.
 - `RecipientRotationProposed` (topic: `collection`) — emitted on `propose_recipient_rotation`. Contains `current` and `new_recipient`.
 - `RecipientRotationAccepted` (topic: `collection`) — emitted on `accept_recipient_rotation`. Contains `previous` and `new_recipient`.
@@ -412,6 +414,8 @@ A permissionless public keeper entrypoint `touch_ttl(collection)` allows anyone 
 The contract emits typed on-chain lifecycle events for indexers and off-chain monitoring:
 
 - `RoyaltyConfigured` (topic: `collection: Address`) — emitted when a royalty configuration is registered or updated via `set_royalty`. Contains `recipient` and `bps`.
+- `MaxRoyaltyCapChanged` (topic: `collection: Address`) — emitted when a collection's maximum royalty cap is updated via `set_max_royalty_cap`. Contains `old_cap` and `new_cap` in basis points.
+- `RoyaltyTiersCleared` (topic: `collection: Address`) — emitted when price-bracket tiers are cleared via `clear_royalty_tiers` or an empty `set_royalty_tiers`, containing `old_tiers` and the empty `new_tiers`.
 - `SaleSettled` (topic: `collection: Address`) — emitted on sale settlement via `settle_sale` or `settle_sales`. Contains `token`, `payer`, `seller`, `royalty_recipient`, `gross_amount`, `seller_net`, and `royalty_share`.
 
 ## Per-Sale Split Override

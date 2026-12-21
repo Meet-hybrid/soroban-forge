@@ -397,6 +397,24 @@
   ],
   "events": [
     {
+      "name": "MaxRoyaltyCapChanged",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "old_cap",
+          "type": "u32"
+        },
+        {
+          "name": "new_cap",
+          "type": "u32"
+        }
+      ]
+    },
+    {
       "name": "RecipientRotationAccepted",
       "dataFormat": "scSpecEventDataFormatMap",
       "params": [
@@ -483,6 +501,24 @@
         {
           "name": "total_bps",
           "type": "u32"
+        }
+      ]
+    },
+    {
+      "name": "RoyaltyTiersCleared",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "old_tiers",
+          "type": "vec<tuple<i128,u32>>"
+        },
+        {
+          "name": "new_tiers",
+          "type": "vec<tuple<i128,u32>>"
         }
       ]
     },

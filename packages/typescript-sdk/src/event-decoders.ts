@@ -41,6 +41,7 @@ export interface ForgeAbiTypeMap {
   "udt:ProposalState": ForgeEnum;
   "vec<udt:MetricQuota>": ForgeVec;
   "vec<udt:RoyaltyShare>": ForgeVec;
+  "vec<tuple<i128,u32>>": ForgeVec;
 }
 export type ForgeAbiType = keyof ForgeAbiTypeMap;
 
@@ -323,6 +324,10 @@ export const SUBSCRIPTION_EVENT_SPECS = {
 } as const;
 
 export const MARKETPLACE_EVENT_SPECS = {
+  MaxRoyaltyCapChanged: {
+    topics: 1,
+    fields: { collection: "address", old_cap: "u32", new_cap: "u32" },
+  },
   RecipientRotationAccepted: {
     topics: 1,
     fields: {
@@ -357,6 +362,14 @@ export const MARKETPLACE_EVENT_SPECS = {
       collection: "address",
       recipients: "vec<udt:RoyaltyShare>",
       total_bps: "u32",
+    },
+  },
+  RoyaltyTiersCleared: {
+    topics: 1,
+    fields: {
+      collection: "address",
+      old_tiers: "vec<tuple<i128,u32>>",
+      new_tiers: "vec<tuple<i128,u32>>",
     },
   },
   SaleSettled: {
@@ -549,6 +562,7 @@ const SCVAL_KINDS: Record<ForgeAbiType, ReadonlyArray<string>> = {
   "udt:ProposalState": ["scvVec", "scvU32"],
   "vec<udt:MetricQuota>": ["scvVec"],
   "vec<udt:RoyaltyShare>": ["scvVec"],
+  "vec<tuple<i128,u32>>": ["scvVec"],
 };
 
 /** `EscrowCreated` -> `escrow_created`: the symbol a contract publishes in `topic[0]`. */
