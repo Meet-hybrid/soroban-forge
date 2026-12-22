@@ -7,8 +7,12 @@ license.workspace = true
 repository.workspace = true
 description = "Shared utilities for Soroban Forge contracts"
 
+[features]
+# Test-only fixtures for contract test suites. No production API is affected.
+testutils = ["soroban-sdk/testutils"]
+
 [dependencies]
 soroban-sdk.workspace = true
 
 [dev-dependencies]
-soroban-sdk.workspace = true
+soroban-sdk = { workspace = true, features = ["testutils"] }

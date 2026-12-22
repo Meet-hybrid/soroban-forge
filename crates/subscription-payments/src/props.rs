@@ -6,8 +6,13 @@
 //! 2. No early bill: `charge` returns `0` and changes nothing before a full period
 //!    has elapsed.
 //! 3. Terminal safety: a `Cancelled` subscription never bills.
+//! 4. Provider cancellation conserves prepaid funds: every unspent token
+//!    returns to the subscriber and nothing stays in custody.
 
-use crate::{SorobanForgeSubscriptionPaymentsClient, SubscriptionPayments, SubscriptionStatus};
+use crate::{
+    SorobanForgeSubscriptionPaymentsClient, SubscriptionPayments, SubscriptionStatus,
+    MAX_CATCHUP_PERIODS, MAX_RETRIES,
+};
 use proptest::prelude::*;
 use soroban_forge_shared_utils::ForgeError;
 use soroban_sdk::testutils::{Address as _, Ledger as _};
@@ -41,6 +46,7 @@ fn setup_world(mint_amount: i128) -> World {
     StellarAssetClient::new(&env, &token).mint(&subscriber, &mint_amount);
 
     let contract_id = env.register(SubscriptionPayments, ());
+    crate::approve_pulls(&env, &token, &subscriber, &contract_id);
 
     World {
         env,
@@ -143,5 +149,279 @@ proptest! {
 
         let sub_after_failed_charge = w.client().get_subscription(&id);
         prop_assert_eq!(sub_after_failed_charge.status, SubscriptionStatus::Cancelled);
+    }
+
+    #[test]
+    fn prop_failed_charges_advance_retry_state_without_moving_balances(
+        amount in 1i128..=100_000_i128,
+        balance_percent in 0u32..100_u32,
+        period in 1u64..=MAX_PERIOD,
+        failure_count in 1u32..=MAX_RETRIES,
+    ) {
+        let initial_balance = amount * balance_percent as i128 / 100;
+        let w = setup_world(initial_balance);
+        let id = w.subscribe(amount, period);
+        let token_client = StellarAssetClient::new(&w.env, &w.token);
+        let provider_balance = token_client.balance(&w.provider);
+        w.env.ledger().set_timestamp(START + period);
+
+        let mut previous_failed_attempts = 0;
+        for failure in 1..=failure_count {
+            prop_assert_eq!(w.client().charge(&id), 0);
+
+            let sub = w.client().get_subscription(&id);
+            let status = sub.status.clone();
+            prop_assert!(sub.failed_attempts >= previous_failed_attempts);
+            prop_assert_eq!(sub.failed_attempts, failure);
+            prop_assert_eq!(
+                status.clone(),
+                if failure == MAX_RETRIES {
+                    SubscriptionStatus::Cancelled
+                } else {
+                    SubscriptionStatus::PastDue
+                }
+            );
+            prop_assert_eq!(sub.last_charged, START);
+            prop_assert_eq!(token_client.balance(&w.subscriber), initial_balance);
+            prop_assert_eq!(token_client.balance(&w.provider), provider_balance);
+            previous_failed_attempts = sub.failed_attempts;
+
+            if status == SubscriptionStatus::PastDue {
+                let before = sub;
+                let catchup = w.client().try_charge_catchup(&id, &1);
+                let err = catchup.unwrap_err().unwrap();
+                prop_assert_eq!(err, ForgeError::InvalidInput);
+                prop_assert_eq!(w.client().get_subscription(&id), before);
+            }
+        }
+    }
+
+    #[test]
+    fn prop_catchup_bills_only_due_periods_within_the_hard_cap(
+        amount in 1i128..=100_000_i128,
+        period in 1u64..=MAX_PERIOD,
+        elapsed_periods in 0u32..=(MAX_CATCHUP_PERIODS * 2),
+        elapsed_remainder in 0u64..=MAX_PERIOD,
+        max_periods in 0u32..=(MAX_CATCHUP_PERIODS * 2),
+    ) {
+        let elapsed_seconds = period * elapsed_periods as u64 + elapsed_remainder % period;
+        if elapsed_seconds == 0 {
+            return Ok(());
+        }
+
+        let mint_amount = amount * MAX_CATCHUP_PERIODS as i128;
+        let w = setup_world(mint_amount);
+        let id = w.subscribe(amount, period);
+        let elapsed_whole_periods = (elapsed_seconds / period) as u32;
+        w.env.ledger().set_timestamp(START + elapsed_seconds);
+        let token_client = StellarAssetClient::new(&w.env, &w.token);
+        let expected_periods = core::cmp::min(elapsed_whole_periods, max_periods);
+        let before = w.client().get_subscription(&id);
+
+        if max_periods > MAX_CATCHUP_PERIODS {
+            let result = w.client().try_charge_catchup(&id, &max_periods);
+            let err = result.unwrap_err().unwrap();
+            prop_assert_eq!(err, ForgeError::InvalidInput);
+            prop_assert_eq!(w.client().get_subscription(&id), before);
+            prop_assert_eq!(token_client.balance(&w.subscriber), mint_amount);
+            prop_assert_eq!(token_client.balance(&w.provider), 0);
+        } else {
+            let billed = w.client().charge_catchup(&id, &max_periods);
+            prop_assert!(expected_periods <= elapsed_whole_periods);
+            prop_assert!(expected_periods <= max_periods);
+            prop_assert!(expected_periods <= MAX_CATCHUP_PERIODS);
+            prop_assert_eq!(billed, amount * expected_periods as i128);
+
+            let after = w.client().get_subscription(&id);
+            prop_assert_eq!(
+                after.last_charged,
+                START + period * expected_periods as u64
+            );
+            prop_assert_eq!(token_client.balance(&w.subscriber), mint_amount - billed);
+            prop_assert_eq!(token_client.balance(&w.provider), billed);
+        }
+    }
+
+    #[test]
+    fn prop_pause_resume_conserves_due_date_and_never_charges_while_paused(
+        amount in 1i128..=100_000_i128,
+        period in 10_000u64..=MAX_PERIOD,
+        pause_duration in 1u64..=MAX_PERIOD,
+        between_cycles in 0u64..=100_u64,
+        cycles in 1u32..=10_u32,
+    ) {
+        let mint_amount = amount * (cycles as i128 + 1);
+        let w = setup_world(mint_amount);
+        let id = w.subscribe(amount, period);
+        let token_client = StellarAssetClient::new(&w.env, &w.token);
+        let mut now = START;
+        let mut expected_last_charged = START;
+
+        for _ in 0..cycles {
+            w.env.ledger().set_timestamp(now);
+            w.client().pause(&id);
+            let balance_before = token_client.balance(&w.subscriber);
+
+            now += pause_duration;
+            w.env.ledger().set_timestamp(now);
+            let result = w.client().try_charge(&id);
+            prop_assert!(result.is_err(), "charge must fail while paused");
+            prop_assert_eq!(result.unwrap_err().unwrap(), ForgeError::InvalidInput);
+            let paused = w.client().get_subscription(&id);
+            prop_assert_eq!(paused.status, SubscriptionStatus::Paused);
+            prop_assert_eq!(paused.last_charged, expected_last_charged);
+            prop_assert_eq!(token_client.balance(&w.subscriber), balance_before);
+
+            w.client().resume(&id);
+            expected_last_charged += pause_duration;
+            let resumed = w.client().get_subscription(&id);
+            prop_assert_eq!(resumed.status, SubscriptionStatus::Active);
+            prop_assert_eq!(resumed.last_charged, expected_last_charged);
+            now += between_cycles;
+        }
+
+        let next_due = expected_last_charged + period;
+        prop_assert!(now < next_due);
+        w.env.ledger().set_timestamp(now);
+        prop_assert_eq!(w.client().charge(&id), 0);
+        prop_assert_eq!(w.client().get_subscription(&id).last_charged, expected_last_charged);
+
+        w.env.ledger().set_timestamp(next_due);
+        prop_assert_eq!(w.client().charge(&id), amount);
+        prop_assert_eq!(w.client().get_subscription(&id).last_charged, next_due);
+    }
+
+    #[test]
+    fn prop_prepaid_conservation_over_random_lifecycle_interleavings(
+        actions in prop::collection::vec((0u8..6, 1i128..=600), 1..60),
+    ) {
+        let w = setup_world(1_000_000);
+        let id = w.subscribe(100, 10);
+        let client = w.client();
+        let token = soroban_sdk::token::Client::new(&w.env, &w.token);
+        let mut deposits = 1_000_i128;
+        let mut debits = 0_i128;
+        let mut refunds = 0_i128;
+        let mut balance = 1_000_i128;
+        let mut status = SubscriptionStatus::Active;
+        let mut last_charged = START;
+        let mut pause_at = None;
+        let mut failed_attempts = 0_u32;
+        let mut now = START;
+
+        // The first successful deposit opts in; every generated action below
+        // is checked against this independent arithmetic/state mirror.
+        client.deposit(&id, &balance);
+        for (action, amount) in actions {
+            now += 10;
+            w.env.ledger().set_timestamp(now);
+            if status != SubscriptionStatus::Cancelled {
+                match action {
+                    0 => {
+                        client.deposit(&id, &amount);
+                        deposits += amount;
+                        balance += amount;
+                    }
+                    1 if status != SubscriptionStatus::Paused => {
+                        let actual = client.charge(&id);
+                        if balance >= 100 {
+                            prop_assert_eq!(actual, 100);
+                            balance -= 100;
+                            debits += 100;
+                            last_charged += 10;
+                            failed_attempts = 0;
+                            status = SubscriptionStatus::Active;
+                        } else {
+                            prop_assert_eq!(actual, 0);
+                            failed_attempts += 1;
+                            status = if failed_attempts >= MAX_RETRIES {
+                                SubscriptionStatus::Cancelled
+                            } else {
+                                SubscriptionStatus::PastDue
+                            };
+                            if status == SubscriptionStatus::Cancelled {
+                                refunds += balance;
+                                balance = 0;
+                            }
+                        }
+                    }
+                    2 if status == SubscriptionStatus::Active => {
+                        client.pause(&id);
+                        status = SubscriptionStatus::Paused;
+                        pause_at = Some(now);
+                    }
+                    3 if status == SubscriptionStatus::Paused => {
+                        client.resume(&id);
+                        last_charged += now - pause_at.unwrap_or(now);
+                        status = SubscriptionStatus::Active;
+                        pause_at = None;
+                    }
+                    4 if amount <= balance => {
+                        let before = balance;
+                        assert_eq!(client.withdraw_balance(&id, &amount), before - amount);
+                        balance -= amount;
+                        refunds += amount;
+                    }
+                    5 => {
+                        client.cancel(&id);
+                        refunds += balance;
+                        balance = 0;
+                        status = SubscriptionStatus::Cancelled;
+                    }
+                    _ => {}
+                }
+            }
+
+            let sub = client.get_subscription(&id);
+            prop_assert_eq!(sub.prepaid_balance, Some(balance));
+            prop_assert_eq!(sub.status, status.clone());
+            prop_assert_eq!(sub.last_charged, last_charged);
+            prop_assert_eq!(deposits - debits - refunds, balance);
+            prop_assert_eq!(token.balance(&w.contract_id), balance);
+            prop_assert_eq!(token.balance(&w.provider), debits);
+        }
+    }
+
+    #[test]
+    fn prop_provider_cancellation_returns_every_unspent_prepaid_token(
+        amount in 1i128..=1_000_i128,
+        deposit in 0i128..=10_000_i128,
+        charges in 0u32..=5_u32,
+        pause_first in any::<bool>(),
+    ) {
+        let mint = 10_000_i128;
+        let w = setup_world(mint);
+        let id = w.subscribe(amount, 10);
+        let client = w.client();
+        let token = soroban_sdk::token::Client::new(&w.env, &w.token);
+        if deposit > 0 {
+            client.deposit(&id, &deposit);
+        }
+        for i in 1..=charges {
+            w.env.ledger().set_timestamp(START + 10 * u64::from(i));
+            // Retry exhaustion may cancel mid-loop; later charges then error.
+            let _ = client.try_charge(&id);
+        }
+        let before = client.get_subscription(&id);
+        if pause_first && before.status == SubscriptionStatus::Active {
+            client.pause(&id);
+        }
+        if before.status == SubscriptionStatus::Cancelled {
+            // Retry exhaustion already cancelled and refunded it.
+            prop_assert_eq!(
+                client.try_cancel_by_provider(&id),
+                Err(Ok(ForgeError::InvalidInput))
+            );
+        } else {
+            client.cancel_by_provider(&id);
+        }
+
+        let paid = token.balance(&w.provider);
+        let after = client.get_subscription(&id);
+        prop_assert_eq!(after.status, SubscriptionStatus::Cancelled);
+        prop_assert_eq!(after.paused_at, None);
+        prop_assert_eq!(after.prepaid_balance, before.prepaid_balance.map(|_| 0));
+        prop_assert_eq!(token.balance(&w.contract_id), 0);
+        prop_assert_eq!(token.balance(&w.subscriber) + paid, mint);
     }
 }

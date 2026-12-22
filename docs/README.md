@@ -7,10 +7,20 @@ Soroban smart contracts and developer tooling for the Stellar ecosystem.
 
 - [ForgeBot](FORGEBOT.md) — pull-request automation: CI status reporting and
   contributor feedback (not an official Drips or Stellar bot)
-- [Architecture](architecture/index.md)
+- [Focused Crate CI Validation](FOCUSED-CI.md) — changed-crate path-matrix
+  resolution, workflow linting, and local regression tests
+- [WASM Size Budgets](WASM-SIZE-BUDGETS.md) — per-contract size budgets, CI
+  reports, PR comments, and the budget update process
+- [Architecture](architecture/architecture.md)
+- [TTL Keeper Operations Runbook](ops/ttl-keeper-runbook.md) — keeper entrypoints, alert thresholds, scheduling, and archival recovery
 - [Best Practices](best-practices/index.md)
+- [Cross-Contract Composition Tests](testing/composition-tests.md)
 - [Contracts](contracts/index.md)
-- [Tutorials](tutorials/index.md)
+- [Contract API Reference](contracts/api-reference/README.md) - generated entrypoints, arguments, returns, and errors for all six contracts
+- [Authorization Matrix](contracts/authorization-matrix.md)
+- [Tutorials](tutorials/getting-started.md)
+- [Mainnet Deployment Verification](mainnet-deployment-verification.md)
+- [TypeScript client examples](sdk/examples/README.md)
 
 ## Project status
 
@@ -25,6 +35,7 @@ Read these before relying on or contributing to the contracts:
   second rejection
 - [Resubmission Plan](RESUBMISSION.md) — the phased plan for the
   flagship escrow port (SDK 27, SEP-41 settlement, disputes, events)
+- [Soroban Forge and OpenZeppelin](OPENZEPPELIN.md) — what each library covers, how to use them together, and the testnet proof with an OpenZeppelin token.
 - [Reviewer Walkthrough](WALKTHROUGH.md) — verify the repo end-to-end in
   ~5 minutes: tests, live testnet demo with expected output, on-chain checks
 

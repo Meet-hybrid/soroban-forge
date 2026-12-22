@@ -20,18 +20,32 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: release
+      - name: Install stellar-cli
+        # Pinned prebuilt binary: unpinned `cargo install` compiles for ~10
+        # minutes and tracks latest. 30.1.0 matches the soroban-sdk 30.x
+        # toolchain required by this workspace.
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl --proto '=https' --tlsv1.2 -sSfL \
+            https://github.com/stellar/stellar-cli/releases/download/v30.1.0/stellar-cli-30.1.0-x86_64-unknown-linux-gnu.tar.gz \
+            | tar -xz -C "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/stellar" --version
+      # soroban-sdk requires a spec-shaking build system (stellar-cli
+      # 25.2+); plain `cargo build --target wasm32v1-none` is rejected by the
+      # SDK build script.
       - name: Build contracts to WASM
         run: |
-          cargo build --locked --release --target wasm32v1-none \
-            -p soroban-forge-escrow \
-            -p soroban-forge-vesting \
-            -p soroban-forge-multi-sig-wallet \
-            -p soroban-forge-dao-governance \
-            -p soroban-forge-subscription-payments \
-            -p soroban-forge-marketplace-royalties
+          # The workspace's cdylib crates are exactly the contract crates.
+          stellar contract build --locked --profile release --optimize=false
+      - name: Generate provenance bundle
+        run: scripts/provenance.sh build
+      - name: Verify provenance bundle
+        run: scripts/provenance.sh verify
       - name: Collect artifacts
         run: |
           mkdir -p artifacts
+          cp provenance-manifest.json artifacts/provenance-manifest.json
           shopt -s nullglob
           found=0
           for wasm in target/wasm32v1-none/release/*.wasm; do
@@ -47,10 +61,11 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: soroban-forge-wasm-${{ github.ref_name }}
-          path: artifacts/*.wasm
+          path: |
+            artifacts/*.wasm
+            artifacts/provenance-manifest.json
           retention-days: 90
           compression-level: 9
-
   github-release:
     name: GitHub Release
     needs: publish
@@ -68,4 +83,7 @@ jobs:
         with:
           draft: true
           generate_release_notes: true
-          files: artifacts/**/*.wasm
+          files: |
+            artifacts/**/*.wasm
+            artifacts/**/provenance-manifest.json
+          fail_on_unmatched_files: true

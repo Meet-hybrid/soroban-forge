@@ -1,0 +1,570 @@
+{
+  "network": "testnet",
+  "date": "2026-12-09",
+  "release": "v0.2.1",
+  "token": {
+    "asset": "native XLM",
+    "contract": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"
+  },
+  "roles": {
+    "deployer": "GD4IIK2RGRG34QU5PCLFBS7ZC7UE2MESL2ZP2FARNPLAMQKJ3ALMQIKD",
+    "buyer": "GA4I6SN3YCIH7NX2ZUJVADZPLIUNND6WJVTASLEFRXEHFGUQQRPMEJK5",
+    "seller": "GDL3CW4ZOYLZ6IX63MPWIOZYJHBTXRIPLGVUIK7EWND7IW73UD2O4756",
+    "arbiter": "GBWLOUGPXNZ2SV5S5AAVAGIO7JUJTLX6NRB66PIA4GJINGBFN6ON6WY2",
+    "executor": "GCF75URJAEPTTKTHLIAT43VAP7TQKYYOC62URLT55IEIQCCGNGMDOM5Y"
+  },
+  "contracts": {
+    "escrow": {
+      "contract_id": "CBYCNDVIYDPVJ4BH24NCUISNOBVBVB4FQWAYSN6MXYP35BRR43APNAIS",
+      "wasm": "soroban_forge_escrow.wasm",
+      "wasm_sha256": "d532340f0ddaeb0faaafbdab3913a48a7715ffd2bcff8b36b739195f6da401a4",
+      "deploy_txs": [
+        "b82ddee026eeeddcda310862f0d803998918bd95ba328353f75a640afc27b736"
+      ],
+      "steps": [
+        {
+          "step": "A: buyer creates a 5 XLM escrow",
+          "by": "buyer",
+          "call": "create_escrow",
+          "result": "1",
+          "tx": "3255d4b2683562320aed0248299c832096d0e2fbb8eae6baba3373a7e7d25a34"
+        },
+        {
+          "step": "A: buyer deposits",
+          "by": "buyer",
+          "call": "deposit",
+          "result": null,
+          "tx": "e8e89a6be3d8d2d0c6a2e42134ec8637adf9f5fff47ed24b3298869867563b2d"
+        },
+        {
+          "step": "A: buyer releases to the seller",
+          "by": "buyer",
+          "call": "release",
+          "result": null,
+          "tx": "7e1f466d5b0bb6d756203563fb87fe6fbebef45b1e56ec7d63f7d461c39f8b36"
+        },
+        {
+          "step": "B: buyer creates a 5 XLM escrow",
+          "by": "buyer",
+          "call": "create_escrow",
+          "result": "2",
+          "tx": "30fa8c7be4334638d78398eee5c009df2739eab5c8d2785d060733d211a1aa86"
+        },
+        {
+          "step": "B: buyer deposits",
+          "by": "buyer",
+          "call": "deposit",
+          "result": null,
+          "tx": "b9d52d1f2aa8267b00bb72992e9e040d75e8b8dfa59265136313ea0d845e08fb"
+        },
+        {
+          "step": "B: buyer disputes",
+          "by": "buyer",
+          "call": "dispute",
+          "result": null,
+          "tx": "94ee89a9a9c432326c4229310f850fc388514ce9eca8f4ab1233f207feb2f283"
+        },
+        {
+          "step": "B: release during the dispute is refused",
+          "by": "buyer",
+          "call": "release",
+          "refused": "Error(Contract, #3)"
+        },
+        {
+          "step": "B: arbiter resolves for the seller",
+          "by": "arbiter",
+          "call": "resolve",
+          "result": null,
+          "tx": "1f83e19643f63d006ec7a1178056cd4eae483c7b2e792b98aaf12fd788ce9eb2"
+        },
+        {
+          "step": "C: buyer creates a 5 XLM escrow",
+          "by": "buyer",
+          "call": "create_escrow",
+          "result": "3",
+          "tx": "946e8f37c0c9187c55f92ad61acb02c0e0d58e6cc78a0cb0b53548da30c45aab"
+        },
+        {
+          "step": "C: buyer deposits",
+          "by": "buyer",
+          "call": "deposit",
+          "result": null,
+          "tx": "db935aadeac687cd860532b5c955936d32b983b438210d7e51844dfef68a4147"
+        },
+        {
+          "step": "C: seller disputes",
+          "by": "seller",
+          "call": "dispute",
+          "result": null,
+          "tx": "458488c20fa575c6dac116d0b9707078f2021a919659c6e120a2d6f6b2581828"
+        },
+        {
+          "step": "C: arbiter resolves for the buyer (refund)",
+          "by": "arbiter",
+          "call": "resolve",
+          "result": null,
+          "tx": "313808efb28f0eac9eee7ae19f6d6c627591802665b247109888bc9f9e27fe17"
+        },
+        {
+          "step": "D: buyer creates a 5 XLM escrow with a 60 s review window (the minimum)",
+          "by": "buyer",
+          "call": "create_escrow_with_review",
+          "result": "4",
+          "tx": "c65cbe1c93190f84b011acaf4316b7f6d669286b30860bf073b36bae1a8b4a31"
+        },
+        {
+          "step": "D: buyer deposits",
+          "by": "buyer",
+          "call": "deposit",
+          "result": null,
+          "tx": "42c660a5ef13acc47e224b3978ffc4b069cd872b9897dc1c0f816e26e0bca3af"
+        },
+        {
+          "step": "D: seller requests release",
+          "by": "seller",
+          "call": "request_release",
+          "result": "1796781315",
+          "tx": "21d4d4d3b0b049722b4056b878903ef40667e9f5ad3ffc06b507435b03efd5bc"
+        },
+        {
+          "step": "D: executing before the window ends is refused",
+          "by": "arbiter",
+          "call": "execute_release",
+          "refused": "Error(Contract, #7)"
+        },
+        {
+          "step": "D: after the window anyone executes it (here the arbiter)",
+          "by": "arbiter",
+          "call": "execute_release",
+          "result": null,
+          "tx": "b5ab2e5abf8eeaacbd3dd677a2dce93641777c59220d919d23f038fbf1659399"
+        },
+        {
+          "step": "E: buyer creates a 5 XLM escrow with a 60 s review window (the minimum)",
+          "by": "buyer",
+          "call": "create_escrow_with_review",
+          "result": "5",
+          "tx": "5a52d3b2a94bb9044ecc4ad842291e02117936ddd936fa4973e98fe462ea8f95"
+        },
+        {
+          "step": "E: buyer deposits",
+          "by": "buyer",
+          "call": "deposit",
+          "result": null,
+          "tx": "e9c078ee39929b9f38e6a04331a2d06092e880e536f0c1e2f2dd46599a9a266b"
+        },
+        {
+          "step": "E: seller requests release",
+          "by": "seller",
+          "call": "request_release",
+          "result": "1796781405",
+          "tx": "1b740fef21fe1ca7bf7e53dbfab22c2fb0b759f8ef9bec2298223cf2e5682132"
+        },
+        {
+          "step": "E: buyer approves at once",
+          "by": "buyer",
+          "call": "approve_release",
+          "result": null,
+          "tx": "d1f7575a3f06f3b96b7c439ac93652739ebb47d86212ec3720dcfee091f7beeb"
+        }
+      ],
+      "balances": {
+        "start": "0",
+        "held_after_deposit_A": "50000000",
+        "end": "0"
+      },
+      "outcomes": {
+        "A": "Completed",
+        "B": "Completed",
+        "C": "Refunded",
+        "D": "Completed",
+        "E": "Completed"
+      }
+    },
+    "vesting": {
+      "contract_id": "CD6WITI5QWDSD5Y35JVEQHARJUQMZJHSLHQTFKAZC4RQZ62YZMEO5WH4",
+      "wasm": "soroban_forge_vesting.wasm",
+      "wasm_sha256": "5d09c04f14f36e8f7f213d3c43494d2049c9f270818aae02dc7e15a1dc32fa4c",
+      "deploy_txs": [
+        "545b4029b69b4477d91dbb32f3fdab67d336dc68b077a9da83ab208567644170",
+        "4917bf84a9ba4eda11ae3d1e6a792a01c850ef34ba18697494e5e0e05ea9dc32"
+      ],
+      "steps": [
+        {
+          "step": "create a 60 s schedule with a 20 s cliff (funder pays 100 XLM in)",
+          "by": "buyer",
+          "call": "create_schedule",
+          "result": "1",
+          "tx": "f23a452d287b3dd67a3f587bffedf597ebbcf100242ffe77cc1147cd4bfc2659"
+        },
+        {
+          "step": "claim before the cliff pays 0",
+          "by": "buyer",
+          "call": "claim",
+          "result": "0",
+          "tx": "16ee3d10000e4b7af73bca0c6bffc24138a615481fdf0e228a67f958664d513f"
+        },
+        {
+          "step": "claim after full vesting",
+          "by": "buyer",
+          "call": "claim",
+          "result": "1000000000",
+          "tx": "f315064737e3c4529f2da5c2f2722162461f5399a787b893f58e0bf5e56e6cd7"
+        }
+      ],
+      "balances": {
+        "start": "0",
+        "after_create": "1000000000",
+        "end": "0"
+      }
+    },
+    "multi_sig_wallet": {
+      "contract_id": "CAKJPYC3GBPWN5PS52PJSJP7CBWJ2ERRULW2ZOSTZX5KMKKU7ZYHIOV2",
+      "wasm": "soroban_forge_multi_sig_wallet.wasm",
+      "wasm_sha256": "e73b7999f029f6d4236e3ec93f739074b81ea2acdd3b2dcb793c8f7508251dbf",
+      "deploy_txs": [
+        "15cb5a4e75a8c7882fe19a7e6a224c603d3f34d1c22a83b56c41d51979f9550e",
+        "9727fd6e05a134a9a0174c23dfac56fb06f4f02a6cb7b4b181a1863007824a90"
+      ],
+      "steps": [
+        {
+          "step": "initialize: 3 owners, threshold 2",
+          "by": "deployer",
+          "call": "initialize",
+          "result": null,
+          "tx": "350944c46cd20825b33aeec6a71940e9ec08ca363fc05c56f6744284608d0ba9"
+        },
+        {
+          "step": "deposit 100 XLM",
+          "by": "deployer",
+          "call": "deposit",
+          "result": null,
+          "tx": "6fc8d02d718805f0d7d21b3c685a474a1daac08811a5d73a66c3e997ad5a05c3"
+        },
+        {
+          "step": "owner submits a 40 XLM withdrawal",
+          "by": "buyer",
+          "call": "submit_withdrawal",
+          "result": "1",
+          "tx": "54a943e02287fb8886b83777f61299e8ccf4debf8a182555a4d603c766efea4a"
+        },
+        {
+          "step": "first owner confirms",
+          "by": "buyer",
+          "call": "confirm",
+          "result": null,
+          "tx": "26ef66c05ff4028ba7401b7065329b9479165716b268713608a5befcacc82691"
+        },
+        {
+          "step": "execute with 1 of 2 confirmations is refused",
+          "by": "buyer",
+          "call": "execute",
+          "refused": "Error(Contract, #3)"
+        },
+        {
+          "step": "second owner confirms",
+          "by": "seller",
+          "call": "confirm",
+          "result": null,
+          "tx": "ae505c718202eb8f419f2e3bafb38608b5f332ab18f6044e070928dcd984999c"
+        },
+        {
+          "step": "execute: 40 XLM paid out",
+          "by": "buyer",
+          "call": "execute",
+          "result": null,
+          "tx": "0877d2ac97cf204aa4c17e17247195b2e3fe5b012ddc2c54c9a77ea3c9fef6cf"
+        },
+        {
+          "step": "owner submits a 60 XLM withdrawal",
+          "by": "arbiter",
+          "call": "submit_withdrawal",
+          "result": "2",
+          "tx": "6d6616d6e9b460e78fad3cd14282ccaeb522e71adb8c1587c4c9be2e73091a5b"
+        },
+        {
+          "step": "owner confirms",
+          "by": "arbiter",
+          "call": "confirm",
+          "result": null,
+          "tx": "480148e7caeddabf24bad989dbc83a765f0335bc9ac0bec319186f1f54776caf"
+        },
+        {
+          "step": "owner confirms",
+          "by": "seller",
+          "call": "confirm",
+          "result": null,
+          "tx": "19454cbf6f0fa45f491fd24333a815860676bcc20e0c5646ac234bd055958996"
+        },
+        {
+          "step": "execute: 60 XLM paid out",
+          "by": "arbiter",
+          "call": "execute",
+          "result": null,
+          "tx": "1ed4a26704a32446aa0cedec8ade199c8443c17b9db974422b7569ce05f095d8"
+        }
+      ],
+      "balances": {
+        "start": "0",
+        "after_deposit": "1000000000",
+        "end": "0"
+      }
+    },
+    "dao_governance": {
+      "contract_id": "CB2CERPP2KVDRJWVUATATMEXDX4QSGYCQFE7WVZDMNWCI6UK4B2H37N7",
+      "wasm": "soroban_forge_dao_governance.wasm",
+      "wasm_sha256": "a98fabcc33b5cd4f0f61935d61c7d493c6e5da7a2a457cb3ba00a2324f49be27",
+      "deploy_txs": [
+        "263344c7396bac40ad3efebd13bc1b419851f976bb8740815b23c700bd26ae89",
+        "ef05a2ed915eb4344318784bf4608ea4ab7b777c693e9918428b02342fa42b60"
+      ],
+      "steps": [
+        {
+          "step": "initialize: XLM balance is voting weight",
+          "by": "deployer",
+          "call": "initialize",
+          "result": null,
+          "tx": "572afd74df121516ea268a11fe5f2ef7d5f9d7537c5b646e0014705d3b8b565e"
+        },
+        {
+          "step": "configure a 10 XLM bond, executor as treasury",
+          "by": "deployer",
+          "call": "configure_bond",
+          "result": null,
+          "tx": "3daa9368d49aca24245862e46325f7fc21c55ea8887a59092fa87c18a019a16b"
+        },
+        {
+          "step": "proposal A: propose (bond taken)",
+          "by": "buyer",
+          "call": "propose",
+          "result": "1",
+          "tx": "662276b209bc10817e3d787fd821d81a38a6cbae95a492bc329aef96a1ecf0be"
+        },
+        {
+          "step": "proposal C: propose (bond taken)",
+          "by": "arbiter",
+          "call": "propose",
+          "result": "2",
+          "tx": "6bff648dd60c7c3617bae516cad84be41de1c7761e22b19e7f905213251ab8f2"
+        },
+        {
+          "step": "proposal A: vote against",
+          "by": "seller",
+          "call": "vote",
+          "result": null,
+          "tx": "912ca29a00e5650b76686221e1ca9b04b3f3e560dcd8f12e6aea86b4000e367b"
+        },
+        {
+          "step": "proposal C: vote for",
+          "by": "seller",
+          "call": "vote",
+          "result": null,
+          "tx": "75a9b4a9ce0e7b85419d2b1b8995abb76a5985888acff4351da89bb9ae2b60e7"
+        },
+        {
+          "step": "proposal B: propose with a 600 s voting delay",
+          "by": "seller",
+          "call": "propose_with_delay",
+          "result": "3",
+          "tx": "bebb3d794a5897b3f0a820d0d6c12d729ce39cb7059d20778a33c0e73628279a"
+        },
+        {
+          "step": "proposal B: cancel before voting (bond refunded)",
+          "by": "seller",
+          "call": "cancel_proposal",
+          "result": null,
+          "tx": "72f44c47bc655d5717e19b716eab143f0f522e4499084e3ae76c6707aec2b760"
+        },
+        {
+          "step": "proposal A: finalize before the deadline is refused",
+          "by": "buyer",
+          "call": "execute",
+          "refused": "Error(Contract, #3)"
+        },
+        {
+          "step": "proposal A: finalize (defeated, bond forfeited to treasury)",
+          "by": "buyer",
+          "call": "execute",
+          "result": null,
+          "tx": "6564983d7b259f651659547bfc97a3ae669e729f3a052a5d6d66fdd56be8565e"
+        },
+        {
+          "step": "proposal C: finalize (succeeded)",
+          "by": "arbiter",
+          "call": "execute",
+          "result": null,
+          "tx": "d235f22a66a3ed47f5fcc01e008cc36edbf1367962e027f9b70fc31c78ff50b2"
+        }
+      ],
+      "balances": {
+        "start": "0",
+        "three_bonds_held": "300000000",
+        "end": "100000000"
+      },
+      "states": {
+        "A": {
+          "tag": "Defeated"
+        },
+        "B": {
+          "tag": "Cancelled"
+        },
+        "C": {
+          "tag": "Succeeded"
+        }
+      }
+    },
+    "subscription_payments": {
+      "contract_id": "CDA5VN3WTDNZRMWX25SF6TD34IO6GJ7PSGFPFJC5U6AKUNTL56YSVWZQ",
+      "wasm": "soroban_forge_subscription_payments.wasm",
+      "wasm_sha256": "586d9f909dc32bd1f168c54045661e0e85cb13fb01e2145823525d9591342332",
+      "deploy_txs": [
+        "c62de2cfdc5a1a0adc747afabfc2cba4a48097965f7613605e913dc1938fd585",
+        "863c1638cf41aa857f61e9a66c755e7d38774f63c7f895d9d739f46f8ff01390"
+      ],
+      "steps": [
+        {
+          "step": "subscribe: 5 XLM every 30 s",
+          "by": "buyer",
+          "call": "subscribe",
+          "result": "1",
+          "tx": "b58076fb77df2edf807f75ee8cc02d2bad3930bce477718a94fdcd0e5767216f"
+        },
+        {
+          "step": "subscriber prepays 20 XLM",
+          "by": "buyer",
+          "call": "deposit",
+          "result": "200000000",
+          "tx": "633fbd7ead1f62a8e6f43a8dd99caf2aae672a3b94875a9226083d1d713ab0c9"
+        },
+        {
+          "step": "charge before the period ends takes 0",
+          "by": "seller",
+          "call": "charge",
+          "result": "0",
+          "tx": "64b098df08b6220836c19fc8aa6a42815a57f4203629658a94769ddf123f26a3"
+        },
+        {
+          "step": "provider charges period 1",
+          "by": "seller",
+          "call": "charge",
+          "result": "50000000",
+          "tx": "543ac22d59da3ac8c70312c39aea9817edc1ff7b50ed24a4ca7e1221bc71010b"
+        },
+        {
+          "step": "subscriber pauses",
+          "by": "buyer",
+          "call": "pause",
+          "result": null,
+          "tx": "f5c77cb081558c96d7c9fd2f46b8f71963c1f5659977c6bbb902b79f4d2c77db"
+        },
+        {
+          "step": "charge while paused is refused",
+          "by": "seller",
+          "call": "charge",
+          "refused": "Error(Contract, #3)"
+        },
+        {
+          "step": "subscriber resumes",
+          "by": "buyer",
+          "call": "resume",
+          "result": null,
+          "tx": "1ec7985e5cdfa687b386662da61d888a41526b47e8411935b9c31645cc9be65c"
+        },
+        {
+          "step": "provider charges period 2",
+          "by": "seller",
+          "call": "charge",
+          "result": "50000000",
+          "tx": "63a1284fd25fdeb9bc1e13014791041f390fc43ac61f75be97ba332370edd0f8"
+        },
+        {
+          "step": "subscriber cancels (prepaid remainder refunded)",
+          "by": "buyer",
+          "call": "cancel",
+          "result": null,
+          "tx": "044f7c5b62cd2b902a69927655680bec1bf8e6b7cfd3347dd443bed65b5491c2"
+        },
+        {
+          "step": "pull mode: subscribe 2 XLM every 20 s, no deposit",
+          "by": "buyer",
+          "call": "subscribe",
+          "result": "2",
+          "tx": "85420baab964f3ef25132f69d81482a939b5dfa2a4a6a65b4d87d0200dfbd146"
+        },
+        {
+          "step": "provider charges with no allowance: nothing moves, past due",
+          "by": "seller",
+          "call": "charge",
+          "result": "0",
+          "tx": "44b8eaab86ba0f1a4daf455e1e1b060fd6a2af27f3f706f510e9488dbbdb6c17"
+        },
+        {
+          "step": "subscriber approves the contract to pull up to 10 XLM",
+          "by": "buyer",
+          "call": "token approve",
+          "result": "100000000",
+          "tx": "8533a70e0c9ac09c6040747d411c30b3219292e5ccd4fdf6a8e6f997f519c516"
+        },
+        {
+          "step": "provider alone charges the period from the allowance",
+          "by": "seller",
+          "call": "charge",
+          "result": "20000000",
+          "tx": "d6eb34452ed8ed942cd7e5c0b348b337a61487e4197ab8f085498ac7432b5d7c"
+        },
+        {
+          "step": "pull mode: subscriber cancels",
+          "by": "buyer",
+          "call": "cancel",
+          "result": null,
+          "tx": "e61e0c95066902e10fc510434965d1daf0879d68059cddd31d455d1d11d65a1b"
+        }
+      ],
+      "balances": {
+        "start": "0",
+        "after_prepay": "200000000",
+        "end": "0"
+      },
+      "pull_mode": {
+        "provider_balance_change_net_of_fee": "19986636",
+        "status_after_charge": "Active"
+      }
+    },
+    "marketplace_royalties": {
+      "contract_id": "CDESTXLKT5FCNHCFBMFKYT6DB4TBDOLLGCTDFBXDTQXPXIEEWEXIY3HS",
+      "wasm": "soroban_forge_marketplace_royalties.wasm",
+      "wasm_sha256": "e1c566758347d0010fb7f30d59ae5cbac98a98b601ea310114835d941c5e8559",
+      "deploy_txs": [
+        "91c6c0c657ce669885bc40d641c98959c352e3fab4615652cd3991b2eb6a87a0",
+        "f2b69179fb5aaa78cb4bb78fa4bb7a93e59b1a5b8f120d41daa5b73648a1721e"
+      ],
+      "steps": [
+        {
+          "step": "collection sets a 5% royalty",
+          "by": "arbiter",
+          "call": "set_royalty",
+          "result": null,
+          "tx": "3f1b54d1607e4569fa4a6a82c81def9fb6b7554da382cff18801a58f7f333f0c"
+        },
+        {
+          "step": "settle a 100 XLM sale (payer and collection sign)",
+          "by": "buyer",
+          "call": "settle_sale",
+          "result": {
+            "royalty_share": "50000000",
+            "seller_net": "950000000"
+          },
+          "tx": "98ec48c146f5c45b49307d6715bcc2636fded0b08b6a5e4dba8167e608296ec9"
+        }
+      ],
+      "balances": {
+        "start": "0",
+        "end": "0"
+      },
+      "payouts": {
+        "seller_received": "950000000",
+        "royalty_recipient_received": "50000000"
+      }
+    }
+  }
+}

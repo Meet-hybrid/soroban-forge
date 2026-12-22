@@ -10,20 +10,29 @@ members = [
     "crates/subscription-payments",
     "crates/marketplace-royalties",
     "crates/cli",
+    "crates/composition-tests",
+    "crates/docs",
 ]
-exclude = ["packages", "examples", "templates"]
+exclude = ["packages", "examples", "templates", "crates/paste-compat"]
 
 [workspace.package]
-version       = "0.2.0"
+version       = "0.2.1"
 edition       = "2021"
 rust-version  = "1.84"
 license       = "MIT OR Apache-2.0"
 repository    = "https://github.com/Meet-hybrid/soroban-forge"
 
 [workspace.dependencies]
-soroban-sdk       = "=27.0.6"
-soroban-sdk-macros = "=27.0.6"
+soroban-sdk       = "=30.0.0"
+soroban-sdk-macros = "=30.0.0"
 clap              = { version = "4.5", features = ["derive"] }
+
+# `paste` 1.0.15 is unmaintained (RUSTSEC-2024-0436) and is still pulled in
+# transitively by soroban-sdk's host-only dependencies (`ark-ff` and
+# `wasmi_core`). Route it to a local compatibility shim that re-exports the
+# maintained `pastey` fork instead.
+[patch.crates-io]
+paste = { path = "crates/paste-compat" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -35,8 +44,11 @@ nursery          = { level = "warn", priority = -3 }
 cargo            = { level = "warn", priority = -4 }
 
 [profile.release]
-opt-level     = "z"
-lto           = true
-codegen-units = 1
-panic         = "abort"
-strip         = "symbols"
+opt-level        = "z"
+lto              = true
+codegen-units    = 1
+panic            = "abort"
+strip            = "symbols"
+# Soroban requires panics on integer overflow (no unwinding host recovery);
+# stellar-cli refuses to build without this.
+overflow-checks  = true

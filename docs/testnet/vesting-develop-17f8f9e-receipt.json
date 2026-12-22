@@ -1,0 +1,54 @@
+{
+  "network": "testnet",
+  "date": "2026-12-08",
+  "release": "develop@17f8f9e",
+  "token": {
+    "asset": "native XLM",
+    "contract": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"
+  },
+  "roles": {
+    "deployer": "GD4IIK2RGRG34QU5PCLFBS7ZC7UE2MESL2ZP2FARNPLAMQKJ3ALMQIKD",
+    "buyer": "GA4I6SN3YCIH7NX2ZUJVADZPLIUNND6WJVTASLEFRXEHFGUQQRPMEJK5",
+    "seller": "GDL3CW4ZOYLZ6IX63MPWIOZYJHBTXRIPLGVUIK7EWND7IW73UD2O4756",
+    "arbiter": "GBWLOUGPXNZ2SV5S5AAVAGIO7JUJTLX6NRB66PIA4GJINGBFN6ON6WY2",
+    "executor": "GCF75URJAEPTTKTHLIAT43VAP7TQKYYOC62URLT55IEIQCCGNGMDOM5Y"
+  },
+  "contracts": {
+    "vesting": {
+      "contract_id": "CDGZGADUTF7MZZBD5ST55FVEQBMA3WYLTKPAJL5Z6O5W6JPSJS5YD3ZJ",
+      "wasm": "soroban_forge_vesting.wasm",
+      "wasm_sha256": "bfb598b9631e116fc1a4aa6f098dbef105e43f6228b072522519d03817475f58",
+      "deploy_txs": [
+        "6d9e22979fd0cfa09ff2e0b72249d3c6af40fc75380665af1f49c98e9c2abe87"
+      ],
+      "steps": [
+        {
+          "step": "create a 60 s schedule with a 20 s cliff (funder pays 100 XLM in)",
+          "by": "buyer",
+          "call": "create_schedule",
+          "result": "1",
+          "tx": "036bea419a1eb6efb494235023a449c27abb43482049bdf8954dc92a3f58824e"
+        },
+        {
+          "step": "claim before the cliff pays 0",
+          "by": "buyer",
+          "call": "claim",
+          "result": "0",
+          "tx": "3fa1b1789009ac7fdf87b14e747efa81ea4445b9c7b80638f61b3d6da1bd21e2"
+        },
+        {
+          "step": "claim after full vesting",
+          "by": "buyer",
+          "call": "claim",
+          "result": "1000000000",
+          "tx": "d3c3eb9671bb1e0e8110e0e608db7ff0fbdfbeafd5308159d0865afaa6d97662"
+        }
+      ],
+      "balances": {
+        "start": "0",
+        "after_create": "1000000000",
+        "end": "0"
+      }
+    }
+  }
+}

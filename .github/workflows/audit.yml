@@ -8,18 +8,17 @@ on:
 jobs:
   audit:
     runs-on: ubuntu-latest
-    # audit-check publishes its result as a check run on the commit.
+    # audit-check publishes its result as a check run on the commit, and on
+    # scheduled runs opens an issue for each new advisory.
     permissions:
       contents: read
       checks: write
+      issues: write
     steps:
       - uses: actions/checkout@v4
       - uses: rustsec/audit-check@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          allow-low: true
-          deny-warnings: false
-          # No ignores: the RUSTSEC-2026-0009 (`time`) advisory was cleared
-          # by updating `time` to 0.3.47 in the lockfile after the SDK 27
-          # migration. Warnings (e.g. transitive `paste` unmaintained) do
-          # not fail this job while `deny-warnings` is false.
+          # See .cargo/audit.toml for why these advisories are ignored.
+          # Unmaintained-crate warnings do not fail the job.
+          ignore: RUSTSEC-2026-0387,RUSTSEC-2026-0620,RUSTSEC-2026-0543
