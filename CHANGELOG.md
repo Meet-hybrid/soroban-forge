@@ -61,6 +61,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and match the release assets byte for byte.
 
 ### Security
+- RUSTSEC-2026-0576 (`heapless` `IndexMap::truncate` could corrupt the map
+  before 0.9.4) is resolved by the soroban-sdk 30 upgrade, which resolves
+  `heapless` 0.9.4 through `stellar-strkey` 1.0.0. `deny.toml` now bans
+  `heapless` versions below 0.9.4 so a future downgrade cannot reintroduce
+  the unsound implementation (#883).
 - RUSTSEC-2024-0436 (`paste` is unmaintained) is resolved by patching the
   transitive `paste` dependency to a local compatibility shim
   (`crates/paste-compat`) that re-exports the maintained `pastey` fork.
