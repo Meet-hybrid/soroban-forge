@@ -24,7 +24,7 @@ repository    = "https://github.com/Meet-hybrid/soroban-forge"
 
 [workspace.dependencies]
 soroban-sdk       = "=30.0.0"
-soroban-sdk-macros = "=30.0.0"
+soroban-sdk-macros = "=30.1.0"
 clap              = { version = "4.5", features = ["derive"] }
 
 # `paste` 1.0.15 is unmaintained (RUSTSEC-2024-0436) and is still pulled in
