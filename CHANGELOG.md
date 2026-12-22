@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Subscription plan tiers and proration.** Providers can publish reusable
+  pricing and metering tiers; subscribers can join or switch active
+  subscriptions between compatible tiers with unused-period base-price
+  credit. Catalog withdrawal blocks future enrollment without changing existing
+  subscriptions. See `docs/contracts/subscription-payments.md`.
 - **Shared error mapping for clients.** `soroban-forge-shared-utils` adds
   `ForgeError::ALL`, `code`/`from_code`/`TryFrom<u32>`, `name`, `category`
   and `is_retryable`, and a typed `SdkError` (contract, unknown code, abort,
