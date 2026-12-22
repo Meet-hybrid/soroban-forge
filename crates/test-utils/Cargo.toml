@@ -7,11 +7,16 @@ license.workspace = true
 repository.workspace = true
 description = "Shared test utilities for Soroban Forge contracts"
 
+[features]
+# Opt-in for consumers that build this crate outside `cfg(test)`; the event
+# helpers are otherwise compiled only for this crate's own tests.
+testutils = []
+
 [dependencies]
 # `test-utils` exists only to support contract tests, so it always enables the
 # Soroban SDK's test utilities (mock auth, address generation, ...).
 soroban-sdk = { workspace = true, features = ["testutils"] }
-soroban-forge-shared-utils = { path = "../shared-utils", version = "0.2.0" }
+soroban-forge-shared-utils = { path = "../shared-utils", version = "0.2.1" }
 
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }

@@ -5,7 +5,7 @@
  * accounts, or testnet credentials.  They verify:
  *
  *   1. Client construction and configuration surface
- *   2. All 10 generated escrow methods are present
+ *   2. All 11 generated escrow methods are present
  *   3. Argument encoding via ContractSpec.funcArgsToScVals()
  *   4. The ForgeError runtime object (codes and messages)
  *   5. ABI shape — function names, parameter names, and parameter types —
@@ -22,13 +22,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { StrKey } from "@stellar/stellar-sdk";
-
 // --- imports from the generated client ----------------------------------------
 import {
   Client,
   networks,
   ForgeError,
   contract,
+  escrow,
+  vesting,
+  multisig,
+  dao,
+  subscription,
+  marketplace,
 } from "../../dist/index.js";
 
 // Type-only imports: validated by the TypeScript compiler; they do not
@@ -57,7 +62,7 @@ const FIXTURE_TOKEN =
 
 /** The authoritative testnet contract ID embedded in the generated client. */
 const EXPECTED_CONTRACT_ID =
-  "CC227UDF6WBLRTOKKVRIJN7BGSBK67ZGV6IDARJ2AMATGSQ7UZNBZHSB";
+  "CBYCNDVIYDPVJ4BH24NCUISNOBVBVB4FQWAYSN6MXYP35BRR43APNAIS";
 
 /** The Stellar testnet network passphrase. */
 const TESTNET_PASSPHRASE = "Test SDF Network ; September 2015";
@@ -78,6 +83,19 @@ test("Client can be constructed with testnet network config", () => {
     client instanceof Client,
     "constructed value should be a Client instance",
   );
+});
+
+test("unified SDK exports all six generated contract clients", () => {
+  for (const clientModule of [
+    escrow,
+    vesting,
+    multisig,
+    dao,
+    subscription,
+    marketplace,
+  ]) {
+    assert.equal(typeof clientModule.Client, "function");
+  }
 });
 
 test("networks.testnet carries the expected contract ID", () => {
@@ -103,7 +121,7 @@ test("EXPECTED_CONTRACT_ID is a valid Stellar contract address", () => {
 });
 
 // ---------------------------------------------------------------------------
-// 2. Method surface — all 10 escrow methods must be present
+// 2. Method surface — all 11 escrow methods must be present
 // ---------------------------------------------------------------------------
 
 const EXPECTED_METHODS = [
@@ -117,9 +135,10 @@ const EXPECTED_METHODS = [
   "get_escrow",
   "get_status",
   "create_escrow",
+  "escrows_for_participant",
 ] as const;
 
-test("Client exposes all 10 escrow method functions", () => {
+test("Client exposes all 11 escrow method functions", () => {
   const client = new Client({ ...networks.testnet, rpcUrl: DUMMY_RPC_URL });
   for (const method of EXPECTED_METHODS) {
     assert.equal(
@@ -130,7 +149,7 @@ test("Client exposes all 10 escrow method functions", () => {
   }
 });
 
-test("fromJSON exposes deserialization helpers for all 10 methods", () => {
+test("fromJSON exposes deserialization helpers for all 11 methods", () => {
   const client = new Client({ ...networks.testnet, rpcUrl: DUMMY_RPC_URL });
   for (const method of EXPECTED_METHODS) {
     assert.equal(
@@ -156,10 +175,54 @@ test("ContractSpec is accessible via client.spec", () => {
   );
 });
 
-test("ABI exposes exactly the 10 expected function names", () => {
+test("ABI exposes the complete regenerated escrow function names", () => {
   const client = new Client({ ...networks.testnet, rpcUrl: DUMMY_RPC_URL });
   const funcNames = client.spec.funcs().map((f) => f.name().toString());
-  const sortedExpected = [...EXPECTED_METHODS].sort();
+  const sortedExpected = [
+    "approve_milestone",
+    "approve_release",
+    "cancel",
+    "cancel_basket",
+    "create_basket",
+    "create_escrow",
+    "create_escrow_with_arbiter_fee",
+    "create_escrow_with_review",
+    "create_milestone_escrow",
+    "deposit",
+    "deposit_basket",
+    "dispute",
+    "dispute_basket",
+    "escrows_for_participant",
+    "execute_release",
+    "extend_basket_deadline",
+    "extend_deadline",
+    "get_action_summary",
+    "get_arbiter_fee_bps",
+    "get_basket",
+    "get_basket_action_summary",
+    "get_escrow",
+    "get_milestones",
+    "get_release_request",
+    "get_status",
+    "preflight_deposit",
+    "refund",
+    "refund_basket",
+    "refund_expired",
+    "release",
+    "release_basket",
+    "release_partial",
+    "release_partial_basket",
+    "replace_arbiter",
+    "replace_basket_arbiter",
+    "request_release",
+    "request_release_basket",
+    "resolve",
+    "resolve_basket",
+    "resolve_split",
+    "review_period",
+    "touch_ttl",
+    "ttl_info",
+  ].sort();
   const sortedActual = [...funcNames].sort();
   assert.deepEqual(
     sortedActual,
@@ -188,6 +251,11 @@ const EXPECTED_ABI_SHAPE: Record<string, Array<[string, string]>> = {
   touch_ttl: [["escrow_id", "scSpecTypeU64"]],
   get_escrow: [["escrow_id", "scSpecTypeU64"]],
   get_status: [["escrow_id", "scSpecTypeU64"]],
+  escrows_for_participant: [
+    ["participant", "scSpecTypeAddress"],
+    ["cursor", "scSpecTypeU32"],
+    ["limit", "scSpecTypeU32"],
+  ],
   create_escrow: [
     ["buyer", "scSpecTypeAddress"],
     ["seller", "scSpecTypeAddress"],
@@ -368,9 +436,9 @@ test("ForgeError is exported as a runtime object", () => {
   assert.ok(!Array.isArray(ForgeError));
 });
 
-test("ForgeError exposes 11 error codes (1–11)", () => {
+test("ForgeError exposes 15 error codes (1–15)", () => {
   const codes = Object.keys(ForgeError).map(Number).sort((a, b) => a - b);
-  assert.deepEqual(codes, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+  assert.deepEqual(codes, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
 });
 
 const EXPECTED_FORGE_ERRORS: Record<number, string> = {
@@ -385,6 +453,10 @@ const EXPECTED_FORGE_ERRORS: Record<number, string> = {
   9: "ArithmeticOverflow",
   10: "Custom",
   11: "TokenTransferFailed",
+  12: "ContractInvocationFailed",
+  13: "WithdrawalLimitExceeded",
+  14: "SubscriptionPastDue",
+  15: "ProposerCooldown",
 };
 
 test("ForgeError messages match the documented error surface", () => {
@@ -482,4 +554,62 @@ test("EscrowStatus type has all 6 documented tags (compile-time verified)", () =
 
 test("EscrowData type has the documented field shape (compile-time verified)", () => {
   assert.ok(true, "compile-time type assertions for EscrowData passed");
+});
+
+test("paginateParticipantEscrows: empty page returns empty list without extra queries", async () => {
+  let callCount = 0;
+  const ids = await escrow.paginateParticipantEscrows(async (cursor, limit) => {
+    callCount++;
+    assert.equal(cursor, 0);
+    assert.equal(limit, 10);
+    return { ids: [], next_cursor: undefined, total: 0 };
+  }, 10);
+
+  assert.equal(callCount, 1);
+  assert.deepEqual(ids, []);
+});
+
+test("paginateParticipantEscrows: single page terminating cleanly", async () => {
+  let callCount = 0;
+  const ids = await escrow.paginateParticipantEscrows(async (cursor, limit) => {
+    callCount++;
+    assert.equal(cursor, 0);
+    return { ids: [1n, 2n, 3n], next_cursor: undefined, total: 3 };
+  }, 10);
+
+  assert.equal(callCount, 1);
+  assert.deepEqual(ids, [1n, 2n, 3n]);
+});
+
+test("paginateParticipantEscrows: multi-page preserves creation order and cursor propagation", async () => {
+  const pages: Record<number, { ids: bigint[]; next_cursor?: number }> = {
+    0: { ids: [10n, 11n], next_cursor: 2 },
+    2: { ids: [12n, 13n], next_cursor: 4 },
+    4: { ids: [14n], next_cursor: undefined },
+  };
+
+  const queriedCursors: number[] = [];
+  const ids = await escrow.paginateParticipantEscrows(async (cursor) => {
+    queriedCursors.push(cursor);
+    const p = pages[cursor];
+    assert.ok(p, `Unexpected cursor: ${cursor}`);
+    return { ids: p.ids, next_cursor: p.next_cursor, total: 5 };
+  }, 2);
+
+  assert.deepEqual(queriedCursors, [0, 2, 4]);
+  assert.deepEqual(ids, [10n, 11n, 12n, 13n, 14n]);
+});
+
+test("paginateParticipantEscrows: propagates page failure to caller", async () => {
+  await assert.rejects(
+    async () => {
+      await escrow.paginateParticipantEscrows(async (cursor) => {
+        if (cursor === 0) {
+          return { ids: [1n], next_cursor: 1, total: 2 };
+        }
+        throw new Error("RPC timeout on second page");
+      });
+    },
+    { message: "RPC timeout on second page" }
+  );
 });

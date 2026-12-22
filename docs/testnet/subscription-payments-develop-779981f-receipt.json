@@ -1,0 +1,134 @@
+{
+  "network": "testnet",
+  "date": "2026-12-09",
+  "release": "develop@779981f",
+  "token": {
+    "asset": "native XLM",
+    "contract": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"
+  },
+  "roles": {
+    "deployer": "GD4IIK2RGRG34QU5PCLFBS7ZC7UE2MESL2ZP2FARNPLAMQKJ3ALMQIKD",
+    "buyer": "GA4I6SN3YCIH7NX2ZUJVADZPLIUNND6WJVTASLEFRXEHFGUQQRPMEJK5",
+    "seller": "GDL3CW4ZOYLZ6IX63MPWIOZYJHBTXRIPLGVUIK7EWND7IW73UD2O4756",
+    "arbiter": "GBWLOUGPXNZ2SV5S5AAVAGIO7JUJTLX6NRB66PIA4GJINGBFN6ON6WY2",
+    "executor": "GCF75URJAEPTTKTHLIAT43VAP7TQKYYOC62URLT55IEIQCCGNGMDOM5Y"
+  },
+  "contracts": {
+    "subscription_payments": {
+      "contract_id": "CD3XFBRIGBMC2A3LECXSUXY5YSCKKWAK2FVQ26IV2GFD7QTHWGFO2X3B",
+      "wasm": "soroban_forge_subscription_payments.wasm",
+      "wasm_sha256": "d73055d7479333f4d37b2b442ad6f35ebc5da6f8f5efa083f08829cca70d1967",
+      "deploy_txs": [
+        "9f36a629e7108d57d35fcd8c5f858fd6436aa798997ec2a863da3c8a570bf001"
+      ],
+      "steps": [
+        {
+          "step": "subscribe: 5 XLM every 30 s",
+          "by": "buyer",
+          "call": "subscribe",
+          "result": "1",
+          "tx": "011cd448cffb4339d27534f51cf82fbc18f9dc36e290d0a63c1930f2d10b216a"
+        },
+        {
+          "step": "subscriber prepays 20 XLM",
+          "by": "buyer",
+          "call": "deposit",
+          "result": "200000000",
+          "tx": "2b7f566480fa093d30af2c38ee72f112040c7443abffb4087c9a3522c08677b0"
+        },
+        {
+          "step": "charge before the period ends takes 0",
+          "by": "seller",
+          "call": "charge",
+          "result": "0",
+          "tx": "d2bd4c58c3ad657f95d5fad468927408abf4d4b497822c6911fa47e691916709"
+        },
+        {
+          "step": "provider charges period 1",
+          "by": "seller",
+          "call": "charge",
+          "result": "50000000",
+          "tx": "2f1901721c1ef8bfcce619eb413a260e8b7ba7213863b20d4ee72e0e083d7a9d"
+        },
+        {
+          "step": "subscriber pauses",
+          "by": "buyer",
+          "call": "pause",
+          "result": null,
+          "tx": "4762ffb3d97ec089d00a059ca8163667c586d7e03d3397b93e873d1b05d8fec7"
+        },
+        {
+          "step": "charge while paused is refused",
+          "by": "seller",
+          "call": "charge",
+          "refused": "Error(Contract, #3)"
+        },
+        {
+          "step": "subscriber resumes",
+          "by": "buyer",
+          "call": "resume",
+          "result": null,
+          "tx": "6c054bf9742ba723e3430f2cc30a1844119326bf24c8d031cd2010169e8613f4"
+        },
+        {
+          "step": "provider charges period 2",
+          "by": "seller",
+          "call": "charge",
+          "result": "50000000",
+          "tx": "0eb2c949f01d5af800a9fa828ad1d21f0eb5b653d72a77ddafee7bb6cf71aa8d"
+        },
+        {
+          "step": "subscriber cancels (prepaid remainder refunded)",
+          "by": "buyer",
+          "call": "cancel",
+          "result": null,
+          "tx": "6a8675a2a050675506c79f35c116e7caf0b6c8371d19a153f53cc8edc90c5f41"
+        },
+        {
+          "step": "pull mode: subscribe 2 XLM every 20 s, no deposit",
+          "by": "buyer",
+          "call": "subscribe",
+          "result": "2",
+          "tx": "158c56ffd27ef552d1e435187d2acc7f6fdc7c600409df63d72a1a622e89b8f2"
+        },
+        {
+          "step": "provider charges with no allowance: nothing moves, past due",
+          "by": "seller",
+          "call": "charge",
+          "result": "0",
+          "tx": "8452a93d14e0040e693b89087dc88c25002fb332d838f0603358b4d85dfb79b7"
+        },
+        {
+          "step": "subscriber approves the contract to pull up to 10 XLM",
+          "by": "buyer",
+          "call": "token approve",
+          "result": "100000000",
+          "tx": "051683f2bff819650658cdc588e30d4bb08c63e8a36335ab1d3c8cff64a7651e"
+        },
+        {
+          "step": "provider alone charges the period from the allowance",
+          "by": "seller",
+          "call": "charge",
+          "result": "20000000",
+          "tx": "6a45b0b3c220a9f68c396f0d56e60d29a8b40c40d9c5fe73cf0114feb4f1f57a"
+        },
+        {
+          "step": "pull mode: subscriber cancels",
+          "by": "buyer",
+          "call": "cancel",
+          "result": null,
+          "tx": "61186d82aecc00fcb81f6a4e165c3748e9df8d46f4a647b1c4bcb5b7d65ae6da"
+        }
+      ],
+      "balances": {
+        "start": "0",
+        "after_prepay": "200000000",
+        "end": "0"
+      },
+      "pull_mode": {
+        "provider_balance_change_net_of_fee": "19986637",
+        "status_after_charge": "Active"
+      }
+    }
+  }
+}

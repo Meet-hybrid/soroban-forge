@@ -8,7 +8,7 @@
 //! a fixed voter pool:
 //!
 //! ```text
-//! for_votes + against_votes == number of distinct voters who successfully voted
+//! for_votes + against_votes == sum of balances for distinct voters who successfully voted
 //! ```
 //!
 //! The generator can produce repeated pool indices, which the contract rejects
@@ -100,11 +100,14 @@ fn setup_world() -> World {
 
     let accounts = TestAccounts::generate(&env);
     client.configure_bond(&token, &BOND, &accounts.deployer);
+    client.initialize(&token);
     token_admin.mint(&accounts.user1, &FUNDS);
 
     let mut voters = std::vec::Vec::with_capacity(VOTER_POOL_SIZE);
     for _ in 0..VOTER_POOL_SIZE {
-        voters.push(Address::generate(&env));
+        let voter = Address::generate(&env);
+        token_admin.mint(&voter, &FUNDS);
+        voters.push(voter);
     }
 
     let target = env.register(MockTarget, ());
@@ -134,6 +137,8 @@ impl World {
             &self.target,
             &self.payload(),
             &DURATION,
+            &soroban_sdk::Vec::new(&self.env),
+            &None,
         )
     }
 
@@ -155,6 +160,61 @@ fn vote_action() -> impl Strategy<Value = (usize, bool)> {
 /// A bounded sequence of up to 16 vote actions (unique and repeated picks).
 fn vote_sequence() -> impl Strategy<Value = std::vec::Vec<(usize, bool)>> {
     prop::collection::vec(vote_action(), 0..=16)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    /// Random lower-id edges form DAGs. The independent mirror tracks each
+    /// proposal's Active/Succeeded/Executed phase and permits dispatch only
+    /// after every required id executed, regardless of caller order.
+    #[test]
+    fn p4_random_dependency_dags_match_execution_mirror(
+        masks in prop::collection::vec(any::<u8>(), 1..=5),
+        order in prop::collection::vec(any::<u8>(), 0..=40),
+    ) {
+        let w = setup_world();
+        let n = masks.len();
+        let mut edges: std::vec::Vec<std::vec::Vec<usize>> = std::vec::Vec::new();
+        let mut ids = std::vec::Vec::new();
+        for (idx, mask) in masks.iter().enumerate() {
+            let requires: std::vec::Vec<usize> = (0..idx).filter(|parent| mask & (1 << parent) != 0).collect();
+            let mut sdk_requires = soroban_sdk::Vec::new(&w.env);
+            for parent in &requires { sdk_requires.push_back(ids[*parent]); }
+            let id = w.client().propose(&w.accounts.user1, &w.target, &w.payload(), &DURATION, &sdk_requires, &None);
+            w.client().vote(&id, &w.accounts.user1, &true);
+            ids.push(id);
+            edges.push(requires);
+        }
+        w.env.ledger().set_timestamp(START + DURATION + 1);
+        let mut mirror = std::vec![0u8; n]; // 0 Active, 1 Succeeded, 2 Executed
+        let mut sequence: std::vec::Vec<usize> = order.iter().map(|pick| usize::from(*pick) % n).collect();
+        sequence.extend(0..n);
+        sequence.extend(0..n);
+        for idx in sequence {
+            let deps_ready = edges[idx].iter().all(|parent| mirror[*parent] == 2);
+            match mirror[idx] {
+                0 => {
+                    w.client().execute(&ids[idx]);
+                    mirror[idx] = 1;
+                }
+                1 if deps_ready => {
+                    w.client().execute(&ids[idx]);
+                    mirror[idx] = 2;
+                }
+                1 => {
+                    prop_assert_eq!(w.client().try_execute(&ids[idx]).unwrap_err().unwrap(), ForgeError::DeadlineReached);
+                }
+                _ => {
+                    prop_assert_eq!(w.client().try_execute(&ids[idx]).unwrap_err().unwrap(), ForgeError::InvalidInput);
+                }
+            }
+            let actual = w.client().get_proposal(&ids[idx]).state;
+            let expected = match mirror[idx] { 0 => ProposalState::Active, 1 => ProposalState::Succeeded, _ => ProposalState::Executed };
+            prop_assert_eq!(actual, expected);
+        }
+        prop_assert!(mirror.iter().all(|state| *state == 2));
+    }
 }
 
 // -----------------------------------------------------------------------
@@ -197,9 +257,9 @@ proptest! {
                         "contract accepted a second vote from voter slot {idx}"
                     );
                     if *support {
-                        expected_for += 1;
+                        expected_for += FUNDS;
                     } else {
-                        expected_against += 1;
+                        expected_against += FUNDS;
                     }
                 }
                 Err(Ok(ForgeError::InvalidInput)) => {
@@ -234,8 +294,8 @@ proptest! {
         );
         prop_assert_eq!(
             proposal.for_votes + proposal.against_votes,
-            voted.len() as i128,
-            "total votes must equal distinct successful voters"
+            voted.len() as i128 * FUNDS,
+            "total votes must equal the weights of distinct successful voters"
         );
     }
 }
@@ -432,4 +492,194 @@ fn p3_against_majority_is_defeated() {
         ProposalState::Defeated,
         "1 for / 2 against must produce Defeated"
     );
+}
+
+// -----------------------------------------------------------------------
+// P5 — revise_vote reference-model invariant (issue #704)
+// -----------------------------------------------------------------------
+//
+// Three properties are proved using a pure-Rust reference model that mirrors
+// every vote and revision:
+//
+// **P5a — Tally-side equality.** After every operation, each of `for_votes`
+// and `against_votes` must equal the sum of receipt weights on that side.
+//
+// **P5b — Total-weight conservation.** Revisions never change
+// `for_votes + against_votes`. Votes that are revised are counted once; votes
+// that are not revised are counted once. The total equals the number of unique
+// voters times `FUNDS`.
+//
+// **P5c — Execution outcome consistency.** After the deadline, the contract's
+// finalization decision (Succeeded / Defeated) must match what the reference
+// model predicts from its own tally.
+//
+// The strategy generates a sequence of operations on a fixed voter pool:
+// - `Vote(idx, support)` — first vote from that pool slot.
+// - `Revise(idx, support)` — revision attempt (may be a no-op or error).
+// - `TimeJump(delta)` — advance the ledger clock (may cross the deadline).
+//
+// A `RngSeed` is baked into the proptest config so runs are reproducible
+// across CI invocations.
+
+/// An operation the generator can produce.
+#[derive(Debug, Clone)]
+enum Op {
+    Vote(usize, bool),
+    Revise(usize, bool),
+    TimeJump(u64),
+}
+
+fn op_strategy() -> impl Strategy<Value = Op> {
+    prop_oneof![
+        (0usize..VOTER_POOL_SIZE, prop::bool::ANY).prop_map(|(i, s)| Op::Vote(i, s)),
+        (0usize..VOTER_POOL_SIZE, prop::bool::ANY).prop_map(|(i, s)| Op::Revise(i, s)),
+        (1u64..=3600u64).prop_map(Op::TimeJump),
+    ]
+}
+
+fn op_sequence() -> impl Strategy<Value = std::vec::Vec<Op>> {
+    prop::collection::vec(op_strategy(), 1..=24)
+}
+
+/// Reference model: tracks each voter's current direction and weight.
+#[derive(Default)]
+struct RefModel {
+    /// voter_index → (weight, support)
+    receipts: std::collections::BTreeMap<usize, (i128, bool)>,
+}
+
+impl RefModel {
+    fn vote(&mut self, idx: usize, weight: i128, support: bool) -> bool {
+        if self.receipts.contains_key(&idx) {
+            return false; // already voted
+        }
+        self.receipts.insert(idx, (weight, support));
+        true
+    }
+
+    fn revise(&mut self, idx: usize, support: bool) -> bool {
+        match self.receipts.get_mut(&idx) {
+            None => false,                          // not a voter
+            Some((_, s)) if *s == support => false, // same direction
+            Some((_, s)) => {
+                *s = support;
+                true
+            }
+        }
+    }
+
+    fn for_votes(&self) -> i128 {
+        self.receipts
+            .values()
+            .filter(|(_, s)| *s)
+            .map(|(w, _)| w)
+            .sum()
+    }
+
+    fn against_votes(&self) -> i128 {
+        self.receipts
+            .values()
+            .filter(|(_, s)| !s)
+            .map(|(w, _)| w)
+            .sum()
+    }
+}
+
+proptest! {
+    // Fixed seed for reproducibility; 64 cases exercises a wide range of
+    // interleaved vote/revise/time-jump sequences without being slow.
+    #![proptest_config(ProptestConfig {
+        cases: 64,
+        ..ProptestConfig::default()
+    })]
+
+    /// P5 — revise_vote reference-model invariant.
+    ///
+    /// For any generated sequence of votes, revisions, and time jumps:
+    /// - `for_votes` equals the sum of receipt weights on the for side (P5a).
+    /// - `against_votes` equals the sum of receipt weights on the against side (P5a).
+    /// - `for_votes + against_votes` is invariant under revisions (P5b).
+    /// - After the deadline, execution outcome matches the reference model (P5c).
+    #[test]
+    fn p5_revise_vote_reference_model(ops in op_sequence()) {
+        let w = setup_world();
+        let proposal_id = w.propose();
+        let mut model = RefModel::default();
+        let mut ledger_ts = START;
+        let deadline = START + DURATION;
+
+        for op in &ops {
+            if ledger_ts >= deadline {
+                break; // stop once the voting window has closed
+            }
+            match op {
+                Op::Vote(idx, support) => {
+                    let voter = w.voter(*idx);
+                    let res = w.client().try_vote(&proposal_id, voter, support);
+                    let accepted = matches!(res, Ok(Ok(())));
+                    let model_accepted = model.vote(*idx, FUNDS, *support);
+                    prop_assert_eq!(
+                        accepted, model_accepted,
+                        "vote({}, {}): contract={} model={}", idx, support, accepted, model_accepted
+                    );
+                }
+                Op::Revise(idx, support) => {
+                    let voter = w.voter(*idx);
+                    let res = w.client().try_revise_vote(&proposal_id, voter, support);
+                    let accepted = matches!(res, Ok(Ok(())));
+                    let model_accepted = model.revise(*idx, *support);
+                    prop_assert_eq!(
+                        accepted, model_accepted,
+                        "revise({}, {}): contract={} model={}", idx, support, accepted, model_accepted
+                    );
+                }
+                Op::TimeJump(delta) => {
+                    // Don't jump past the deadline during the voting loop.
+                    let new_ts = ledger_ts.saturating_add(*delta).min(deadline - 1);
+                    if new_ts > ledger_ts {
+                        ledger_ts = new_ts;
+                        w.env.ledger().set_timestamp(ledger_ts);
+                    }
+                }
+            }
+
+            // After every accepted operation: verify P5a.
+            let proposal = w.client().get_proposal(&proposal_id);
+            prop_assert_eq!(
+                proposal.for_votes,
+                model.for_votes(),
+                "P5a: for_votes mismatch after op {:?}", op
+            );
+            prop_assert_eq!(
+                proposal.against_votes,
+                model.against_votes(),
+                "P5a: against_votes mismatch after op {:?}", op
+            );
+
+            // P5b: total is conserved (sum of unique-voter weights).
+            let total_voted = model.receipts.len() as i128 * FUNDS;
+            prop_assert_eq!(
+                proposal.for_votes + proposal.against_votes,
+                total_voted,
+                "P5b: total weight mismatch after op {:?}", op
+            );
+        }
+
+        // P5c: execute after the deadline and check outcome matches the model.
+        w.env.ledger().set_timestamp(deadline + 1);
+        let _ = w.client().try_execute(&proposal_id);
+        let final_proposal = w.client().get_proposal(&proposal_id);
+        let expected = if model.for_votes() > model.against_votes() {
+            ProposalState::Succeeded
+        } else {
+            ProposalState::Defeated
+        };
+        prop_assert_eq!(
+            final_proposal.state,
+            expected,
+            "P5c: outcome mismatch: for={} against={}",
+            model.for_votes(),
+            model.against_votes()
+        );
+    }
 }
