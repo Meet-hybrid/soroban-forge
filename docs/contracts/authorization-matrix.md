@@ -111,6 +111,8 @@ funder sign and pulls the schedule's total into custody before recording it.
 | --- | --- | --- | --- |
 | `create_schedule` | beneficiary and funder | `InvalidInput` (non-positive amount, zero duration, cliff after duration, funder equals beneficiary); `ArithmeticOverflow` (id counter); `TokenTransferFailed` | funder → contract, `total_amount` before the schedule is recorded |
 | `create_tranche_schedule` | beneficiary and funder | `InvalidInput` (empty table, more than 32 tranches, non-positive amount, non-increasing offsets); `ArithmeticOverflow`; `TokenTransferFailed` | funder → contract, the table's total before the schedule is recorded |
+| `create_tranche_vesting_schedule` | beneficiary and funder | `InvalidInput` (empty/oversized table, non-positive amount, zero/oversized duration, cliff after duration, funder equals beneficiary); `ArithmeticOverflow`; `TokenTransferFailed` | funder → contract, the table's total before the schedule is recorded |
+| `claim_tranche` | current beneficiary | `NotFound` (not a cliffed-tranche id); `TrancheIndexOutOfRange`; `TokenTransferFailed`; `ArithmeticOverflow` | contract → current beneficiary, selected tranche's vested remainder |
 | `create_schedules_batch` | funder | `InvalidInput` (empty or more than 10 entries, mixed tokens, invalid entry); `ArithmeticOverflow` (aggregate); `TokenTransferFailed` | funder → contract, aggregate transfer before any record is written |
 | `revoke` | funder recorded on the linear schedule | `NotFound` (unknown or tranche id); `InvalidInput` (already `Completed` or `Revoked`); authorization failure for a non-funder | none; freezes the vested amount only |
 | `refund_revoked` | funder recorded on the linear schedule | `NotFound`; `InvalidInput` (not `Revoked`); `ArithmeticOverflow`; `TokenTransferFailed` | contract → funder, unvested remainder |
@@ -121,6 +123,7 @@ funder sign and pulls the schedule's total into custody before recording it.
 | `cancel_reassignment` | funder recorded on the linear schedule | `NotFound`; `InvalidInput` (no pending proposal); authorization failure for a non-funder | none; clears the pending proposal |
 | `claim` | current beneficiary | `NotFound`; `TokenTransferFailed`; `ArithmeticOverflow`; a zero claim returns before any transfer | contract → current beneficiary |
 | `claim_for` | explicitly named beneficiary, including a former beneficiary | `NotFound`; `TokenTransferFailed`; `ArithmeticOverflow` | contract → named beneficiary |
+| `touch_ttl` | none (permissionless keeper) | `NotFound` (unknown or archived schedule id) | none; extends persistent schedule and companion entry TTLs only |
 
 ### Read-only queries
 
@@ -137,6 +140,8 @@ funder sign and pulls the schedule's total into custody before recording it.
 | `pending_beneficiary` | none | Proposed beneficiary, if any; `NotFound` for an unknown id |
 | `preview_claimable` | none | Claimable amount, evaluation timestamp and next unlock boundary at the current ledger time; `NotFound` for an unknown id |
 | `preview_tranche` | none | Alias of `preview_claimable` |
+| `claimable_tranche` | none | Claimable amount of one tranche of a cliffed-tranche schedule; `NotFound` for any other id; `TrancheIndexOutOfRange` |
+| `get_tranche_vesting_schedule` | none | `NotFound` for an unknown id or an id of another schedule kind |
 
 ## Multi-Sig Wallet
 

@@ -667,7 +667,7 @@ pub trait SorobanForgeEscrow {
     /// else) can trigger payment after the deadline, enforcing the schedule
     /// without depending on the buyer's continued availability.
     ///
-    /// Emits `MilestoneReleased`. Ordering and partial gating are identical
+    /// Emits `MilestoneExecuted`. Ordering and partial gating are identical
     /// to `approve_milestone`: only the next unpaid milestone in sequence can
     /// be executed, so a keeper cannot skip ahead.
     ///
