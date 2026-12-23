@@ -87,6 +87,22 @@
       ]
     },
     {
+      "name": "get_configured_collections",
+      "inputs": [
+        {
+          "name": "cursor",
+          "type": "u32"
+        },
+        {
+          "name": "limit",
+          "type": "u32"
+        }
+      ],
+      "outputs": [
+        "result<udt:CollectionPage,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "get_max_royalty_cap",
       "inputs": [
         {
@@ -397,6 +413,24 @@
   ],
   "events": [
     {
+      "name": "MaxRoyaltyCapChanged",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "old_cap",
+          "type": "u32"
+        },
+        {
+          "name": "new_cap",
+          "type": "u32"
+        }
+      ]
+    },
+    {
       "name": "RecipientRotationAccepted",
       "dataFormat": "scSpecEventDataFormatMap",
       "params": [
@@ -487,6 +521,24 @@
       ]
     },
     {
+      "name": "RoyaltyTiersCleared",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "old_tiers",
+          "type": "vec<tuple<i128,u32>>"
+        },
+        {
+          "name": "new_tiers",
+          "type": "vec<tuple<i128,u32>>"
+        }
+      ]
+    },
+    {
       "name": "SaleSettled",
       "dataFormat": "scSpecEventDataFormatMap",
       "params": [
@@ -571,6 +623,20 @@
         {
           "name": "tiers",
           "type": "vec<tuple<i128,u32>>"
+        }
+      ]
+    },
+    {
+      "kind": "struct",
+      "name": "CollectionPage",
+      "fields": [
+        {
+          "name": "collections",
+          "type": "vec<address>"
+        },
+        {
+          "name": "next_cursor",
+          "type": "option<u32>"
         }
       ]
     },

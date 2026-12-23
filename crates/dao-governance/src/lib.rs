@@ -325,6 +325,18 @@ pub trait SorobanForgeDaoGovernance {
         limit: u32,
     ) -> Result<soroban_sdk::Vec<Proposal>, soroban_forge_shared_utils::ForgeError>;
 
+    /// Read the ids of proposals whose current status matches `state` (read-only view).
+    ///
+    /// Examines at most `limit` consecutive proposal ids after `offset` and
+    /// returns those whose [`ProposalStatus::state`], as reported by
+    /// `get_proposal_status`, equals `state`.
+    fn get_proposal_ids_by_status(
+        env: Env,
+        state: ProposalState,
+        offset: u32,
+        limit: u32,
+    ) -> Result<soroban_sdk::Vec<u64>, soroban_forge_shared_utils::ForgeError>;
+
     /// Check whether a voter has already cast a vote on a proposal (read-only view).
     fn has_voted(
         env: Env,
@@ -684,6 +696,17 @@ fn bump_entry(env: &Env, key: &DataKey) {
     shared_bump_entry(env, key);
 }
 
+/// Extend the contract instance's TTL to the same 30-day horizon as the
+/// proposal entries. Vote receipts, vote snapshots, proposal snapshots and the
+/// id counter live in instance storage, so without this they could expire
+/// during a long voting period even though the proposal itself is bumped.
+fn bump_instance(env: &Env) {
+    env.storage().instance().extend_ttl(
+        soroban_forge_shared_utils::BUMP_THRESHOLD,
+        soroban_forge_shared_utils::BUMP_AMOUNT,
+    );
+}
+
 /// Instance and persistent storage keys.
 #[contracttype]
 enum DataKey {
@@ -920,6 +943,7 @@ impl DaoGovernance {
         let delay_key = DataKey::VotingDelay(proposal_id);
         env.storage().persistent().set(&delay_key, &delay);
         bump_entry(&env, &delay_key);
+        bump_instance(&env);
 
         env.storage().instance().set(
             &DataKey::ProposalSnapshot(proposal_id),
@@ -1072,6 +1096,7 @@ impl DaoGovernance {
         );
         env.storage().persistent().set(&key, &proposal);
         bump_entry(&env, &key);
+        bump_instance(&env);
         events::vote_cast(&env, proposal_id, &voter, support, weight);
         Ok(())
     }
@@ -1179,6 +1204,7 @@ impl DaoGovernance {
         env.storage().persistent().set(&proposal_key, &proposal);
         bump_entry(&env, &proposal_key);
 
+        bump_instance(&env);
         events::vote_revised(&env, proposal_id, &voter, support, weight);
         Ok(())
     }
@@ -1536,6 +1562,50 @@ impl DaoGovernance {
         Ok(proposals)
     }
 
+    /// Read the ids of proposals whose current status matches `state`
+    /// (read-only view).
+    ///
+    /// The status of each proposal is read through [`Self::get_proposal_status`],
+    /// so the filter always agrees with that view. Work is bounded by the page
+    /// size: at most `limit` consecutive proposal ids after `offset` are
+    /// examined, and the matching ids among them are returned in ascending
+    /// order. A page can therefore be shorter than `limit` (or empty) while
+    /// more matches exist on later pages; keep paging until `offset` reaches
+    /// `get_proposal_count`.
+    ///
+    /// Bounds clamping:
+    /// - `limit == 0` returns `ForgeError::InvalidInput`.
+    /// - If `offset >= total`, returns an empty `Vec`.
+    pub fn get_proposal_ids_by_status(
+        env: Env,
+        state: ProposalState,
+        offset: u32,
+        limit: u32,
+    ) -> Result<soroban_sdk::Vec<u64>, ForgeError> {
+        if limit == 0 {
+            return Err(ForgeError::InvalidInput);
+        }
+
+        let mut ids = soroban_sdk::Vec::new(&env);
+        let total: u64 = env.storage().instance().get(&DataKey::Count).unwrap_or(0);
+        let offset_u64 = u64::from(offset);
+        if offset_u64 >= total {
+            return Ok(ids);
+        }
+
+        let start = offset_u64
+            .checked_add(1)
+            .ok_or(ForgeError::ArithmeticOverflow)?;
+        let end = total.min(offset_u64.saturating_add(u64::from(limit)));
+        for id in start..=end {
+            if Self::get_proposal_status(env.clone(), id)?.state == state {
+                ids.push_back(id);
+            }
+        }
+
+        Ok(ids)
+    }
+
     /// Read the immutable vote receipt recorded for `voter` on `proposal_id`.
     ///
     /// This is a read-only view: it never writes storage, extends TTLs, or
@@ -1711,6 +1781,7 @@ impl DaoGovernance {
             return Err(ForgeError::NotFound);
         }
         bump_entry(&env, &key);
+        bump_instance(&env);
         Ok(())
     }
 
@@ -5233,6 +5304,296 @@ mod tests {
             &accounts.user1,
             false,
         );
+    }
+
+    /// Ids returned by the status query over a wide page, as a plain `std` vec.
+    fn ids_by_status(
+        client: &SorobanForgeDaoGovernanceClient<'_>,
+        state: ProposalState,
+    ) -> std::vec::Vec<u64> {
+        client
+            .get_proposal_ids_by_status(&state, &0, &100)
+            .iter()
+            .collect()
+    }
+
+    #[test]
+    fn proposal_ids_by_status_cover_every_state_and_follow_time() {
+        let (env, _token, _token_client, contract_id, client, accounts, target_id) = fresh_bond!();
+        let propose = |who: &Address| {
+            client.propose(
+                who,
+                &target_id,
+                &payload(&env),
+                &DURATION,
+                &soroban_sdk::Vec::new(&env),
+                &None,
+            )
+        };
+        let active_id = propose(&accounts.user1);
+        let succeeded_id = propose(&accounts.user1);
+        let defeated_id = propose(&accounts.user2);
+        let executed_id = propose(&accounts.user2);
+        let cancelled_id = propose(&accounts.user3);
+        let queued_id = propose(&accounts.user3);
+
+        client.vote(&succeeded_id, &accounts.user2, &true);
+        client.vote(&defeated_id, &accounts.user3, &false);
+        client.vote(&executed_id, &accounts.user3, &true);
+        client.cancel_proposal(&cancelled_id, &accounts.user3);
+        // `Queued` is reserved and no entrypoint reaches it yet, so write the
+        // state directly to prove the filter handles it.
+        env.as_contract(&contract_id, || {
+            let key = DataKey::Proposal(queued_id);
+            let mut proposal: Proposal = env.storage().persistent().get(&key).unwrap();
+            proposal.state = ProposalState::Queued;
+            env.storage().persistent().set(&key, &proposal);
+        });
+
+        let open = std::vec![active_id, succeeded_id, defeated_id, executed_id];
+        assert_eq!(ids_by_status(&client, ProposalState::Active), open);
+        assert_eq!(
+            ids_by_status(&client, ProposalState::Succeeded),
+            std::vec::Vec::<u64>::new()
+        );
+        assert_eq!(
+            ids_by_status(&client, ProposalState::Defeated),
+            std::vec::Vec::<u64>::new()
+        );
+        assert_eq!(
+            ids_by_status(&client, ProposalState::Executed),
+            std::vec::Vec::<u64>::new()
+        );
+        assert_eq!(
+            ids_by_status(&client, ProposalState::Cancelled),
+            std::vec![cancelled_id]
+        );
+        assert_eq!(
+            ids_by_status(&client, ProposalState::Queued),
+            std::vec![queued_id]
+        );
+
+        // Voting closes, but nobody has finalised yet: the status view still
+        // reports Active, and the query must agree with it.
+        env.ledger().set_timestamp(START + DURATION + 1);
+        assert_eq!(ids_by_status(&client, ProposalState::Active), open);
+        for id in 1..=6u64 {
+            let state = client.get_proposal_status(&id).state;
+            assert!(ids_by_status(&client, state).contains(&id));
+        }
+
+        client.execute(&succeeded_id);
+        client.execute(&defeated_id);
+        client.execute(&executed_id);
+        client.execute(&executed_id);
+
+        assert_eq!(
+            ids_by_status(&client, ProposalState::Active),
+            std::vec![active_id]
+        );
+        assert_eq!(
+            ids_by_status(&client, ProposalState::Succeeded),
+            std::vec![succeeded_id]
+        );
+        assert_eq!(
+            ids_by_status(&client, ProposalState::Defeated),
+            std::vec![defeated_id]
+        );
+        assert_eq!(
+            ids_by_status(&client, ProposalState::Executed),
+            std::vec![executed_id]
+        );
+        assert_eq!(
+            ids_by_status(&client, ProposalState::Cancelled),
+            std::vec![cancelled_id]
+        );
+        assert_eq!(
+            ids_by_status(&client, ProposalState::Queued),
+            std::vec![queued_id]
+        );
+    }
+
+    #[test]
+    fn proposal_ids_by_status_pages_are_bounded_and_validated() {
+        let (env, _token, _token_client, _contract_id, client, accounts, target_id) = fresh_bond!();
+        assert_eq!(
+            ids_by_status(&client, ProposalState::Active),
+            std::vec::Vec::<u64>::new()
+        );
+        for _ in 0..DEFAULT_MAX_ACTIVE_PROPOSALS {
+            client.propose(
+                &accounts.user1,
+                &target_id,
+                &payload(&env),
+                &DURATION,
+                &soroban_sdk::Vec::new(&env),
+                &None,
+            );
+        }
+        let page = |state: ProposalState, offset: u32, limit: u32| -> std::vec::Vec<u64> {
+            client
+                .get_proposal_ids_by_status(&state, &offset, &limit)
+                .iter()
+                .collect()
+        };
+
+        assert_eq!(page(ProposalState::Active, 0, 2), std::vec![1, 2]);
+        assert_eq!(page(ProposalState::Active, 2, 2), std::vec![3, 4]);
+        assert_eq!(page(ProposalState::Active, 4, 2), std::vec![5]);
+        assert_eq!(
+            page(ProposalState::Active, 5, 2),
+            std::vec::Vec::<u64>::new()
+        );
+        assert_eq!(
+            page(ProposalState::Active, u32::MAX, 2),
+            std::vec::Vec::<u64>::new()
+        );
+        assert_eq!(
+            page(ProposalState::Active, 0, u32::MAX),
+            std::vec![1, 2, 3, 4, 5]
+        );
+
+        // The page bounds the ids examined, not the ids returned: a window
+        // that holds non-matching proposals is shorter than `limit`.
+        client.cancel_proposal(&2, &accounts.user1);
+        client.cancel_proposal(&3, &accounts.user1);
+        assert_eq!(page(ProposalState::Active, 0, 3), std::vec![1]);
+        assert_eq!(page(ProposalState::Active, 3, 3), std::vec![4, 5]);
+        assert_eq!(page(ProposalState::Cancelled, 0, 3), std::vec![2, 3]);
+
+        let err = client
+            .try_get_proposal_ids_by_status(&ProposalState::Active, &0, &0)
+            .unwrap_err()
+            .unwrap();
+        assert_eq!(err, ForgeError::InvalidInput);
+
+        let events_before = env.events().all().events().len();
+        let sequence_before = env.ledger().sequence();
+        let _ = page(ProposalState::Active, 0, 5);
+        assert_eq!(env.events().all().events().len(), events_before);
+        assert_eq!(env.ledger().sequence(), sequence_before);
+    }
+
+    /// A 20-day voting period, and its length in 5-second ledgers.
+    const LONG_VOTE: u64 = 20 * 86_400;
+    const LONG_VOTE_LEDGERS: u32 = 345_600;
+
+    #[test]
+    fn ttl_boundary_instance_and_proposal_ttl_cover_long_voting_period() {
+        let (env, _token, _token_client, contract_id, client, accounts, target_id) = fresh_bond!();
+        let proposal_id = client.propose(
+            &accounts.user1,
+            &target_id,
+            &payload(&env),
+            &LONG_VOTE,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+        );
+        client.vote(&proposal_id, &accounts.user2, &true);
+
+        let (proposal_ttl, instance_ttl) = env.as_contract(&contract_id, || {
+            (
+                env.storage()
+                    .persistent()
+                    .get_ttl(&DataKey::Proposal(proposal_id)),
+                env.storage().instance().get_ttl(),
+            )
+        });
+        assert!(
+            proposal_ttl >= LONG_VOTE_LEDGERS,
+            "proposal TTL {proposal_ttl} is shorter than the voting period"
+        );
+        assert!(
+            instance_ttl >= LONG_VOTE_LEDGERS,
+            "instance TTL {instance_ttl} (receipts, snapshots) is shorter than the voting period"
+        );
+    }
+
+    #[test]
+    fn ttl_boundary_touch_extends_proposal_past_original_expiry() {
+        let (env, _token, _token_client, contract_id, client, accounts, target_id) = fresh_bond!();
+        let proposal_id = client.propose(
+            &accounts.user1,
+            &target_id,
+            &payload(&env),
+            &DURATION,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+        );
+        client.vote(&proposal_id, &accounts.user2, &true);
+
+        let key = DataKey::Proposal(proposal_id);
+        let initial_ttl =
+            env.as_contract(&contract_id, || env.storage().persistent().get_ttl(&key));
+        let original_live_until = env.ledger().sequence() + initial_ttl;
+
+        // Last ledger before the configured TTL elapses: still readable.
+        env.ledger().set_sequence_number(original_live_until - 1);
+        assert_eq!(
+            client.get_proposal(&proposal_id).state,
+            ProposalState::Active
+        );
+
+        client.touch_ttl(&proposal_id);
+        let extended_ttl =
+            env.as_contract(&contract_id, || env.storage().persistent().get_ttl(&key));
+        assert_eq!(extended_ttl, soroban_forge_shared_utils::BUMP_AMOUNT);
+
+        // Past the original expiry the keeper-extended entry is still there.
+        env.ledger().set_sequence_number(original_live_until + 1);
+        assert_eq!(
+            client.get_proposal(&proposal_id).state,
+            ProposalState::Active
+        );
+        assert!(client.has_voted(&proposal_id, &accounts.user2));
+    }
+
+    #[test]
+    fn ttl_boundary_receipts_and_snapshots_readable_across_idle_voting_period() {
+        let (env, _token, _token_client, _contract_id, client, accounts, target_id) = fresh_bond!();
+        let proposal_id = client.propose(
+            &accounts.user1,
+            &target_id,
+            &payload(&env),
+            &LONG_VOTE,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+        );
+        client.vote(&proposal_id, &accounts.user2, &true);
+
+        let start_sequence = env.ledger().sequence();
+        let vote_snapshot = client.get_vote_snapshot(&proposal_id, &accounts.user2);
+        let proposal_snapshot = client.get_proposal_snapshot(&proposal_id);
+        let assert_readable = || {
+            assert_eq!(client.get_proposal(&proposal_id).proposal_id, proposal_id);
+            assert!(client.has_voted(&proposal_id, &accounts.user2));
+            let receipt = client.get_vote_receipt(&proposal_id, &accounts.user2);
+            assert!(receipt.has_voted);
+            assert_eq!(receipt.support, Some(true));
+            assert_eq!(receipt.weight, FUNDS);
+            assert_eq!(
+                client.get_vote_snapshot(&proposal_id, &accounts.user2),
+                vote_snapshot
+            );
+            let current = client.get_proposal_snapshot(&proposal_id);
+            assert_eq!(current.snapshot_ledger, proposal_snapshot.snapshot_ledger);
+            assert_eq!(
+                current.snapshot_timestamp,
+                proposal_snapshot.snapshot_timestamp
+            );
+        };
+
+        // No activity at all: jump to the last ledger of the open vote ...
+        env.ledger()
+            .set_sequence_number(start_sequence + LONG_VOTE_LEDGERS - 1);
+        env.ledger().set_timestamp(START + LONG_VOTE - 1);
+        assert_readable();
+
+        // ... and to just after it has closed.
+        env.ledger()
+            .set_sequence_number(start_sequence + LONG_VOTE_LEDGERS + 1);
+        env.ledger().set_timestamp(START + LONG_VOTE + 1);
+        assert_readable();
     }
 
     #[test]

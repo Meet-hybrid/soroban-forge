@@ -5,7 +5,7 @@
 - **Contract**: `soroban-forge-dao-governance`
 - **Crate**: `crates/dao-governance`
 - **Spec**: `packages/typescript-sdk/src/abi-fixtures/dao.json` (`soroban-forge/contract-abi@1`)
-- **Entrypoints**: 32
+- **Entrypoints**: 33
 
 See also the [DAO Governance guide](../dao-governance.md) and the [API reference index](./README.md).
 
@@ -76,6 +76,12 @@ See also the [DAO Governance guide](../dao-governance.md) and the [API reference
 - **Args**: None
 - **Returns**: `u64`
 - **Errors**: None (function does not return a `Result`)
+
+### `get_proposal_ids_by_status`
+
+- **Args**: `state`: `udt:ProposalState`, `offset`: `u32`, `limit`: `u32`
+- **Returns**: `result<vec<u64>,udt:ForgeError>`
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
 
 ### `get_proposal_policy`
 

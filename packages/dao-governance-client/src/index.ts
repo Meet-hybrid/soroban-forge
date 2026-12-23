@@ -707,6 +707,25 @@ export interface Client {
    */
   get_active_proposal_count: ({proposer}: {proposer: string}, options?: MethodOptions) => Promise<AssembledTransaction<u32>>
 
+  /**
+   * Construct and simulate a get_proposal_ids_by_status transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * Read the ids of proposals whose current status matches `state`
+   * (read-only view).
+   *
+   * The status of each proposal is read through [`Self::get_proposal_status`],
+   * so the filter always agrees with that view. Work is bounded by the page
+   * size: at most `limit` consecutive proposal ids after `offset` are
+   * examined, and the matching ids among them are returned in ascending
+   * order. A page can therefore be shorter than `limit` (or empty) while
+   * more matches exist on later pages; keep paging until `offset` reaches
+   * `get_proposal_count`.
+   *
+   * Bounds clamping:
+   * - `limit == 0` returns `ForgeError::InvalidInput`.
+   * - If `offset >= total`, returns an empty `Vec`.
+   */
+  get_proposal_ids_by_status: ({state, offset, limit}: {state: ProposalState, offset: u32, limit: u32}, options?: MethodOptions) => Promise<AssembledTransaction<Result<Array<u64>>>>
+
 }
 export class Client extends ContractClient {
   static async deploy<T = Client>(
@@ -747,6 +766,7 @@ export class Client extends ContractClient {
         "AAAAAAAAACJSZWFkIHRoZSBhY3RpdmUgZ292ZXJuYW5jZSBwb2xpY3kuAAAAAAAVZ2V0X2dvdmVybmFuY2VfcG9saWN5AAAAAAAAAAAAAAEAAAPpAAAH0AAAABBHb3Zlcm5hbmNlUG9saWN5AAAH0AAAAApGb3JnZUVycm9yAAA=",
         "AAAAAAAAAC5SZWFkIGEgc3RvcmVkIHByb3Bvc2FsIGJ5IGlkIChyZWFkLW9ubHkgdmlldykuAAAAAAAMZ2V0X3Byb3Bvc2FsAAAAAQAAAAAAAAALcHJvcG9zYWxfaWQAAAAABgAAAAEAAAPpAAAH0AAAAAhQcm9wb3NhbAAAB9AAAAAKRm9yZ2VFcnJvcgAA",
         "AAAAAAAAAD5SZXR1cm4gdGhlIHRvdGFsIG51bWJlciBvZiBwcm9wb3NhbHMgY3JlYXRlZCAocmVhZC1vbmx5IHZpZXcpLgAAAAAAEmdldF9wcm9wb3NhbF9jb3VudAAAAAAAAAAAAAEAAAAG",
+        "AAAAAAAAAoBSZWFkIHRoZSBpZHMgb2YgcHJvcG9zYWxzIHdob3NlIGN1cnJlbnQgc3RhdHVzIG1hdGNoZXMgYHN0YXRlYAoocmVhZC1vbmx5IHZpZXcpLgoKVGhlIHN0YXR1cyBvZiBlYWNoIHByb3Bvc2FsIGlzIHJlYWQgdGhyb3VnaCBbYFNlbGY6OmdldF9wcm9wb3NhbF9zdGF0dXNgXSwKc28gdGhlIGZpbHRlciBhbHdheXMgYWdyZWVzIHdpdGggdGhhdCB2aWV3LiBXb3JrIGlzIGJvdW5kZWQgYnkgdGhlIHBhZ2UKc2l6ZTogYXQgbW9zdCBgbGltaXRgIGNvbnNlY3V0aXZlIHByb3Bvc2FsIGlkcyBhZnRlciBgb2Zmc2V0YCBhcmUKZXhhbWluZWQsIGFuZCB0aGUgbWF0Y2hpbmcgaWRzIGFtb25nIHRoZW0gYXJlIHJldHVybmVkIGluIGFzY2VuZGluZwpvcmRlci4gQSBwYWdlIGNhbiB0aGVyZWZvcmUgYmUgc2hvcnRlciB0aGFuIGBsaW1pdGAgKG9yIGVtcHR5KSB3aGlsZQptb3JlIG1hdGNoZXMgZXhpc3Qgb24gbGF0ZXIgcGFnZXM7IGtlZXAgcGFnaW5nIHVudGlsIGBvZmZzZXRgIHJlYWNoZXMKYGdldF9wcm9wb3NhbF9jb3VudGAuCgpCb3VuZHMgY2xhbXBpbmc6Ci0gYGxpbWl0ID09IDBgIHJldHVybnMgYEZvcmdlRXJyb3I6OkludmFsaWRJbnB1dGAuCi0gSWYgYG9mZnNldCA+PSB0b3RhbGAsIHJldHVybnMgYW4gZW1wdHkgYFZlY2AuAAAAGmdldF9wcm9wb3NhbF9pZHNfYnlfc3RhdHVzAAAAAAADAAAAAAAAAAVzdGF0ZQAAAAAAB9AAAAANUHJvcG9zYWxTdGF0ZQAAAAAAAAAAAAAGb2Zmc2V0AAAAAAAEAAAAAAAAAAVsaW1pdAAAAAAAAAQAAAABAAAD6QAAA+oAAAAGAAAH0AAAAApGb3JnZUVycm9yAAA=",
         "AAAAAAAAADZSZWFkIHRoZSBzbmFwc2hvdHRlZCBnb3Zlcm5hbmNlIHBvbGljeSBmb3IgYSBwcm9wb3NhbC4AAAAAABNnZXRfcHJvcG9zYWxfcG9saWN5AAAAAAEAAAAAAAAAC3Byb3Bvc2FsX2lkAAAAAAYAAAABAAAD6QAAB9AAAAAQR292ZXJuYW5jZVBvbGljeQAAB9AAAAAKRm9yZ2VFcnJvcgAA",
         "AAAAAAAAAL9SZWFkIHRoZSBwcm9wb3NhbC1sZXZlbCBzbmFwc2hvdCBtZXRhZGF0YSAoc25hcHNob3QgbGVkZ2VyIHNlcXVlbmNlIGFuZAp0aW1lc3RhbXAgcmVjb3JkZWQgd2hlbiBgcHJvcG9zYWxfaWRgIHdhcyBjcmVhdGVkKS4KCiMgRXJyb3JzCgoqIFtgRm9yZ2VFcnJvcjo6Tm90Rm91bmRgXSDigJQgbm8gcHJvcG9zYWwgd2l0aCB0aGlzIGlkLgAAAAAVZ2V0X3Byb3Bvc2FsX3NuYXBzaG90AAAAAAAAAQAAAAAAAAALcHJvcG9zYWxfaWQAAAAABgAAAAEAAAPpAAAH0AAAABBQcm9wb3NhbFNuYXBzaG90AAAH0AAAAApGb3JnZUVycm9yAAA=",
         "AAAAAAAAAXtSZWFkIGEgcmVhZC1vbmx5IHByb3Bvc2FsIHN0YXR1cyBzdW1tYXJ5IChyZWFkLW9ubHkgdmlldykuCgpQdXJlIHZpZXc6IG5ldmVyIHdyaXRlcyBzdG9yYWdlLCBleHRlbmRzIFRUTHMsIG9yIGVtaXRzIGV2ZW50cy4gQW4KdW5rbm93biBwcm9wb3NhbCB5aWVsZHMgW2BGb3JnZUVycm9yOjpOb3RGb3VuZGBdLiBBIGBTdWNjZWVkZWRgCnByb3Bvc2FsIGlzIGV4ZWN1dGFibGUgb25jZSB2b3RpbmcgaGFzIGNsb3NlZCBhbmQgYWxsIGRlcGVuZGVuY2llcwphcmUgc2F0aXNmaWVkOyBpdCBzdGF5cyByZXRyeWFibGUgd2hpbGUgaXRzIGJvbmQgaXMgc3RpbGwgaW4gY3VzdG9keQphbmQgbm8gZGVwZW5kZW5jeSBoYXMgcGVybWFuZW50bHkgYmxvY2tlZCBleGVjdXRpb24uAAAAABNnZXRfcHJvcG9zYWxfc3RhdHVzAAAAAAEAAAAAAAAAC3Byb3Bvc2FsX2lkAAAAAAYAAAABAAAD6QAAB9AAAAAOUHJvcG9zYWxTdGF0dXMAAAAAB9AAAAAKRm9yZ2VFcnJvcgAA",
@@ -813,6 +833,7 @@ export class Client extends ContractClient {
         set_governance_policy: this.txFromJSON<Result<void>>,
         set_governance_address: this.txFromJSON<Result<void>>,
         get_vote_revision_count: this.txFromJSON<Result<u32>>,
-        get_active_proposal_count: this.txFromJSON<u32>
+        get_active_proposal_count: this.txFromJSON<u32>,
+        get_proposal_ids_by_status: this.txFromJSON<Result<Array<u64>>>
   }
 }

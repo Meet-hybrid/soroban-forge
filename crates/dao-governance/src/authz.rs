@@ -839,3 +839,110 @@ fn cancel_proposal_accepts_proposer_and_rejects_non_proposer() {
         .expect("outer ok")
         .expect("cancel ok");
 }
+
+#[test]
+fn set_governance_policy_blank_envelope_aborts_and_preserves_policy() {
+    let (env, _token, _tc, _contract_id, client, accounts, _target_id) = setup!();
+    client.set_governance_address(&accounts.deployer);
+    client.set_governance_policy(&5_000, &50, &DURATION);
+
+    let before = client.get_governance_policy();
+    env.set_auths(&[]);
+    let res = client.try_set_governance_policy(&6_000, &100, &(DURATION * 2));
+    assert!(matches!(res, Err(Err(_))));
+    assert_eq!(client.get_governance_policy(), before);
+}
+
+#[test]
+fn set_governance_policy_rejects_mismatched_args() {
+    let (env, _token, _tc, contract_id, client, accounts, _target_id) = setup!();
+    let governance = &accounts.deployer;
+    client.set_governance_address(governance);
+    let before = client.get_governance_policy();
+
+    // Armed for different quorum_bps than actually invoked.
+    env.mock_auths(&[MockAuth {
+        address: governance,
+        invoke: &MockAuthInvoke {
+            contract: &contract_id,
+            fn_name: "set_governance_policy",
+            args: (5_000u32, 100i128, DURATION).into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
+    let res = client.try_set_governance_policy(&6_000, &100, &DURATION);
+    assert!(matches!(res, Err(Err(_))));
+    assert_eq!(client.get_governance_policy(), before);
+}
+
+#[test]
+fn set_governance_address_blank_envelope_aborts_and_preserves_governance() {
+    let (env, _token, _tc, _contract_id, client, accounts, _target_id) = setup!();
+    client.set_governance_address(&accounts.deployer);
+
+    env.set_auths(&[]);
+    let res = client.try_set_governance_address(&accounts.user1);
+    assert!(matches!(res, Err(Err(_))));
+
+    // Original governance address still controls policy updates.
+    env.set_auths(&[]);
+    let res_policy = client.try_set_governance_policy(&6_000, &100, &DURATION);
+    assert!(matches!(res_policy, Err(Err(_))));
+}
+
+#[test]
+fn set_governance_address_rejects_unauthorized_caller() {
+    let (env, _token, _tc, contract_id, client, accounts, _target_id) = setup!();
+    client.set_governance_address(&accounts.deployer);
+
+    env.mock_auths(&[MockAuth {
+        address: &accounts.user2,
+        invoke: &MockAuthInvoke {
+            contract: &contract_id,
+            fn_name: "set_governance_address",
+            args: (&accounts.user2,).into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
+    let res = client.try_set_governance_address(&accounts.user2);
+    assert!(matches!(res, Err(Err(_))));
+}
+
+#[test]
+fn governance_config_auth_trees_require_current_governance() {
+    let (env, _token, _tc, contract_id, client, accounts, _target_id) = setup!();
+    let governance = &accounts.deployer;
+    client.set_governance_address(governance);
+
+    client.set_governance_policy(&6_000, &100, &DURATION);
+    let policy_auths = env.auths();
+    assert_eq!(policy_auths.len(), 1);
+    assert_eq!(policy_auths[0].0, *governance);
+    assert!(policy_auths[0].1.sub_invocations.is_empty());
+    match &policy_auths[0].1.function {
+        soroban_sdk::testutils::AuthorizedFunction::Contract((addr, fn_name, _)) => {
+            assert_eq!(addr, &contract_id);
+            assert_eq!(
+                fn_name,
+                &soroban_sdk::Symbol::new(&env, "set_governance_policy")
+            );
+        }
+        other => panic!("unexpected authorized function: {other:?}"),
+    }
+
+    client.set_governance_address(&accounts.user1);
+    let addr_auths = env.auths();
+    assert_eq!(addr_auths.len(), 1);
+    assert_eq!(addr_auths[0].0, *governance);
+    assert!(addr_auths[0].1.sub_invocations.is_empty());
+    match &addr_auths[0].1.function {
+        soroban_sdk::testutils::AuthorizedFunction::Contract((addr, fn_name, _)) => {
+            assert_eq!(addr, &contract_id);
+            assert_eq!(
+                fn_name,
+                &soroban_sdk::Symbol::new(&env, "set_governance_address")
+            );
+        }
+        other => panic!("unexpected authorized function: {other:?}"),
+    }
+}
