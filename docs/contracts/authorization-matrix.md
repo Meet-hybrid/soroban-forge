@@ -79,6 +79,8 @@ creation so they can act later.
 | `extend_deadline` | buyer | `NotFound`; `InvalidInput` (not `Funded` or new timeout not greater); `ArithmeticOverflow` | none |
 | `extend_basket_deadline` | buyer | `NotFound`; `InvalidInput` (not `Funded` or new timeout not greater); `ArithmeticOverflow` | none |
 | `touch_ttl` | none (keeper) | `NotFound` (no escrow record) | none; extends the persistent entry TTL only |
+| `create_milestone_escrow_v2` | buyer | `InvalidInput` (zero timeout, no milestones, more than `MAX_MILESTONES`, a non-positive milestone amount, or `deadlines` length differing from `amounts`); `ArithmeticOverflow` (milestone total or id counter) | none at creation; the total is funded separately |
+| `execute_milestone` | none (permissionless after the milestone deadline) | `NotFound` (no milestone escrow); `InvalidInput` (not `Funded`, not the next unpaid milestone, or no deadline set); `DeadlineReached` (milestone deadline has not passed yet); `TokenTransferFailed` | contract → seller, exactly that milestone's amount; the last execution completes the escrow |
 
 ### Read-only queries
 
