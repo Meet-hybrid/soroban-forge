@@ -28,6 +28,7 @@ fn get_collection_config(collection) -> Result<CollectionConfig, ForgeError>
 fn get_royalty(collection) -> Result<Royalty, ForgeError>
 fn get_royalty_splits(collection) -> Result<Vec<RoyaltyShare>, ForgeError>
 fn get_settlement_summary(collection) -> Result<SettlementSummary, ForgeError>
+fn get_settlement_summary_for_token(collection, token) -> Result<TokenSettlementSummary, ForgeError>
 fn get_recipient_earnings(recipient, token) -> i128
 fn get_configured_collections(cursor, limit) -> Result<CollectionPage, ForgeError>
 fn quote_sale(collection, amount) -> Result<SaleQuote, ForgeError>
@@ -76,6 +77,14 @@ ordering:
    `payer` to the configured `recipient` — the recipient is paid last.
 4. Only after both transfers succeed, commit the collection's cumulative
    settlement totals and return the `Settlement`.
+
+`get_settlement_summary` keeps reporting the collection-wide aggregate across
+all tokens. `get_settlement_summary_for_token(collection, token)` reports the
+same totals for one token: number of sales, gross volume, and royalties paid.
+Both `distribute` and the `settle_sale`/`settle_sales` batch path update the
+per-token record, so its totals equal the sum of the settlement entries made
+in that token, including every sale in a batch. It is a read-only view and
+returns `NotFound` until the first successful settlement in that token.
 
 A `Disabled` or zero-bps configuration skips the recipient transfer and
 settles the full amount to the seller. Token failures (insufficient balance,
@@ -238,7 +247,8 @@ supersedes any in-flight rotation.
 full settlement context `(collection, token, payer, seller, amount)` — the
 same parameter order as `settle_sale` — and pays the royalty share instead
 of computing it. `settle_sale`, `settle_sales`, and
-`get_settlement_summary` are additive; the generated
+`get_settlement_summary`, `get_settlement_summary_for_token`, and
+per-token settlement records are additive; the generated
 `SorobanForgeMarketplaceRoyaltiesClient` gains all entrypoints automatically,
 and `Settlement`/`SettlementSummary` are shared by both settlement
 entrypoints.
@@ -301,6 +311,14 @@ ordering:
    `payer` to the configured `recipient` — the recipient is paid last.
 4. Only after both transfers succeed, commit the collection's cumulative
    settlement totals and return the `Settlement`.
+
+`get_settlement_summary` keeps reporting the collection-wide aggregate across
+all tokens. `get_settlement_summary_for_token(collection, token)` reports the
+same totals for one token: number of sales, gross volume, and royalties paid.
+Both `distribute` and the `settle_sale`/`settle_sales` batch path update the
+per-token record, so its totals equal the sum of the settlement entries made
+in that token, including every sale in a batch. It is a read-only view and
+returns `NotFound` until the first successful settlement in that token.
 
 A `Disabled` or zero-bps configuration skips the recipient transfer and
 settles the full amount to the seller. Token failures (insufficient balance,
@@ -395,14 +413,15 @@ they were before the call (no sale is half-settled).
 full settlement context `(collection, token, payer, seller, amount)` — the
 same parameter order as `settle_sale` — and pays the royalty share instead
 of computing it. `settle_sale`, `settle_sales`, and
-`get_settlement_summary` are additive; the generated
+`get_settlement_summary`, `get_settlement_summary_for_token`, and
+per-token settlement records are additive; the generated
 `SorobanForgeMarketplaceRoyaltiesClient` gains all three automatically, and
 `Settlement`/`SettlementSummary` are shared by both settlement
 entrypoints.
 
 ## Storage & TTL Maintenance
 
-Persistent storage: `Royalty` configuration records (`DataKey::Royalty(Address)`), multi-recipient splits (`DataKey::Splits(Address)`), collection max-rate caps (`DataKey::MaxCap(Address)`), price-bracket royalty tiers (`DataKey::Tiers(Address)`), `SettlementSummary` records (`DataKey::Summary(Address)`), and per-recipient lifetime earnings (`DataKey::Earnings(recipient, token)`).
+Persistent storage: `Royalty` configuration records (`DataKey::Royalty(Address)`), multi-recipient splits (`DataKey::Splits(Address)`), collection max-rate caps (`DataKey::MaxCap(Address)`), price-bracket royalty tiers (`DataKey::Tiers(Address)`), `SettlementSummary` records (`DataKey::Summary(Address)`), per-token settlement records (`DataKey::SummaryByToken(collection, token)`), and per-recipient lifetime earnings (`DataKey::Earnings(recipient, token)`).
 
 `get_collection_config(collection)` returns the full configuration snapshot
 (`royalty`, `splits`, `tiers`, `max_royalty_cap`, and `pending_rotations`) in

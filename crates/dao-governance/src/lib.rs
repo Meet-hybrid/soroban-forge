@@ -377,6 +377,22 @@ pub trait SorobanForgeDaoGovernance {
         proposal_id: u64,
     ) -> Result<ProposalSnapshot, soroban_forge_shared_utils::ForgeError>;
 
+    /// Set or clear the optional guardian address. Requires governance authorization.
+    fn set_guardian(
+        env: Env,
+        guardian: Option<Address>,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// Return the currently configured guardian address, if any.
+    fn get_guardian(env: Env) -> Option<Address>;
+
+    /// Veto a succeeded, unexecuted proposal. Requires guardian authorization and
+    /// forfeits any posted bond to the configured treasury.
+    fn veto_proposal(
+        env: Env,
+        proposal_id: u64,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
     /// Read the vote-power snapshot for `voter` on `proposal_id`, including
     /// the snapshot ledger sequence, timestamp, and recorded voter weight.
     ///
@@ -581,6 +597,8 @@ pub enum ProposalState {
     Queued,
     /// Withdrawn by the proposer before execution; terminal and immutable.
     Cancelled,
+    /// Vetoed by the guardian after succeeding and before execution; terminal.
+    Vetoed,
 }
 
 /// Lifecycle state of the bond posted for a proposal.
@@ -754,6 +772,8 @@ enum DataKey {
     ProposalSnapshot(u64),
     /// Ledger sequence and timestamp recorded when `voter` cast a vote on `proposal_id`.
     VoteSnapshot(u64, Address),
+    /// Optional guardian address authorized to veto succeeded, unexecuted proposals.
+    Guardian,
 }
 
 /// Maximum number of concurrent active proposals a single proposer may have by default.
@@ -975,7 +995,10 @@ impl DaoGovernance {
             let dependency = Self::get_proposal_impl(env, id)?;
             if matches!(
                 dependency.state,
-                ProposalState::Executed | ProposalState::Defeated | ProposalState::Cancelled
+                ProposalState::Executed
+                    | ProposalState::Defeated
+                    | ProposalState::Cancelled
+                    | ProposalState::Vetoed
             ) {
                 return Err(ForgeError::InvalidInput);
             }
@@ -1002,7 +1025,7 @@ impl DaoGovernance {
         for id in proposal.requires.iter() {
             match Self::get_proposal_impl(env, id)?.state {
                 ProposalState::Executed => {}
-                ProposalState::Cancelled | ProposalState::Defeated => {
+                ProposalState::Cancelled | ProposalState::Defeated | ProposalState::Vetoed => {
                     return Err(ForgeError::ContractInvocationFailed)
                 }
                 _ => return Err(ForgeError::DeadlineReached),
@@ -1379,7 +1402,8 @@ impl DaoGovernance {
             ProposalState::Defeated
             | ProposalState::Executed
             | ProposalState::Cancelled
-            | ProposalState::Queued => Err(ForgeError::InvalidInput),
+            | ProposalState::Queued
+            | ProposalState::Vetoed => Err(ForgeError::InvalidInput),
         }
     }
 
@@ -2106,6 +2130,86 @@ impl DaoGovernance {
         Ok(())
     }
 
+    /// Set or clear the optional guardian address. Requires governance authorization.
+    pub fn set_guardian(env: Env, guardian: Option<Address>) -> Result<(), ForgeError> {
+        let governance: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Governance)
+            .unwrap_or_else(|| env.current_contract_address());
+        governance.require_auth();
+
+        let storage = env.storage().instance();
+        match &guardian {
+            Some(addr) => storage.set(&DataKey::Guardian, addr),
+            None => storage.remove(&DataKey::Guardian),
+        }
+        events::guardian_updated(&env, guardian.as_ref());
+        Ok(())
+    }
+
+    /// Return the currently configured guardian address, if any.
+    pub fn get_guardian(env: Env) -> Option<Address> {
+        env.storage().instance().get(&DataKey::Guardian)
+    }
+
+    /// Veto a succeeded, unexecuted proposal. Requires guardian authorization and
+    /// forfeits any posted bond to the configured treasury.
+    pub fn veto_proposal(env: Env, proposal_id: u64) -> Result<(), ForgeError> {
+        let guardian: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Guardian)
+            .ok_or(ForgeError::Unauthorized)?;
+        guardian.require_auth();
+
+        let key = DataKey::Proposal(proposal_id);
+        let mut proposal = Self::get_proposal_impl(&env, proposal_id)?;
+        if proposal.state != ProposalState::Succeeded {
+            return Err(ForgeError::InvalidInput);
+        }
+
+        let mut bond_forfeited = false;
+        let mut bond_token: Option<Address> = None;
+        let mut bond_treasury: Option<Address> = None;
+        let mut next_bond_held: Option<i128> = None;
+
+        if proposal.bond_state == BondState::Posted && proposal.bond_amount > 0 {
+            let bond = Self::bond_config_impl(&env)?;
+            let next_held = Self::bond_held(&env)
+                .checked_sub(proposal.bond_amount)
+                .ok_or(ForgeError::ArithmeticOverflow)?;
+            transfer_from_contract(&env, &bond.token, &bond.treasury, proposal.bond_amount)?;
+            bond_forfeited = true;
+            bond_token = Some(bond.token);
+            bond_treasury = Some(bond.treasury);
+            next_bond_held = Some(next_held);
+        }
+
+        proposal.state = ProposalState::Vetoed;
+        if bond_forfeited {
+            proposal.bond_state = BondState::Forfeited;
+        }
+        env.storage().persistent().set(&key, &proposal);
+        bump_entry(&env, &key);
+        if let Some(next_held) = next_bond_held {
+            env.storage().instance().set(&DataKey::BondHeld, &next_held);
+        }
+
+        events::proposal_vetoed(&env, proposal_id, &guardian);
+        if let (true, Some(token), Some(treasury)) = (bond_forfeited, bond_token, bond_treasury) {
+            events::bond_released(
+                &env,
+                proposal_id,
+                &token,
+                proposal.bond_amount,
+                &treasury,
+                true,
+            );
+        }
+        Ok(())
+    }
+
     /// Read the active governance policy.
     pub fn get_governance_policy(env: Env) -> Result<GovernancePolicy, ForgeError> {
         Ok(env
@@ -2342,6 +2446,33 @@ mod events {
             amount,
             to: to.clone(),
             forfeited,
+        }
+        .publish(env);
+    }
+
+    #[contractevent]
+    pub struct GuardianUpdated {
+        pub guardian: Option<Address>,
+    }
+
+    pub fn guardian_updated(env: &Env, guardian: Option<&Address>) {
+        GuardianUpdated {
+            guardian: guardian.cloned(),
+        }
+        .publish(env);
+    }
+
+    #[contractevent]
+    pub struct ProposalVetoed {
+        #[topic]
+        pub proposal_id: u64,
+        pub guardian: Address,
+    }
+
+    pub fn proposal_vetoed(env: &Env, proposal_id: u64, guardian: &Address) {
+        ProposalVetoed {
+            proposal_id,
+            guardian: guardian.clone(),
         }
         .publish(env);
     }
@@ -6165,6 +6296,181 @@ mod tests {
             client.try_get_proposals_batch(&oversized),
             Err(Ok(ForgeError::InvalidInput))
         );
+    }
+    #[test]
+    fn guardian_set_clear_and_veto_succeeded_proposal() {
+        let (env, _token, tc, contract_id, client, accounts, target_id) = fresh_bond!();
+        env.mock_all_auths();
+
+        let guardian = Address::generate(&env);
+        assert_eq!(client.get_guardian(), None);
+
+        client.set_guardian(&Some(guardian.clone()));
+        assert_eq!(client.get_guardian(), Some(guardian.clone()));
+
+        let proposal_id = client.propose(
+            &accounts.user1,
+            &target_id,
+            &soroban_sdk::Bytes::from_slice(&env, b"action"),
+            &DURATION,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+        );
+        client.vote(&proposal_id, &accounts.user1, &true);
+        env.ledger().set_timestamp(START + DURATION + 1);
+        client.execute(&proposal_id); // Active -> Succeeded
+        assert_eq!(
+            client.get_proposal(&proposal_id).state,
+            ProposalState::Succeeded
+        );
+
+        client.veto_proposal(&proposal_id);
+        let veto_events_len = env.events().all().events().len();
+        assert!(veto_events_len >= 2);
+
+        assert_eq!(
+            client.get_proposal(&proposal_id).state,
+            ProposalState::Vetoed
+        );
+        assert_eq!(
+            client.get_proposal(&proposal_id).bond_state,
+            BondState::Forfeited
+        );
+        assert_eq!(tc.balance(&accounts.deployer), BOND);
+        assert_eq!(tc.balance(&contract_id), 0);
+        assert_eq!(bond_held(&env, &contract_id), 0);
+
+        // Vetoed proposal cannot be executed or vetoed again.
+        assert_eq!(
+            client.try_execute(&proposal_id),
+            Err(Ok(ForgeError::InvalidInput))
+        );
+        assert_eq!(
+            client.try_veto_proposal(&proposal_id),
+            Err(Ok(ForgeError::InvalidInput))
+        );
+
+        // Clearing guardian removes guardian role.
+        client.set_guardian(&None);
+        assert_eq!(client.get_guardian(), None);
+        assert_eq!(
+            client.try_veto_proposal(&proposal_id),
+            Err(Ok(ForgeError::Unauthorized))
+        );
+    }
+
+    #[test]
+    fn veto_rejects_non_guardian_and_non_succeeded_states() {
+        let (env, _token, _tc, _contract_id, client, accounts, target_id) = fresh_bond!();
+        env.mock_all_auths();
+
+        let guardian = Address::generate(&env);
+        client.set_guardian(&Some(guardian));
+
+        // Active proposal cannot be vetoed.
+        let active_id = client.propose(
+            &accounts.user1,
+            &target_id,
+            &soroban_sdk::Bytes::from_slice(&env, b"active"),
+            &DURATION,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+        );
+        assert_eq!(
+            client.try_veto_proposal(&active_id),
+            Err(Ok(ForgeError::InvalidInput))
+        );
+
+        // Executed proposal cannot be vetoed.
+        let exec_id = client.propose(
+            &accounts.user2,
+            &target_id,
+            &soroban_sdk::Bytes::from_slice(&env, b"exec"),
+            &DURATION,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+        );
+        client.vote(&exec_id, &accounts.user2, &true);
+        env.ledger().set_timestamp(START + DURATION + 1);
+        client.execute(&exec_id); // Active -> Succeeded
+        client.execute(&exec_id); // Succeeded -> Executed
+        assert_eq!(client.get_proposal(&exec_id).state, ProposalState::Executed);
+        assert_eq!(
+            client.try_veto_proposal(&exec_id),
+            Err(Ok(ForgeError::InvalidInput))
+        );
+
+        // Unauthenticated veto call is rejected when auths are not mocked.
+        let env_strict = Env::default();
+        let id_strict = env_strict.register(DaoGovernance, ());
+        let client_strict = DaoGovernanceClient::new(&env_strict, &id_strict);
+        let token_strict = Address::generate(&env_strict);
+        client_strict.initialize(&token_strict);
+        assert!(client_strict.try_veto_proposal(&1).is_err());
+    }
+
+    #[test]
+    fn veto_emits_events_and_rejects_non_guardian_auth() {
+        use soroban_sdk::testutils::{MockAuth, MockAuthInvoke};
+        use soroban_sdk::IntoVal;
+
+        let (env, _token, tc, contract_id, client, accounts, target_id) = fresh_bond!();
+        let guardian = Address::generate(&env);
+        let impostor = Address::generate(&env);
+
+        env.mock_all_auths();
+        client.set_guardian(&Some(guardian.clone()));
+
+        let proposal_id = client.propose(
+            &accounts.user1,
+            &target_id,
+            &Bytes::from_slice(&env, b"veto-me"),
+            &DURATION,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+        );
+        client.vote(&proposal_id, &accounts.user1, &true);
+        env.ledger().set_timestamp(START + DURATION + 1);
+        client.execute(&proposal_id); // Active -> Succeeded
+
+        // Non-guardian / impostor auth is rejected on veto_proposal.
+        env.mock_auths(&[MockAuth {
+            address: &impostor,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "veto_proposal",
+                args: (proposal_id,).into_val(&env),
+                sub_invokes: &[],
+            },
+        }]);
+        assert!(client.try_veto_proposal(&proposal_id).is_err());
+        assert_eq!(
+            client.get_proposal(&proposal_id).state,
+            ProposalState::Succeeded
+        );
+
+        // Guardian vetoes succeeded proposal with explicit auth and forfeits bond.
+        env.mock_auths(&[MockAuth {
+            address: &guardian,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "veto_proposal",
+                args: (proposal_id,).into_val(&env),
+                sub_invokes: &[],
+            },
+        }]);
+        client.veto_proposal(&proposal_id);
+        assert!(env.events().all().events().len() >= 2);
+
+        assert_eq!(
+            client.get_proposal(&proposal_id).state,
+            ProposalState::Vetoed
+        );
+        assert_eq!(
+            client.get_proposal(&proposal_id).bond_state,
+            BondState::Forfeited
+        );
+        assert_eq!(tc.balance(&accounts.deployer), BOND);
     }
 }
 

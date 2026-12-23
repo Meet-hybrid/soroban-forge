@@ -314,6 +314,15 @@ pub trait SorobanForgeMarketplaceRoyalties {
     /// when the recipient has never been paid in that token.
     fn get_recipient_earnings(env: Env, recipient: Address, token: Address) -> i128;
 
+    /// Read the cumulative settlement totals for `collection` and `token`
+    /// (read-only view); `NotFound` until the first successful settlement in
+    /// that token.
+    fn get_settlement_summary_for_token(
+        env: Env,
+        collection: Address,
+        token: Address,
+    ) -> Result<TokenSettlementSummary, soroban_forge_shared_utils::ForgeError>;
+
     /// Quote the exact split a settlement of `amount` for `collection`
     /// would apply (read-only view).
     ///
@@ -471,6 +480,20 @@ pub struct SettlementSummary {
     pub royalties_paid: i128,
 }
 
+/// Cumulative settlement totals for one collection and settlement token.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TokenSettlementSummary {
+    /// Token whose settlements these totals describe.
+    pub token: Address,
+    /// Number of sales settled so far in `token`.
+    pub sales: u32,
+    /// Sum of every settled sale amount in `token`.
+    pub gross_volume: i128,
+    /// Sum of every royalty share transferred in `token`.
+    pub royalties_paid: i128,
+}
+
 /// The split one sale of a collection would apply at settlement time, as
 /// returned by [`MarketplaceRoyalties::quote_sale`]. For a split config,
 /// `royalty_amount` sums the independently floored share for each recipient.
@@ -590,6 +613,9 @@ enum DataKey {
     CollectionAt(u32),
     /// The index slot a collection occupies; present once it is listed.
     CollectionPosition(Address),
+    /// Cumulative settlement totals for (`Address` collection, `Address` token).
+    /// Appended to preserve the encoded discriminants of existing keys.
+    SummaryByToken(Address, Address),
 }
 
 /// The deployable marketplace royalties contract.
@@ -942,6 +968,8 @@ impl MarketplaceRoyalties {
         let (shares, royalty_share, seller_net) =
             split_recipients_for_amount(&env, amount, &royalty, &recipients, tiers.as_ref())?;
         let summary = next_summary(&env, &collection, 1, amount, royalty_share)?;
+        let token_summary =
+            next_summary_for_token(&env, &collection, &token, 1, amount, royalty_share)?;
         let mut staged_earnings = soroban_sdk::Vec::new(&env);
         stage_recipient_earnings(&env, &token, &recipients, &shares, &mut staged_earnings)?;
 
@@ -958,8 +986,12 @@ impl MarketplaceRoyalties {
         // Only after the transfer succeeded commit settlement state.
         commit_recipient_earnings(&env, &token, &staged_earnings);
         let summary_key = DataKey::Summary(collection.clone());
+        let token_summary_key = DataKey::SummaryByToken(collection.clone(), token.clone());
         let royalty_key = DataKey::Royalty(collection.clone());
         env.storage().persistent().set(&summary_key, &summary);
+        env.storage()
+            .persistent()
+            .set(&token_summary_key, &token_summary);
         bump_entry(&env, &royalty_key);
         let splits_key = DataKey::Splits(collection.clone());
         if env.storage().persistent().has(&splits_key) {
@@ -971,6 +1003,7 @@ impl MarketplaceRoyalties {
             bump_entry(&env, &tiers_key);
         }
         bump_entry(&env, &summary_key);
+        bump_entry(&env, &token_summary_key);
         events::sale_settled(
             &env,
             &collection,
@@ -1026,6 +1059,8 @@ impl MarketplaceRoyalties {
         let (shares, royalty_share, seller_net) =
             split_recipients_for_amount(&env, amount, &royalty, &recipients, tiers.as_ref())?;
         let summary = next_summary(&env, &collection, 1, amount, royalty_share)?;
+        let token_summary =
+            next_summary_for_token(&env, &collection, &token, 1, amount, royalty_share)?;
         let mut staged_earnings = soroban_sdk::Vec::new(&env);
         stage_recipient_earnings(&env, &token, &recipients, &shares, &mut staged_earnings)?;
 
@@ -1045,8 +1080,12 @@ impl MarketplaceRoyalties {
         // Both transfers succeeded; only now commit settlement state.
         commit_recipient_earnings(&env, &token, &staged_earnings);
         let summary_key = DataKey::Summary(collection.clone());
+        let token_summary_key = DataKey::SummaryByToken(collection.clone(), token.clone());
         let royalty_key = DataKey::Royalty(collection.clone());
         env.storage().persistent().set(&summary_key, &summary);
+        env.storage()
+            .persistent()
+            .set(&token_summary_key, &token_summary);
         bump_entry(&env, &royalty_key);
         let splits_key = DataKey::Splits(collection.clone());
         if env.storage().persistent().has(&splits_key) {
@@ -1058,6 +1097,7 @@ impl MarketplaceRoyalties {
             bump_entry(&env, &tiers_key);
         }
         bump_entry(&env, &summary_key);
+        bump_entry(&env, &token_summary_key);
         events::sale_settled(
             &env,
             &collection,
@@ -1118,6 +1158,14 @@ impl MarketplaceRoyalties {
         for shares in per_sale_shares.iter() {
             stage_recipient_earnings(&env, &token, &recipients, &shares, &mut staged_earnings)?;
         }
+        let token_summary = next_summary_for_token(
+            &env,
+            &collection,
+            &token,
+            count,
+            gross_volume,
+            royalties_paid,
+        )?;
 
         // Transfer-before-state (escrow pattern), per sale in sale order:
         // each sale pays its seller first, then the nonzero royalty shares.
@@ -1175,8 +1223,12 @@ impl MarketplaceRoyalties {
         // Every transfer succeeded; only now commit settlement state, once.
         commit_recipient_earnings(&env, &token, &staged_earnings);
         let summary_key = DataKey::Summary(collection.clone());
+        let token_summary_key = DataKey::SummaryByToken(collection.clone(), token.clone());
         let royalty_key = DataKey::Royalty(collection.clone());
         env.storage().persistent().set(&summary_key, &summary);
+        env.storage()
+            .persistent()
+            .set(&token_summary_key, &token_summary);
         bump_entry(&env, &royalty_key);
         let splits_key = DataKey::Splits(collection.clone());
         if env.storage().persistent().has(&splits_key) {
@@ -1188,6 +1240,7 @@ impl MarketplaceRoyalties {
             bump_entry(&env, &tiers_key);
         }
         bump_entry(&env, &summary_key);
+        bump_entry(&env, &token_summary_key);
 
         Ok(settlements)
     }
@@ -1246,6 +1299,20 @@ impl MarketplaceRoyalties {
             .persistent()
             .get(&DataKey::Earnings(recipient, token))
             .unwrap_or(0)
+    }
+
+    /// Read the cumulative settlement totals for `collection` and `token`
+    /// (read-only view). `NotFound` until the collection settles its first
+    /// sale in that token.
+    pub fn get_settlement_summary_for_token(
+        env: Env,
+        collection: Address,
+        token: Address,
+    ) -> Result<TokenSettlementSummary, ForgeError> {
+        env.storage()
+            .persistent()
+            .get(&DataKey::SummaryByToken(collection, token))
+            .ok_or(ForgeError::NotFound)
     }
 
     /// Quote the exact split a settlement of `amount` for `collection`
@@ -1918,6 +1985,44 @@ fn next_summary(
             royalties_paid,
         },
         Some(totals) => SettlementSummary {
+            sales: totals
+                .sales
+                .checked_add(sales)
+                .ok_or(ForgeError::ArithmeticOverflow)?,
+            gross_volume: totals
+                .gross_volume
+                .checked_add(gross_volume)
+                .ok_or(ForgeError::ArithmeticOverflow)?,
+            royalties_paid: totals
+                .royalties_paid
+                .checked_add(royalties_paid)
+                .ok_or(ForgeError::ArithmeticOverflow)?,
+        },
+    };
+    Ok(summary)
+}
+
+fn next_summary_for_token(
+    env: &Env,
+    collection: &Address,
+    token: &Address,
+    sales: u32,
+    gross_volume: i128,
+    royalties_paid: i128,
+) -> Result<TokenSettlementSummary, ForgeError> {
+    let current: Option<TokenSettlementSummary> = env
+        .storage()
+        .persistent()
+        .get(&DataKey::SummaryByToken(collection.clone(), token.clone()));
+    let summary = match current {
+        None => TokenSettlementSummary {
+            token: token.clone(),
+            sales,
+            gross_volume,
+            royalties_paid,
+        },
+        Some(totals) => TokenSettlementSummary {
+            token: totals.token,
             sales: totals
                 .sales
                 .checked_add(sales)
@@ -3744,6 +3849,91 @@ mod tests {
         let (_env, client, accounts) = setup!();
         let err = client
             .try_get_settlement_summary(&accounts.arbiter)
+            .unwrap_err()
+            .unwrap();
+        assert_eq!(err, ForgeError::NotFound);
+    }
+
+    #[test]
+    fn settlement_summaries_are_tracked_per_token() {
+        let (env, token_a, tc_a, _contract_id, client, accounts) = setup_settlement!();
+        let collection = &accounts.arbiter;
+        let payer = &accounts.user1;
+        let seller_a = &accounts.user3;
+        let seller_b = &accounts.validator;
+        let recipient = &accounts.user2;
+
+        let admin_b = Address::generate(&env);
+        let sac_b = env.register_stellar_asset_contract_v2(admin_b);
+        let token_b = sac_b.address();
+        let token_admin_b = StellarAssetClient::new(&env, &token_b);
+        let tc_b = TokenClient::new(&env, &token_b);
+        token_admin_b.mint(payer, &2_000_i128);
+
+        // token A: one single sale (1000, 5% => royalty 50)
+        client.settle_sale(collection, &token_a, payer, seller_a, &1_000_i128);
+
+        // token B: batch of two sales (200 + 300 = 500 gross, royalties 10 + 15)
+        let batch = sales_of(
+            &env,
+            &[(seller_a.clone(), 200_i128), (seller_b.clone(), 300_i128)],
+        );
+        client.settle_sales(collection, &token_b, payer, &batch);
+
+        // another token B sale to confirm accumulation across calls
+        client.settle_sale(collection, &token_b, payer, seller_b, &500_i128);
+
+        let summary_a = client.get_settlement_summary_for_token(collection, &token_a);
+        assert_eq!(summary_a.token, token_a);
+        assert_eq!(summary_a.sales, 1);
+        assert_eq!(summary_a.gross_volume, 1_000);
+        assert_eq!(summary_a.royalties_paid, 50);
+
+        let summary_b = client.get_settlement_summary_for_token(collection, &token_b);
+        assert_eq!(summary_b.token, token_b);
+        assert_eq!(summary_b.sales, 3);
+        assert_eq!(summary_b.gross_volume, 1_000);
+        assert_eq!(summary_b.royalties_paid, 50);
+
+        // Existing summary remains available and unchanged in shape/meaning.
+        let summary = client.get_settlement_summary(collection);
+        assert_eq!(summary.sales, summary_a.sales + summary_b.sales);
+        assert_eq!(
+            summary.gross_volume,
+            summary_a.gross_volume + summary_b.gross_volume
+        );
+        assert_eq!(
+            summary.royalties_paid,
+            summary_a.royalties_paid + summary_b.royalties_paid
+        );
+
+        // Actual token movements stayed isolated per token.
+        assert_eq!(tc_a.balance(payer), 0);
+        assert_eq!(tc_a.balance(seller_a), 950);
+        assert_eq!(tc_a.balance(recipient), 50);
+        assert_eq!(tc_b.balance(payer), 1_000);
+        assert_eq!(tc_b.balance(seller_a), 190);
+        assert_eq!(tc_b.balance(seller_b), 285 + 475);
+        assert_eq!(tc_b.balance(recipient), 50);
+    }
+
+    #[test]
+    fn get_settlement_summary_for_token_missing_is_not_found() {
+        let (env, token, _tc, _contract_id, client, accounts) = setup_settlement!();
+        let collection = &accounts.arbiter;
+        let other_token = env
+            .register_stellar_asset_contract_v2(Address::generate(&env))
+            .address();
+
+        client.settle_sale(
+            collection,
+            &token,
+            &accounts.user1,
+            &accounts.user3,
+            &100_i128,
+        );
+        let err = client
+            .try_get_settlement_summary_for_token(collection, &other_token)
             .unwrap_err()
             .unwrap();
         assert_eq!(err, ForgeError::NotFound);

@@ -195,6 +195,22 @@
       ]
     },
     {
+      "name": "get_settlement_summary_for_token",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "token",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<udt:TokenSettlementSummary,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "preview_settlement",
       "inputs": [
         {
@@ -845,6 +861,28 @@
         {
           "name": "sales",
           "type": "u32"
+        }
+      ]
+    },
+    {
+      "kind": "struct",
+      "name": "TokenSettlementSummary",
+      "fields": [
+        {
+          "name": "gross_volume",
+          "type": "i128"
+        },
+        {
+          "name": "royalties_paid",
+          "type": "i128"
+        },
+        {
+          "name": "sales",
+          "type": "u32"
+        },
+        {
+          "name": "token",
+          "type": "address"
         }
       ]
     }
