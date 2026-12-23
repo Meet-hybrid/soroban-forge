@@ -331,6 +331,11 @@ settlement. One payer signature covers every nested token transfer in a batch.
 | `settle_sale` | collection and payer | `NotFound`; `InvalidInput` (non-positive amount); `ArithmeticOverflow`; `TokenTransferFailed` | payer → seller, then payer → each royalty recipient |
 | `settle_sales` | collection and payer (one authorization covers the batch) | `NotFound`; `InvalidInput` (empty or oversized batch, non-positive amount); `ArithmeticOverflow`; `TokenTransferFailed` | payer → every seller, then payer → each royalty recipient; all-or-nothing |
 | `touch_ttl` | none (keeper) | `NotFound` (no royalty config for the collection) | none; extends persistent entry TTLs only |
+| `set_minimum_sale_amount` | collection | `InvalidInput` (negative minimum) | none; `0` clears the minimum |
+| `set_minimum_sale` | collection | `InvalidInput` (negative minimum) | none; alias of `set_minimum_sale_amount` |
+| `add_exempt_seller` | collection | host authorization failure only; returns no `ForgeError` (adding a listed seller again is not `InvalidInput`) | none |
+| `remove_exempt_seller` | collection | host authorization failure only; returns no `ForgeError` (removing an unlisted seller is not `NotFound`) | none |
+| `set_exempt_sellers` | collection | host authorization failure only; returns no `ForgeError` (an empty list is not `InvalidInput`; it clears the set) | none; replaces the whole set |
 
 ### Read-only queries
 
@@ -342,12 +347,19 @@ settlement. One payer signature covers every nested token transfer in a batch.
 | `get_recipient_earnings` | none | Lifetime royalties paid to the recipient in the given token; zero before any payout |
 | `get_royalty` | none | `NotFound` for an unknown collection; legacy view of a split |
 | `get_royalty_splits` | none | `NotFound` for an unknown collection |
+| `get_configured_collections` | none | `InvalidInput` (`limit` zero or above 20) |
 | `get_royalty_tiers` | none | Configured price-bracket tiers; empty when none are set |
 | `get_pending_rotation` | none | Proposed new recipient, or `None` when no rotation is pending |
 | `get_settlement_summary` | none | `NotFound` until the first successful settlement |
 | `quote_sale` | none | `NotFound`; `InvalidInput` (non-positive amount); `ArithmeticOverflow` |
 | `quote_sales` | none | `NotFound`; `InvalidInput` (empty or oversized batch, non-positive amount); `ArithmeticOverflow` — the same errors as `settle_sales`, without moving tokens or writing storage |
 | `preview_settlement` | none | `NotFound`; `InvalidInput` (non-positive amount) |
+| `get_minimum_sale_amount` | none | Returns `0` when no minimum is configured |
+| `get_minimum_sale` | none | Alias of `get_minimum_sale_amount` |
+| `get_exempt_sellers` | none | Returns an empty list when none are exempt |
+| `is_exempt_seller` | none | Returns `false` for an unknown collection |
+| `get_recipient_collections` | none | `InvalidInput` (zero limit); at most 100 per page, order not guaranteed after removals |
+| `get_collections_for_recipient` | none | Alias of `get_recipient_collections` |
 
 ## Token transfer authority summary
 

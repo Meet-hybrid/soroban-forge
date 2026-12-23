@@ -109,6 +109,19 @@ pub const MAX_ROYALTY_RECIPIENTS: u32 = 5;
 /// realistic tiered royalty schedules.
 pub const MAX_ROYALTY_TIERS: u32 = 16;
 
+/// Maximum number of collections one `get_configured_collections` page returns.
+pub const MAX_COLLECTION_PAGE_SIZE: u32 = 20;
+
+/// One page of the collections that have royalties configured.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CollectionPage {
+    /// Collections in the order they were first configured.
+    pub collections: soroban_sdk::Vec<Address>,
+    /// Cursor for the next page, or `None` when this is the last one.
+    pub next_cursor: Option<u32>,
+}
+
 /// One recipient and its basis-point rate in a collection split.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -335,6 +348,24 @@ pub trait SorobanForgeMarketplaceRoyalties {
         env: Env,
         collection: Address,
     ) -> Result<soroban_sdk::Vec<RoyaltyShare>, soroban_forge_shared_utils::ForgeError>;
+
+    /// List the collections that have royalties configured, in the order they
+    /// were first configured (read-only view).
+    ///
+    /// Start with `cursor` 0, then pass each page's `next_cursor` until it is
+    /// `None`. A cursor at or past the end returns an empty page. Collections
+    /// configured before the index existed appear once they are configured
+    /// again.
+    ///
+    /// # Errors
+    ///
+    /// * [`ForgeError::InvalidInput`] — `limit` is zero or above
+    ///   [`MAX_COLLECTION_PAGE_SIZE`].
+    fn get_configured_collections(
+        env: Env,
+        cursor: u32,
+        limit: u32,
+    ) -> Result<CollectionPage, soroban_forge_shared_utils::ForgeError>;
 
     /// Read the cumulative settlement totals for `collection` (read-only
     /// view); `NotFound` until the first successful settlement.
@@ -620,8 +651,19 @@ enum DataKey {
     /// Lifetime royalty earnings for `(recipient, token)` (persistent
     /// storage), appended to preserve the existing encoded discriminants.
     Earnings(Address, Address),
-    /// Collections whose configured split includes `Address` recipient.
-    RecipientCollections(Address),
+    /// Number of collections in the index.
+    CollectionCount,
+    /// The collection listed at a zero-based index slot.
+    CollectionAt(u32),
+    /// The index slot a collection occupies; present once it is listed.
+    CollectionPosition(Address),
+    /// Number of collections paying `Address` recipient.
+    RecipientCollectionCount(Address),
+    /// The collection at a zero-based slot of a recipient's index. One entry
+    /// per slot, so no single entry grows with the number of collections.
+    RecipientCollectionAt(Address, u32),
+    /// The slot `(recipient, collection)` occupies; present while indexed.
+    RecipientCollectionSlot(Address, Address),
     /// Minimum accepted sale amount for `Address` collection.
     MinimumSaleAmount(Address),
     /// Sellers exempt from royalties for `Address` collection.
@@ -687,6 +729,8 @@ impl MarketplaceRoyalties {
         // Also clear for the new recipient in case it had a pending rotation.
         clear_pending_rotations_for_collection(&env, &royalty.collection, &new_splits);
 
+        registry::register(&env, &royalty.collection)?;
+
         events::royalty_configured(&env, &royalty);
         Ok(())
     }
@@ -739,6 +783,8 @@ impl MarketplaceRoyalties {
         }
         // Also clear for all recipients in the new split.
         clear_pending_rotations_for_collection(&env, &royalty.collection, &recipients);
+
+        registry::register(&env, &royalty.collection)?;
 
         events::royalty_configured(&env, &royalty);
         events::royalty_splits_configured(&env, &royalty.collection, &recipients, total);
@@ -1030,18 +1076,16 @@ impl MarketplaceRoyalties {
             return Err(ForgeError::InvalidInput);
         }
         let limit = core::cmp::min(limit, 100);
-        let collections: soroban_sdk::Vec<Address> = env
+        let total: u32 = env
             .storage()
             .persistent()
-            .get(&DataKey::RecipientCollections(recipient))
-            .unwrap_or_else(|| soroban_sdk::Vec::new(&env));
+            .get(&DataKey::RecipientCollectionCount(recipient.clone()))
+            .unwrap_or(0);
         let mut page = soroban_sdk::Vec::new(&env);
-        let end = offset.saturating_add(limit).min(collections.len());
-        if offset >= collections.len() {
-            return Ok(page);
-        }
-        for index in offset..end {
-            if let Some(collection) = collections.get(index) {
+        let end = offset.saturating_add(limit).min(total);
+        for slot in offset..end {
+            let key = DataKey::RecipientCollectionAt(recipient.clone(), slot);
+            if let Some(collection) = env.storage().persistent().get(&key) {
                 page.push_back(collection);
             }
         }
@@ -1423,6 +1467,16 @@ impl MarketplaceRoyalties {
         royalty_splits(&env, &royalty)
     }
 
+    /// List configured collections, `limit` at a time, starting at `cursor`.
+    /// Performs no authorization, storage writes, or TTL bumps.
+    pub fn get_configured_collections(
+        env: Env,
+        cursor: u32,
+        limit: u32,
+    ) -> Result<CollectionPage, ForgeError> {
+        registry::page(&env, cursor, limit)
+    }
+
     /// Read the cumulative settlement totals for `collection` (read-only
     /// view). `NotFound` until the collection settles its first sale.
     pub fn get_settlement_summary(
@@ -1566,6 +1620,7 @@ impl MarketplaceRoyalties {
             return Err(ForgeError::NotFound);
         }
         bump_entry(&env, &royalty_key);
+        registry::bump(&env, &collection);
         let splits_key = DataKey::Splits(collection.clone());
         if env.storage().persistent().has(&splits_key) {
             bump_entry(&env, &splits_key);
@@ -1784,38 +1839,61 @@ fn sync_recipient_collections(
         }
     }
     for share in new_splits.iter() {
-        let mut collections: soroban_sdk::Vec<Address> = env
-            .storage()
-            .persistent()
-            .get(&DataKey::RecipientCollections(share.recipient.clone()))
-            .unwrap_or_else(|| soroban_sdk::Vec::new(env));
-        if !collections.iter().any(|current| current == *collection) {
-            collections.push_back(collection.clone());
-            let key = DataKey::RecipientCollections(share.recipient.clone());
-            env.storage().persistent().set(&key, &collections);
-            bump_entry(env, &key);
-        }
+        add_recipient_collection(env, &share.recipient, collection);
     }
 }
 
+/// Append `collection` to the recipient's index; a listed one is left alone.
+fn add_recipient_collection(env: &Env, recipient: &Address, collection: &Address) {
+    let store = env.storage().persistent();
+    let slot_key = DataKey::RecipientCollectionSlot(recipient.clone(), collection.clone());
+    if store.has(&slot_key) {
+        return;
+    }
+    let count_key = DataKey::RecipientCollectionCount(recipient.clone());
+    let slot: u32 = store.get(&count_key).unwrap_or(0);
+    let at_key = DataKey::RecipientCollectionAt(recipient.clone(), slot);
+    store.set(&at_key, collection);
+    store.set(&slot_key, &slot);
+    store.set(&count_key, &(slot + 1));
+    for key in [&at_key, &slot_key, &count_key] {
+        bump_entry(env, key);
+    }
+}
+
+/// Remove `collection` from the recipient's index in constant time by moving
+/// the last collection into the freed slot.
 fn remove_recipient_collection(env: &Env, recipient: &Address, collection: &Address) {
-    let key = DataKey::RecipientCollections(recipient.clone());
-    let collections: soroban_sdk::Vec<Address> = env
-        .storage()
-        .persistent()
-        .get(&key)
-        .unwrap_or_else(|| soroban_sdk::Vec::new(env));
-    let mut remaining = soroban_sdk::Vec::new(env);
-    for current in collections.iter() {
-        if current != *collection {
-            remaining.push_back(current);
+    let store = env.storage().persistent();
+    let slot_key = DataKey::RecipientCollectionSlot(recipient.clone(), collection.clone());
+    let count_key = DataKey::RecipientCollectionCount(recipient.clone());
+    let Some(slot) = store.get::<_, u32>(&slot_key) else {
+        return;
+    };
+    let Some(last) = store
+        .get::<_, u32>(&count_key)
+        .and_then(|count| count.checked_sub(1))
+    else {
+        return;
+    };
+    let last_key = DataKey::RecipientCollectionAt(recipient.clone(), last);
+    if slot != last {
+        if let Some(moved) = store.get::<_, Address>(&last_key) {
+            let at_key = DataKey::RecipientCollectionAt(recipient.clone(), slot);
+            let moved_key = DataKey::RecipientCollectionSlot(recipient.clone(), moved.clone());
+            store.set(&at_key, &moved);
+            store.set(&moved_key, &slot);
+            bump_entry(env, &at_key);
+            bump_entry(env, &moved_key);
         }
     }
-    if remaining.is_empty() {
-        env.storage().persistent().remove(&key);
+    store.remove(&last_key);
+    store.remove(&slot_key);
+    if last == 0 {
+        store.remove(&count_key);
     } else {
-        env.storage().persistent().set(&key, &remaining);
-        bump_entry(env, &key);
+        store.set(&count_key, &last);
+        bump_entry(env, &count_key);
     }
 }
 
@@ -1917,6 +1995,8 @@ fn plan_batch(
         summary,
     })
 }
+
+mod registry;
 
 fn quote_inputs(
     env: &Env,
@@ -2535,6 +2615,9 @@ mod rotation_props;
 
 #[cfg(test)]
 mod split_validation;
+
+#[cfg(test)]
+mod registry_tests;
 
 #[cfg(test)]
 mod tests {
@@ -5083,6 +5166,37 @@ mod tests {
                 .unwrap_err()
                 .unwrap(),
             ForgeError::InvalidInput
+        );
+    }
+
+    #[test]
+    fn recipient_collections_page_and_stay_dense_after_removals() {
+        let (env, client, accounts) = setup!();
+        let recipient = &accounts.user3;
+        let collections: std::vec::Vec<Address> = (0..5).map(|_| Address::generate(&env)).collect();
+        for collection in &collections {
+            client.set_royalty(collection, recipient, &500);
+            // Setting the same recipient again must not list it twice.
+            client.set_royalty(collection, recipient, &600);
+        }
+        let first = client.get_recipient_collections(recipient, &0, &2);
+        let second = client.get_recipient_collections(recipient, &2, &2);
+        let third = client.get_recipient_collections(recipient, &4, &2);
+        assert_eq!((first.len(), second.len(), third.len()), (2, 2, 1));
+
+        // Remove a middle entry, then the last slot, then everything else.
+        let mut expected = collections.clone();
+        for index in [1, 3, 0, 0, 0] {
+            let removed = expected.remove(index);
+            client.set_royalty(&removed, &accounts.validator, &500);
+            let listed = client.get_recipient_collections(recipient, &0, &10);
+            assert_eq!(listed.len() as usize, expected.len());
+            assert!(expected.iter().all(|c| listed.contains(c)));
+        }
+        client.set_royalty(&collections[0], recipient, &500);
+        assert_eq!(
+            client.get_recipient_collections(recipient, &0, &10),
+            soroban_sdk::vec![&env, collections[0].clone()]
         );
     }
 
