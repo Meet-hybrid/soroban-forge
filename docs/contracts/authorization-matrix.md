@@ -138,6 +138,8 @@ funder sign and pulls the schedule's total into custody before recording it.
 | `pending_beneficiary` | none | Proposed beneficiary, if any; `NotFound` for an unknown id |
 | `preview_claimable` | none | Claimable amount, evaluation timestamp and next unlock boundary at the current ledger time; `NotFound` for an unknown id |
 | `preview_tranche` | none | Alias of `preview_claimable` |
+| `claimable_tranche` | none | Claimable amount of one tranche of a cliffed-tranche schedule; `NotFound` for any other id; `TrancheIndexOutOfRange` |
+| `get_tranche_vesting_schedule` | none | `NotFound` for an unknown id or an id of another schedule kind |
 
 ## Multi-Sig Wallet
 
