@@ -20,6 +20,7 @@ test("marketplace: ForgeError 1 through 18 map to names and messages", () => ass
 test("marketplace: main read methods decode fixture ScVals", async () => {
   const fixture = {
     gross: 250n,
+    minimum_sale_amount: 0n,
     royalty_amount: 25n,
     royalty_bps: 1000n,
     seller_net: 225n,

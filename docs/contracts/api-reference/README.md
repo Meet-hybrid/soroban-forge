@@ -10,8 +10,8 @@ Regenerate with `node scripts/generate-contract-api-reference.mjs`; CI runs the 
 | Escrow | `soroban-forge-escrow` | 43 | [escrow.md](./escrow.md) |
 | Vesting | `soroban-forge-vesting` | 28 | [vesting.md](./vesting.md) |
 | Multi-Sig Wallet | `soroban-forge-multi-sig-wallet` | 48 | [multisig.md](./multisig.md) |
-| DAO Governance | `soroban-forge-dao-governance` | 33 | [dao.md](./dao.md) |
+| DAO Governance | `soroban-forge-dao-governance` | 36 | [dao.md](./dao.md) |
 | Subscription Payments | `soroban-forge-subscription-payments` | 39 | [subscription.md](./subscription.md) |
 | Marketplace Royalties | `soroban-forge-marketplace-royalties` | 37 | [marketplace.md](./marketplace.md) |
 
-Total: 228 entrypoints across 6 contracts.
+Total: 231 entrypoints across 6 contracts.
