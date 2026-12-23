@@ -26,6 +26,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a restart, and rolls back and replays ledgers when a stored ledger hash changes.
   It exposes metrics (with a Prometheus renderer) and alert hooks. Docs:
   `indexer/docs/ingestion.md` (#1004).
+- **DAO voter proposal history.** `proposals_for_voter` returns bounded,
+  oldest-first pages of first votes recorded by the per-voter index (#848).
+- **Marketplace settlement token allowlist.** Collections can restrict or
+  clear allowed payment tokens, including for batch settlements (#858).
+- **Readable royalty split cap.** `get_max_royalty_recipients` exposes the
+  existing five-recipient limit (#865).
+- **Marketplace authorization regressions.** Explicit authorization trees
+  cover tier, cap and recipient rotation entrypoints (#871).
 - **Royalty split dry run.** `validate_royalty_splits` returns the error
   `set_royalty_splits` would, or success, without authorization or writes (#864).
 - **Batch quote for marketplace royalties.** `quote_sales(collection, sales)`

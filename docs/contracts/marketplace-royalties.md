@@ -16,6 +16,9 @@ fn set_royalty_splits(collection, recipients: Vec<RoyaltyShare>) -> Result<(), F
 fn validate_royalty_splits(collection, recipients: Vec<RoyaltyShare>) -> Result<(), ForgeError> // dry run, writes nothing
 fn set_max_royalty_cap(collection, max_bps) -> Result<(), ForgeError>
 fn get_max_royalty_cap(collection) -> u32
+fn get_max_royalty_recipients() -> u32
+fn set_settlement_tokens(collection, tokens: Vec<Address>) -> Result<(), ForgeError>
+fn get_settlement_tokens(collection) -> Vec<Address>
 fn set_royalty_tiers(collection, tiers: Vec<(i128, u32)>) -> Result<(), ForgeError>
 fn clear_royalty_tiers(collection) -> Result<(), ForgeError>
 fn get_royalty_tiers(collection) -> Vec<(i128, u32)>
@@ -102,6 +105,26 @@ and only need the royalty leg settled; a `Disabled` or zero-bps
 configuration transfers nothing and returns the full `amount`. It requires
 the collection's and the payer's authorization, and emits the same
 `SaleSettled` event as the settlement entrypoints.
+
+### Settlement tokens and split limits
+
+A collection may call `set_settlement_tokens(collection, tokens)` with its
+own authorization to restrict the SEP-41 payment tokens used for
+`distribute`, `settle_sale` and `settle_sales`. Passing an empty vector clears
+the restriction. `get_settlement_tokens` is read-only; collections without a
+stored allowlist accept any token. Settlement in a disallowed token returns
+`ForgeError::InvalidInput` before transfers or accounting changes. Quotes
+and previews describe token-independent split amounts; check the allowlist
+for token eligibility. Settlement and `touch_ttl` keep a stored list alive.
+
+`get_max_royalty_recipients()` returns the contract-wide maximum of five
+recipients per split. Longer splits return `ForgeError::InvalidInput` from
+both `validate_royalty_splits` and `set_royalty_splits`. Each nonzero share
+requires a nested token transfer and an earnings update. A split at the cap
+therefore permits up to six transfers per sale (seller plus five recipients)
+and at most 120 across a 20-sale batch, bounding instruction, ledger access,
+authorization and event costs. Use smaller batches when those costs approach
+the network resource limits.
 
 ### Price-bracket royalty tiers
 

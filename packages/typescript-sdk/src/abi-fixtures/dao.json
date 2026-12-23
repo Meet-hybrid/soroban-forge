@@ -343,6 +343,26 @@
       ]
     },
     {
+      "name": "proposals_for_voter",
+      "inputs": [
+        {
+          "name": "voter",
+          "type": "address"
+        },
+        {
+          "name": "cursor",
+          "type": "u32"
+        },
+        {
+          "name": "limit",
+          "type": "u32"
+        }
+      ],
+      "outputs": [
+        "udt:VoterProposalsPage"
+      ]
+    },
+    {
       "name": "propose",
       "inputs": [
         {
@@ -1077,6 +1097,24 @@
         {
           "name": "weight",
           "type": "i128"
+        }
+      ]
+    },
+    {
+      "kind": "struct",
+      "name": "VoterProposalsPage",
+      "fields": [
+        {
+          "name": "ids",
+          "type": "vec<u64>"
+        },
+        {
+          "name": "next_cursor",
+          "type": "option<u32>"
+        },
+        {
+          "name": "total",
+          "type": "u32"
         }
       ]
     }

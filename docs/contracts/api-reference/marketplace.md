@@ -5,7 +5,7 @@
 - **Contract**: `soroban-forge-marketplace-royalties`
 - **Crate**: `crates/marketplace-royalties`
 - **Spec**: `packages/typescript-sdk/src/abi-fixtures/marketplace.json` (`soroban-forge/contract-abi@1`)
-- **Entrypoints**: 37
+- **Entrypoints**: 40
 
 See also the [Marketplace Royalties guide](../marketplace-royalties.md) and the [API reference index](./README.md).
 
@@ -71,6 +71,12 @@ See also the [Marketplace Royalties guide](../marketplace-royalties.md) and the 
 - **Returns**: `u32`
 - **Errors**: None (function does not return a `Result`)
 
+### `get_max_royalty_recipients`
+
+- **Args**: None
+- **Returns**: `u32`
+- **Errors**: None (function does not return a `Result`)
+
 ### `get_minimum_sale`
 
 - **Args**: `collection`: `address`
@@ -130,6 +136,12 @@ See also the [Marketplace Royalties guide](../marketplace-royalties.md) and the 
 - **Args**: `collection`: `address`, `token`: `address`
 - **Returns**: `result<udt:TokenSettlementSummary,udt:ForgeError>`
 - **Errors**: `TokenSettlementSummary`, `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
+
+### `get_settlement_tokens`
+
+- **Args**: `collection`: `address`
+- **Returns**: `vec<address>`
+- **Errors**: None (function does not return a `Result`)
 
 ### `is_exempt_seller`
 
@@ -206,6 +218,12 @@ See also the [Marketplace Royalties guide](../marketplace-royalties.md) and the 
 ### `set_royalty_tiers`
 
 - **Args**: `collection`: `address`, `tiers`: `vec<tuple<i128,u32>>`
+- **Returns**: `result<void,udt:ForgeError>`
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
+
+### `set_settlement_tokens`
+
+- **Args**: `collection`: `address`, `tokens`: `vec<address>`
 - **Returns**: `result<void,udt:ForgeError>`
 - **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 

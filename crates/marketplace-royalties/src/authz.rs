@@ -615,3 +615,188 @@ fn settlement_requires_distinct_collection_and_payer_authorization() {
     assert!(!collection_authorized || payer_authorized);
     assert!(collection_authorized || !payer_authorized);
 }
+
+#[test]
+fn tier_entrypoints_reject_missing_authorization() {
+    let (env, _token, _contract_id, client, collection, _recipient, _seller, _payer) = setup!();
+    let original = soroban_sdk::vec![&env, (1_i128, 500_u32)];
+    let replacement = soroban_sdk::vec![&env, (1_i128, 250_u32)];
+    client.set_royalty_tiers(&collection, &original);
+    env.mock_auths(&[]);
+    assert_auth_abort!(client.try_set_royalty_tiers(&collection, &replacement));
+    assert_auth_abort!(client.try_set_royalty_tiers(&collection, &soroban_sdk::Vec::new(&env)));
+    assert_auth_abort!(client.try_clear_royalty_tiers(&collection));
+    assert_eq!(client.get_royalty_tiers(&collection), original);
+}
+
+#[test]
+fn royalty_cap_requires_collection_authorization() {
+    let (env, _token, contract_id, client, collection, recipient, _seller, _payer) = setup!();
+    client.set_royalty(&collection, &recipient, &BPS);
+    env.mock_auths(&[]);
+    assert_auth_abort!(client.try_set_max_royalty_cap(&collection, &1_000));
+    env.mock_auths(&[MockAuth {
+        address: &recipient,
+        invoke: &MockAuthInvoke {
+            contract: &contract_id,
+            fn_name: "set_max_royalty_cap",
+            args: (&collection, 1_000_u32).into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
+    assert_auth_abort!(client.try_set_max_royalty_cap(&collection, &1_000));
+    assert_eq!(client.get_max_royalty_cap(&collection), 10_000);
+    env.mock_auths(&[MockAuth {
+        address: &collection,
+        invoke: &MockAuthInvoke {
+            contract: &contract_id,
+            fn_name: "set_max_royalty_cap",
+            args: (&collection, 1_000_u32).into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
+    client.set_max_royalty_cap(&collection, &1_000);
+    assert_eq!(client.get_max_royalty_cap(&collection), 1_000);
+}
+
+#[test]
+fn rotation_entrypoints_require_exact_recipient_signatures() {
+    let (env, _token, contract_id, client, collection, recipient, new_recipient, payer) = setup!();
+    client.set_royalty(&collection, &recipient, &BPS);
+    let propose = MockAuthInvoke {
+        contract: &contract_id,
+        fn_name: "propose_recipient_rotation",
+        args: (&collection, &recipient, &new_recipient).into_val(&env),
+        sub_invokes: &[],
+    };
+    env.mock_auths(&[]);
+    assert_auth_abort!(client.try_propose_recipient_rotation(
+        &collection,
+        &recipient,
+        &new_recipient
+    ));
+    env.mock_auths(&[MockAuth {
+        address: &collection,
+        invoke: &propose,
+    }]);
+    assert_auth_abort!(client.try_propose_recipient_rotation(
+        &collection,
+        &recipient,
+        &new_recipient
+    ));
+    assert_eq!(client.get_pending_rotation(&collection, &recipient), None);
+    env.mock_auths(&[MockAuth {
+        address: &recipient,
+        invoke: &propose,
+    }]);
+    client.propose_recipient_rotation(&collection, &recipient, &new_recipient);
+    assert_eq!(
+        client.get_pending_rotation(&collection, &recipient),
+        Some(new_recipient.clone())
+    );
+
+    let cancel = MockAuthInvoke {
+        contract: &contract_id,
+        fn_name: "cancel_recipient_rotation",
+        args: (&collection, &recipient).into_val(&env),
+        sub_invokes: &[],
+    };
+    env.mock_auths(&[]);
+    assert_auth_abort!(client.try_cancel_recipient_rotation(&collection, &recipient));
+    for wrong in [&new_recipient, &collection, &payer] {
+        env.mock_auths(&[MockAuth {
+            address: wrong,
+            invoke: &cancel,
+        }]);
+        assert_auth_abort!(client.try_cancel_recipient_rotation(&collection, &recipient));
+    }
+    assert_eq!(
+        client.get_pending_rotation(&collection, &recipient),
+        Some(new_recipient.clone())
+    );
+    env.mock_auths(&[MockAuth {
+        address: &recipient,
+        invoke: &cancel,
+    }]);
+    client.cancel_recipient_rotation(&collection, &recipient);
+    assert_eq!(client.get_pending_rotation(&collection, &recipient), None);
+
+    env.mock_auths(&[MockAuth {
+        address: &recipient,
+        invoke: &propose,
+    }]);
+    client.propose_recipient_rotation(&collection, &recipient, &new_recipient);
+    let accept = MockAuthInvoke {
+        contract: &contract_id,
+        fn_name: "accept_recipient_rotation",
+        args: (&collection, &recipient).into_val(&env),
+        sub_invokes: &[],
+    };
+    env.mock_auths(&[]);
+    assert_auth_abort!(client.try_accept_recipient_rotation(&collection, &recipient));
+    for wrong in [&recipient, &collection, &payer] {
+        env.mock_auths(&[MockAuth {
+            address: wrong,
+            invoke: &accept,
+        }]);
+        assert_auth_abort!(client.try_accept_recipient_rotation(&collection, &recipient));
+    }
+    assert_eq!(
+        client.get_pending_rotation(&collection, &recipient),
+        Some(new_recipient.clone())
+    );
+    assert_eq!(client.get_royalty(&collection).recipient, recipient);
+    env.mock_auths(&[MockAuth {
+        address: &new_recipient,
+        invoke: &accept,
+    }]);
+    client.accept_recipient_rotation(&collection, &recipient);
+    assert_eq!(client.get_pending_rotation(&collection, &recipient), None);
+    assert_eq!(client.get_royalty(&collection).recipient, new_recipient);
+}
+
+#[test]
+fn setting_and_clearing_settlement_tokens_requires_collection_authorization() {
+    let (env, token, contract_id, client, collection, recipient, _seller, _payer) = setup!();
+    let tokens = soroban_sdk::vec![&env, token];
+    let empty = soroban_sdk::Vec::new(&env);
+    env.mock_auths(&[]);
+    assert_auth_abort!(client.try_set_settlement_tokens(&collection, &tokens));
+    let set = MockAuthInvoke {
+        contract: &contract_id,
+        fn_name: "set_settlement_tokens",
+        args: (&collection, tokens.clone()).into_val(&env),
+        sub_invokes: &[],
+    };
+    env.mock_auths(&[MockAuth {
+        address: &recipient,
+        invoke: &set,
+    }]);
+    assert_auth_abort!(client.try_set_settlement_tokens(&collection, &tokens));
+    assert!(client.get_settlement_tokens(&collection).is_empty());
+    env.mock_auths(&[MockAuth {
+        address: &collection,
+        invoke: &set,
+    }]);
+    client.set_settlement_tokens(&collection, &tokens);
+    env.mock_auths(&[]);
+    assert_auth_abort!(client.try_set_settlement_tokens(&collection, &empty));
+    let clear = MockAuthInvoke {
+        contract: &contract_id,
+        fn_name: "set_settlement_tokens",
+        args: (&collection, empty.clone()).into_val(&env),
+        sub_invokes: &[],
+    };
+    env.mock_auths(&[MockAuth {
+        address: &recipient,
+        invoke: &clear,
+    }]);
+    assert_auth_abort!(client.try_set_settlement_tokens(&collection, &empty));
+    assert_eq!(client.get_settlement_tokens(&collection), tokens);
+    env.mock_auths(&[MockAuth {
+        address: &collection,
+        invoke: &clear,
+    }]);
+    client.set_settlement_tokens(&collection, &empty);
+    assert!(client.get_settlement_tokens(&collection).is_empty());
+}

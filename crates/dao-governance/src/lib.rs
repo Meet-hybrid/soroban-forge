@@ -336,6 +336,9 @@ pub trait SorobanForgeDaoGovernance {
         offset: u32,
         limit: u32,
     ) -> Result<soroban_sdk::Vec<u64>, soroban_forge_shared_utils::ForgeError>;
+    /// Read a bounded page of proposal ids in first-vote order (oldest first).
+    fn proposals_for_voter(env: Env, voter: Address, cursor: u32, limit: u32)
+        -> VoterProposalsPage;
 
     /// Check whether a voter has already cast a vote on a proposal (read-only view).
     fn has_voted(
@@ -774,6 +777,23 @@ enum DataKey {
     VoteSnapshot(u64, Address),
     /// Optional guardian address authorized to veto succeeded, unexecuted proposals.
     Guardian,
+    /// Append-only per-voter history (persistent storage).
+    VoterProposals(Address),
+}
+
+/// Maximum number of ids returned by `proposals_for_voter` in one call.
+pub const MAX_VOTER_PAGE_SIZE: u32 = 100;
+
+/// A page of proposals on which a voter has cast a vote.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VoterProposalsPage {
+    /// Proposal ids in first-vote order (oldest first).
+    pub ids: soroban_sdk::Vec<u64>,
+    /// Total indexed proposals for this voter.
+    pub total: u32,
+    /// Offset for the next page, or `None` at the end of the history.
+    pub next_cursor: Option<u32>,
 }
 
 /// Maximum number of concurrent active proposals a single proposer may have by default.
@@ -1104,6 +1124,15 @@ impl DaoGovernance {
                 .ok_or(ForgeError::ArithmeticOverflow)?;
         }
         let key = DataKey::Proposal(proposal_id);
+        let history_key = DataKey::VoterProposals(voter.clone());
+        let mut history: soroban_sdk::Vec<u64> = env
+            .storage()
+            .persistent()
+            .get(&history_key)
+            .unwrap_or_else(|| soroban_sdk::Vec::new(&env));
+        history.push_back(proposal_id);
+        env.storage().persistent().set(&history_key, &history);
+        bump_entry(&env, &history_key);
         env.storage().instance().set(&vote_key, &true);
         env.storage().instance().set(
             &DataKey::VoteReceipt(proposal_id, voter.clone()),
@@ -1742,6 +1771,41 @@ impl DaoGovernance {
                 snapshot_ledger: 0,
                 snapshot_timestamp: 0,
             }))
+    }
+
+    /// Return indexed proposal ids in first-vote order (oldest first).
+    ///
+    /// `cursor` is a zero-based offset; `limit` is clamped to
+    /// [`MAX_VOTER_PAGE_SIZE`]. An unknown voter, zero limit or exhausted
+    /// cursor returns an empty page. Revisions leave the index unchanged.
+    /// This read-only view indexes first votes cast after the feature is
+    /// installed; earlier votes remain accessible through `has_voted`.
+    pub fn proposals_for_voter(
+        env: Env,
+        voter: Address,
+        cursor: u32,
+        limit: u32,
+    ) -> VoterProposalsPage {
+        let ids: soroban_sdk::Vec<u64> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::VoterProposals(voter))
+            .unwrap_or_else(|| soroban_sdk::Vec::new(&env));
+        let total = ids.len();
+        let limit = limit.min(MAX_VOTER_PAGE_SIZE);
+        if limit == 0 || cursor >= total {
+            return VoterProposalsPage {
+                ids: soroban_sdk::Vec::new(&env),
+                total,
+                next_cursor: None,
+            };
+        }
+        let end = cursor.saturating_add(limit).min(total);
+        VoterProposalsPage {
+            ids: ids.slice(cursor..end),
+            total,
+            next_cursor: (end < total).then_some(end),
+        }
     }
 
     /// Check whether `voter` has voted on `proposal_id` (read-only view).
@@ -4829,6 +4893,82 @@ mod tests {
                 .unwrap(),
             ForgeError::NotFound
         );
+    }
+
+    #[test]
+    fn voter_proposals_index_is_paginated_in_first_vote_order() {
+        let (env, _token, _tc, _contract_id, client, accounts) = bonded_env!();
+        let target = env.register(MockTarget, ());
+        for _ in 0..4 {
+            client.propose(
+                &accounts.user1,
+                &target,
+                &payload(&env),
+                &DURATION,
+                &soroban_sdk::Vec::new(&env),
+                &None,
+            );
+        }
+        let voter = &accounts.user2;
+        let empty = client.proposals_for_voter(voter, &0, &2);
+        assert!(empty.ids.is_empty());
+        assert_eq!(empty.total, 0);
+        assert_eq!(empty.next_cursor, None);
+
+        client.vote(&3, voter, &true);
+        client.vote(&1, voter, &false);
+        client.revise_vote(&3, voter, &false);
+        assert!(client.try_vote(&3, voter, &true).is_err());
+        client.vote(&4, voter, &true);
+        client.vote(&2, &accounts.user3, &true);
+        env.set_auths(&[]);
+
+        let first = client.proposals_for_voter(voter, &0, &2);
+        assert_eq!(first.ids, soroban_sdk::vec![&env, 3_u64, 1_u64]);
+        assert_eq!(first.total, 3);
+        assert_eq!(first.next_cursor, Some(2));
+        let second = client.proposals_for_voter(voter, &first.next_cursor.unwrap(), &2);
+        assert_eq!(second.ids, soroban_sdk::vec![&env, 4_u64]);
+        assert_eq!(second.total, 3);
+        assert_eq!(second.next_cursor, None);
+        let other = client.proposals_for_voter(&accounts.user3, &0, &2);
+        assert_eq!(other.ids, soroban_sdk::vec![&env, 2_u64]);
+        assert_eq!(other.total, 1);
+        let unknown = client.proposals_for_voter(&Address::generate(&env), &0, &2);
+        assert!(unknown.ids.is_empty());
+        assert_eq!(unknown.total, 0);
+        for (cursor, limit) in [(0, 0), (3, 2), (u32::MAX, u32::MAX)] {
+            let empty = client.proposals_for_voter(voter, &cursor, &limit);
+            assert!(empty.ids.is_empty());
+            assert_eq!(empty.total, 3);
+            assert_eq!(empty.next_cursor, None);
+        }
+    }
+
+    #[test]
+    fn voter_proposals_page_clamps_limit() {
+        let (env, _token, _tc, contract_id, client, accounts) = bonded_env!();
+        let voter = accounts.user2;
+        // Seed a large history directly to isolate pagination from proposal limits.
+        env.as_contract(&contract_id, || {
+            let mut ids = soroban_sdk::Vec::new(&env);
+            for id in 1..=u64::from(MAX_VOTER_PAGE_SIZE) + 1 {
+                ids.push_back(id);
+            }
+            env.storage()
+                .persistent()
+                .set(&DataKey::VoterProposals(voter.clone()), &ids);
+        });
+        let page = client.proposals_for_voter(&voter, &0, &u32::MAX);
+        assert_eq!(page.ids.len(), MAX_VOTER_PAGE_SIZE);
+        assert_eq!(page.next_cursor, Some(MAX_VOTER_PAGE_SIZE));
+        assert_eq!(page.total, MAX_VOTER_PAGE_SIZE + 1);
+        let last = client.proposals_for_voter(&voter, &page.next_cursor.unwrap(), &u32::MAX);
+        assert_eq!(
+            last.ids,
+            soroban_sdk::vec![&env, u64::from(MAX_VOTER_PAGE_SIZE) + 1]
+        );
+        assert_eq!(last.next_cursor, None);
     }
 
     // -------------------------------------------------------------------

@@ -260,6 +260,7 @@ The proposal bond is the only token custody in this contract.
 | `get_guardian` | none | Currently configured guardian address, or `None` |
 | `get_voting_power` | none | Own balance plus weight delegated in transitively; `0` for an account that has delegated away or before initialization |
 | `get_active_proposal_count` | none | No errors |
+| `proposals_for_voter` | none | Ids in first-vote order, at most 100 per page; empty for a voter with no votes |
 
 ## Subscription Payments
 
@@ -352,6 +353,7 @@ settlement. One payer signature covers every nested token transfer in a batch.
 | `add_exempt_seller` | collection | host authorization failure only; returns no `ForgeError` (adding a listed seller again is not `InvalidInput`) | none |
 | `remove_exempt_seller` | collection | host authorization failure only; returns no `ForgeError` (removing an unlisted seller is not `NotFound`) | none |
 | `set_exempt_sellers` | collection | host authorization failure only; returns no `ForgeError` (an empty list is not `InvalidInput`; it clears the set) | none; replaces the whole set |
+| `set_settlement_tokens` | collection | host authorization failure only; returns no `ForgeError` (an empty list is not `InvalidInput`; it clears the allowlist) | none |
 
 ### Read-only queries
 
@@ -377,6 +379,8 @@ settlement. One payer signature covers every nested token transfer in a batch.
 | `is_exempt_seller` | none | Returns `false` for an unknown collection |
 | `get_recipient_collections` | none | `InvalidInput` (zero limit); at most 100 per page, order not guaranteed after removals |
 | `get_collections_for_recipient` | none | Alias of `get_recipient_collections` |
+| `get_settlement_tokens` | none | Returns an empty list when any token is allowed |
+| `get_max_royalty_recipients` | none | Constant cap on recipients per split (`5`) |
 
 ## Token transfer authority summary
 
