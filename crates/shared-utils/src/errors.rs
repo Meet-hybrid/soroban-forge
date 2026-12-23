@@ -100,7 +100,7 @@ pub enum ErrorCategory {
 impl ForgeError {
     /// Every variant, in code order. Kept complete by the
     /// `all_lists_every_variant` test, which counts the enum's variants.
-    pub const ALL: [ForgeError; 17] = [
+    pub const ALL: [ForgeError; 18] = [
         ForgeError::Unauthorized,
         ForgeError::NotFound,
         ForgeError::InvalidInput,
@@ -118,6 +118,7 @@ impl ForgeError {
         ForgeError::ProposerCooldown,
         ForgeError::ReleasePending,
         ForgeError::InvalidState,
+        ForgeError::TrancheIndexOutOfRange,
     ];
 
     /// The on-chain error code (the `u32` a contract error carries).
@@ -159,6 +160,7 @@ impl ForgeError {
             ForgeError::ProposerCooldown => "ProposerCooldown",
             ForgeError::ReleasePending => "ReleasePending",
             ForgeError::InvalidState => "InvalidState",
+            ForgeError::TrancheIndexOutOfRange => "TrancheIndexOutOfRange",
         }
     }
 
@@ -183,6 +185,7 @@ impl ForgeError {
             ForgeError::TokenTransferFailed | ForgeError::ContractInvocationFailed => {
                 ErrorCategory::External
             }
+            ForgeError::TrancheIndexOutOfRange => ErrorCategory::Validation,
             ForgeError::Custom => ErrorCategory::ContractSpecific,
         }
     }
