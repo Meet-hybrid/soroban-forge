@@ -603,7 +603,7 @@ fn subscribe_to_plan_requires_subscriber_auth() {
 
 #[test]
 fn subscription_from_plan_can_be_charged_after_period() {
-    let (env, token, _ta, _cid, client, accounts) = setup!();
+    let (env, token, _ta, contract_id, client, accounts) = setup!();
     let plan_id = client.create_plan(
         &accounts.validator,
         &token,
@@ -613,6 +613,7 @@ fn subscription_from_plan_can_be_charged_after_period() {
     );
     let sub_id = client.subscribe_to_plan(&plan_id, &accounts.user1);
 
+    crate::approve_pulls(&env, &token, &accounts.user1, &contract_id);
     env.ledger().set_timestamp(START + PERIOD);
     let billed = client.charge(&sub_id);
     assert_eq!(billed, AMOUNT);
