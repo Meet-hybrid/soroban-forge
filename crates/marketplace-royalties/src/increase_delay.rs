@@ -273,6 +273,24 @@ fn increase_through_splits_is_delayed_and_applies_per_recipient() {
 }
 
 #[test]
+fn a_due_increase_updates_the_recipient_collection_index_on_the_next_sale() {
+    let f = fixture();
+    let new_recipient = Address::generate(&f.env);
+    f.client
+        .set_royalty(&f.collection, &new_recipient, &800_u32);
+    let listed = |who: &Address| f.client.get_recipient_collections(who, &0, &10).len();
+
+    f.set_time(START + DELAY - 1);
+    f.sell();
+    assert_eq!((listed(&f.recipient), listed(&new_recipient)), (1, 0));
+
+    f.set_time(START + DELAY);
+    assert_eq!(f.sell(), 800);
+    assert_eq!((listed(&f.recipient), listed(&new_recipient)), (0, 1));
+    assert_eq!(f.client.get_pending_royalty(&f.collection), None);
+}
+
+#[test]
 fn increase_above_the_collection_cap_is_rejected() {
     let f = fixture();
     f.client.set_max_royalty_cap(&f.collection, &700_u32);

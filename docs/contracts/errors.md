@@ -25,6 +25,46 @@ Error codes start at `1` (`0` is reserved by the Soroban host runtime).
 | `13` | `WithdrawalLimitExceeded` | Withdrawal exceeds configured rolling velocity limit. | Multi-Sig Wallet |
 | `14` | `SubscriptionPastDue` | Subscription is past due and must be caught up. | Subscription Payments |
 | `15` | `ProposerCooldown` | Proposer reached maximum allowed concurrent active proposals. | DAO Governance |
+| `16` | `ReleasePending` | A seller's release request is waiting out its review window, so the buyer's refund is blocked. | Escrow |
+| `17` | `InvalidState` | The current lifecycle state does not allow the operation. | Escrow, DAO Governance |
+| `18` | `TrancheIndexOutOfRange` | A per-tranche operation addressed an index outside the schedule's tranche table. | Vesting |
+| `19` | `ArbiterNotRegistered` | The selected arbiter is not in the external arbiter registry. | Escrow |
+| `20` | `ArbiterAlreadyRegistered` | The arbiter is already present in the external arbiter registry. | Escrow |
+| `21` | `InsufficientProposerPower` | Proposer lacks the configured minimum effective voting power. | DAO Governance |
+| `22` | `ProposalExpired` | A succeeded proposal was not executed within its grace period. | DAO Governance |
+
+---
+
+## Mapping errors in clients
+
+`soroban-forge-shared-utils` exports the mapping that Rust callers (tests,
+off-chain tools, other contracts) use to turn any failure into one typed value.
+The TypeScript SDK's `FORGE_ERRORS` registry is generated from the same enum,
+and a test checks that the names and codes on both sides agree.
+
+| Item | Use |
+| :--- | :--- |
+| `ForgeError::ALL`, `code()`, `from_code(u32)`, `TryFrom<u32>` | Convert between a variant and its on-chain code. Unknown codes return `None` / `Err(code)`. |
+| `ForgeError::name()` | Variant name, as in `errors.json` and `FORGE_ERRORS`. |
+| `ForgeError::category()` | Broad class (`ErrorCategory`): `Authorization`, `NotFound`, `Validation`, `Funds`, `State`, `Timing`, `Arithmetic`, `External`, `ContractSpecific`. |
+| `ForgeError::is_retryable()` | `true` for `DeadlineReached`, `WithdrawalLimitExceeded`, `SubscriptionPastDue` and `ProposerCooldown`: the same call can succeed later. |
+| `SdkError` | Typed client error: `Contract(ForgeError)`, `UnknownContract(u32)`, `Aborted`, `Decode`, `Rpc(RpcErrorKind)`, `Timeout { waited_ledgers }`. |
+| `SdkError::from_try_call` | Maps a generated client's `try_*` result to `Result<T, SdkError>`. |
+| `SdkError::from_host_error`, `from_invoke_error`, `From` impls | Map a host `Error` or `InvokeError`; non-contract host errors become `Aborted`. |
+| `SdkError::rpc(code)`, `RpcErrorKind::from_code` | Classify a JSON-RPC error code (`-32700`, `-32600..=-32603`, server range `-32099..=-32000`). |
+| `SdkError::timeout(ledgers)` | A transaction that was not confirmed in time. |
+| `SdkError::is_retryable()` | Retryable contract errors, `Internal`/server RPC errors and timeouts. |
+
+```rust
+use soroban_forge_shared_utils::{ForgeError, SdkError};
+
+match SdkError::from_try_call(client.try_release(&escrow_id)) {
+    Ok(()) => {}
+    Err(SdkError::Contract(ForgeError::Unauthorized)) => { /* ask the right party to sign */ }
+    Err(error) if error.is_retryable() => { /* back off and retry */ }
+    Err(error) => return Err(error),
+}
+```
 
 ---
 
@@ -92,3 +132,28 @@ Emitted when an operation cannot proceed because a subscription is in arrears (`
 
 ### `ForgeError::ProposerCooldown` (15)
 Emitted when a proposer attempts to create a proposal while already having 5 concurrent active proposals (`DEFAULT_MAX_ACTIVE_PROPOSALS`).
+
+### `ForgeError::ReleasePending` (16)
+Emitted when a seller's release request is waiting out its review window and the buyer tries to take the funds back by refunding. The buyer cannot wait out the deadline to reclaim funds the seller has already asked to be paid; the buyer can use `approve_release` or raise a `dispute` instead. This applies to the buyer-authorized `refund` and `refund_basket` paths and to the permissionless `refund_expired` path while a release request is pending; a second `request_release` or `request_release_basket` while one is already waiting also returns it. It is kept distinct from `InvalidInput` so a wallet can explain why the refund was refused and offer the dispute path.
+
+### `ForgeError::InvalidState` (17)
+Emitted when an operation is rejected because the current lifecycle state does not allow it. Checked call sites include:
+- **DAO Governance**: `revise_vote` on a proposal that is not `Active` (expired, cancelled, executed, or defeated).
+- **Escrow**: arbiter replacement (`update_arbiter_index`) when the escrow status is neither `Pending` nor `Funded`.
+
+Callers should inspect the entity's current state and retry only when it enters a state that allows the operation.
+
+### `ForgeError::TrancheIndexOutOfRange` (18)
+Emitted by `claim_tranche` and `claimable_tranche` when `tranche_index` is greater than or equal to the number of tranches in the cliffed tranche schedule. Inspect `get_tranche_vesting_schedule(schedule_id).tranches.len()` and retry with a zero-based index in range.
+
+### `ForgeError::ArbiterNotRegistered` (19)
+Emitted by Escrow `create_escrow_with_registry` when the chosen arbiter is not in the registry (never registered or since removed), and by `remove_arbiter` for an unregistered address. Choose a registered arbiter or ask the arbiter to call `register_arbiter`. Escrows that already selected an arbiter are unaffected by later removal.
+
+### `ForgeError::ArbiterAlreadyRegistered` (20)
+Emitted by Escrow `register_arbiter` when the arbiter is already registered. No action is needed.
+
+### `ForgeError::InsufficientProposerPower` (21)
+Emitted by `propose` and `propose_with_delay` when the proposer's effective voting power, including delegated weight, is below `get_min_proposer_voting_power()`. The threshold defaults to zero, which disables the check.
+
+### `ForgeError::ProposalExpired` (22)
+Emitted by `execute` when a succeeded proposal's execution grace period has passed. The rejected call changes nothing; anyone can then call `expire_proposal` to mark the proposal `Expired` and forfeit its bond to the treasury.

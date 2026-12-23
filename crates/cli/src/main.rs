@@ -28,8 +28,9 @@ use std::process;
 use clap::{Parser, Subcommand};
 use cli::{
     BuildArgs, CompareArgs, DeployArgs, DeployCheckArgs, DoctorArgs, EventsArgs, InspectArgs,
-    InvokeArgs, KeysArgs, LintArgs, NewArgs, ProfileArgs, ScaffoldValidateArgs, SimulateArgs,
-    StorageDiffArgs, TestArgs, TtlAuditArgs, ValidatePlanArgs, VerifyArgs,
+    InvokeArgs, KeysArgs, LintArgs, NewArgs, ProfileArgs, RoyaltiesArgs, ScaffoldValidateArgs,
+    SimulateArgs, StorageDiffArgs, TestArgs, TtlAuditArgs, ValidatePlanArgs, VerifyArgs,
+    VestingArgs, WalletArgs,
 };
 use decode_failure::DecodeFailureArgs;
 
@@ -77,6 +78,12 @@ pub enum Commands {
     Simulate(SimulateArgs),
     /// Audit TTL (time-to-live) for contract storage entries.
     TtlAudit(TtlAuditArgs),
+    /// Inspect marketplace royalty configuration and sale payouts.
+    Royalties(RoyaltiesArgs),
+    /// Inspect multi-sig wallet owners, threshold, balance, and transactions.
+    Wallet(WalletArgs),
+    /// Inspect linear and tranche vesting schedules.
+    Vesting(VestingArgs),
 }
 
 fn main() -> anyhow::Result<()> {
@@ -103,6 +110,9 @@ fn main() -> anyhow::Result<()> {
         Commands::Compare(args) => commands::compare::run(args)?,
         Commands::StorageDiff(args) => commands::storage_diff::run(args)?,
         Commands::Simulate(args) => commands::simulate::run(args)?,
+        Commands::Royalties(args) => commands::royalties::run(args)?,
+        Commands::Wallet(args) => commands::wallet::run(args)?,
+        Commands::Vesting(args) => commands::vesting::run(args)?,
         Commands::TtlAudit(args) => match commands::ttl_audit::run(args) {
             Ok(exit_code) => {
                 let code = exit_code as i32;
@@ -529,6 +539,55 @@ mod tests {
     fn ttl_audit_missing_contract_rejected() {
         let result = Cli::try_parse_from(["soroban-forge", "ttl-audit"]);
         assert!(result.is_err(), "missing --contract should be rejected");
+    }
+
+    #[test]
+    fn royalties_quote_flags_parse() {
+        let cli = Cli::try_parse_from([
+            "soroban-forge",
+            "royalties",
+            "quote",
+            "--collection",
+            "CCOLLECTION",
+            "--amount",
+            "1000",
+        ])
+        .unwrap();
+
+        let Commands::Royalties(args) = cli.command else {
+            panic!("expected royalties command");
+        };
+        let crate::cli::RoyaltiesCommand::Quote(quote) = args.command;
+        assert_eq!(quote.collection, "CCOLLECTION");
+        assert_eq!(quote.amount, 1_000);
+    }
+
+    #[test]
+    fn royalties_quote_requires_collection_and_amount() {
+        assert!(Cli::try_parse_from(["soroban-forge", "royalties", "quote"]).is_err());
+        assert!(Cli::try_parse_from([
+            "soroban-forge",
+            "royalties",
+            "quote",
+            "--collection",
+            "CCOLLECTION",
+        ])
+        .is_err());
+    }
+
+    #[test]
+    fn royalties_quote_help_documents_flags() {
+        let mut command = Cli::command();
+        let help = command
+            .find_subcommand_mut("royalties")
+            .expect("royalties subcommand must exist")
+            .find_subcommand_mut("quote")
+            .expect("quote subcommand must exist")
+            .render_long_help()
+            .to_string();
+        assert!(help.contains("--collection"));
+        assert!(help.contains("--amount"));
+        assert!(help.contains("--network-profile"));
     }
 
     #[test]

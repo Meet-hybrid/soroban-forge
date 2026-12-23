@@ -19,6 +19,22 @@
       ]
     },
     {
+      "name": "add_exempt_seller",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "seller",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "cancel_recipient_rotation",
       "inputs": [
         {
@@ -75,6 +91,66 @@
       ]
     },
     {
+      "name": "get_collection_config",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<udt:CollectionConfig,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "get_collections_for_recipient",
+      "inputs": [
+        {
+          "name": "recipient",
+          "type": "address"
+        },
+        {
+          "name": "offset",
+          "type": "u32"
+        },
+        {
+          "name": "limit",
+          "type": "u32"
+        }
+      ],
+      "outputs": [
+        "result<vec<address>,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "get_configured_collections",
+      "inputs": [
+        {
+          "name": "cursor",
+          "type": "u32"
+        },
+        {
+          "name": "limit",
+          "type": "u32"
+        }
+      ],
+      "outputs": [
+        "result<udt:CollectionPage,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "get_exempt_sellers",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "vec<address>"
+      ]
+    },
+    {
       "name": "get_max_royalty_cap",
       "inputs": [
         {
@@ -84,6 +160,37 @@
       ],
       "outputs": [
         "u32"
+      ]
+    },
+    {
+      "name": "get_max_royalty_recipients",
+      "inputs": [],
+      "outputs": [
+        "u32"
+      ]
+    },
+    {
+      "name": "get_minimum_sale",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "i128"
+      ]
+    },
+    {
+      "name": "get_minimum_sale_amount",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "i128"
       ]
     },
     {
@@ -115,6 +222,42 @@
       ]
     },
     {
+      "name": "get_recipient_collections",
+      "inputs": [
+        {
+          "name": "recipient",
+          "type": "address"
+        },
+        {
+          "name": "offset",
+          "type": "u32"
+        },
+        {
+          "name": "limit",
+          "type": "u32"
+        }
+      ],
+      "outputs": [
+        "result<vec<address>,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "get_recipient_earnings",
+      "inputs": [
+        {
+          "name": "recipient",
+          "type": "address"
+        },
+        {
+          "name": "token",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "i128"
+      ]
+    },
+    {
       "name": "get_royalty",
       "inputs": [
         {
@@ -124,6 +267,18 @@
       ],
       "outputs": [
         "result<udt:Royalty,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "get_royalty_expiry",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "option<u64>"
       ]
     },
     {
@@ -172,6 +327,50 @@
       ],
       "outputs": [
         "result<udt:SettlementSummary,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "get_settlement_summary_for_token",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "token",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<udt:TokenSettlementSummary,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "get_settlement_tokens",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "vec<address>"
+      ]
+    },
+    {
+      "name": "is_exempt_seller",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "seller",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "bool"
       ]
     },
     {
@@ -227,6 +426,54 @@
       ]
     },
     {
+      "name": "quote_sales",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "sales",
+          "type": "vec<tuple<address,i128>>"
+        }
+      ],
+      "outputs": [
+        "result<udt:BatchQuote,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "remove_exempt_seller",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "seller",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "set_exempt_sellers",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "sellers",
+          "type": "vec<address>"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "set_max_royalty_cap",
       "inputs": [
         {
@@ -236,6 +483,38 @@
         {
           "name": "max_bps",
           "type": "u32"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "set_minimum_sale",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "minimum",
+          "type": "i128"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "set_minimum_sale_amount",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "minimum",
+          "type": "i128"
         }
       ],
       "outputs": [
@@ -256,6 +535,22 @@
         {
           "name": "bps",
           "type": "u32"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "set_royalty_expiry",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "expires_at",
+          "type": "option<u64>"
         }
       ],
       "outputs": [
@@ -304,6 +599,22 @@
         {
           "name": "tiers",
           "type": "vec<tuple<i128,u32>>"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "set_settlement_tokens",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "tokens",
+          "type": "vec<address>"
         }
       ],
       "outputs": [
@@ -373,9 +684,43 @@
       "outputs": [
         "result<void,udt:ForgeError>"
       ]
+    },
+    {
+      "name": "validate_royalty_splits",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "recipients",
+          "type": "vec<udt:RoyaltyShare>"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
     }
   ],
   "events": [
+    {
+      "name": "MaxRoyaltyCapChanged",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "old_cap",
+          "type": "u32"
+        },
+        {
+          "name": "new_cap",
+          "type": "u32"
+        }
+      ]
+    },
     {
       "name": "RecipientRotationAccepted",
       "dataFormat": "scSpecEventDataFormatMap",
@@ -471,6 +816,42 @@
       ]
     },
     {
+      "name": "RoyaltySplitsConfigured",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "recipients",
+          "type": "vec<udt:RoyaltyShare>"
+        },
+        {
+          "name": "total_bps",
+          "type": "u32"
+        }
+      ]
+    },
+    {
+      "name": "RoyaltyTiersCleared",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "old_tiers",
+          "type": "vec<tuple<i128,u32>>"
+        },
+        {
+          "name": "new_tiers",
+          "type": "vec<tuple<i128,u32>>"
+        }
+      ]
+    },
+    {
       "name": "SaleSettled",
       "dataFormat": "scSpecEventDataFormatMap",
       "params": [
@@ -510,6 +891,68 @@
     }
   ],
   "types": [
+    {
+      "kind": "struct",
+      "name": "BatchQuote",
+      "fields": [
+        {
+          "name": "gross_total",
+          "type": "i128"
+        },
+        {
+          "name": "quotes",
+          "type": "vec<udt:SaleQuote>"
+        },
+        {
+          "name": "royalty_total",
+          "type": "i128"
+        },
+        {
+          "name": "seller_total",
+          "type": "i128"
+        }
+      ]
+    },
+    {
+      "kind": "struct",
+      "name": "CollectionConfig",
+      "fields": [
+        {
+          "name": "max_royalty_cap",
+          "type": "u32"
+        },
+        {
+          "name": "pending_rotations",
+          "type": "vec<tuple<address,address>>"
+        },
+        {
+          "name": "royalty",
+          "type": "udt:Royalty"
+        },
+        {
+          "name": "splits",
+          "type": "vec<udt:RoyaltyShare>"
+        },
+        {
+          "name": "tiers",
+          "type": "vec<tuple<i128,u32>>"
+        }
+      ]
+    },
+    {
+      "kind": "struct",
+      "name": "CollectionPage",
+      "fields": [
+        {
+          "name": "collections",
+          "type": "vec<address>"
+        },
+        {
+          "name": "next_cursor",
+          "type": "option<u32>"
+        }
+      ]
+    },
     {
       "kind": "error-enum",
       "name": "ForgeError",
@@ -581,6 +1024,26 @@
         {
           "name": "InvalidState",
           "value": 17
+        },
+        {
+          "name": "TrancheIndexOutOfRange",
+          "value": 18
+        },
+        {
+          "name": "ArbiterNotRegistered",
+          "value": 19
+        },
+        {
+          "name": "ArbiterAlreadyRegistered",
+          "value": 20
+        },
+        {
+          "name": "InsufficientProposerPower",
+          "value": 21
+        },
+        {
+          "name": "ProposalExpired",
+          "value": 22
         }
       ]
     },
@@ -661,6 +1124,10 @@
           "type": "i128"
         },
         {
+          "name": "minimum_sale_amount",
+          "type": "i128"
+        },
+        {
           "name": "royalty_amount",
           "type": "i128"
         },
@@ -729,6 +1196,28 @@
         {
           "name": "sales",
           "type": "u32"
+        }
+      ]
+    },
+    {
+      "kind": "struct",
+      "name": "TokenSettlementSummary",
+      "fields": [
+        {
+          "name": "gross_volume",
+          "type": "i128"
+        },
+        {
+          "name": "royalties_paid",
+          "type": "i128"
+        },
+        {
+          "name": "sales",
+          "type": "u32"
+        },
+        {
+          "name": "token",
+          "type": "address"
         }
       ]
     }
@@ -801,6 +1290,26 @@
     {
       "name": "InvalidState",
       "code": 17
+    },
+    {
+      "name": "TrancheIndexOutOfRange",
+      "code": 18
+    },
+    {
+      "name": "ArbiterNotRegistered",
+      "code": 19
+    },
+    {
+      "name": "ArbiterAlreadyRegistered",
+      "code": 20
+    },
+    {
+      "name": "InsufficientProposerPower",
+      "code": 21
+    },
+    {
+      "name": "ProposalExpired",
+      "code": 22
     }
   ]
 }

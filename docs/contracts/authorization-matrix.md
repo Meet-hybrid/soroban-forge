@@ -20,6 +20,8 @@ TypeScript clients.
 - `Failure behavior` names `ForgeError` variants. Tokens are always transferred
   before the corresponding state write, so any error rolls the whole invocation
   back: no partial state and no stranded funds.
+- When a mutating call can only fail through host authorization, its row says
+  that it returns no `ForgeError`.
 - `Token transfer authority` describes the SEP-41 movement authorized by the
   call. `→ contract` is a pull (funding/custody); `contract →` is a payout from
   contract custody. A signer's entrypoint authorization also covers the nested
@@ -76,9 +78,14 @@ creation so they can act later.
 | `cancel_basket` | buyer | `NotFound`; `InvalidInput` (not `Pending`) | none; nothing was funded |
 | `replace_arbiter` | buyer and seller | `NotFound`; `InvalidState` (not `Pending` or `Funded`); `InvalidInput` (new arbiter equals buyer, seller, or current arbiter) | none |
 | `replace_basket_arbiter` | buyer and seller | `NotFound`; `InvalidState` (not `Pending` or `Funded`); `InvalidInput` (new arbiter equals a party or the current arbiter) | none |
+| `register_arbiter` | the arbiter | `ArbiterAlreadyRegistered` | none |
+| `remove_arbiter` | the arbiter | `ArbiterNotRegistered` | none |
+| `create_escrow_with_registry` | buyer | `ArbiterNotRegistered`; same as `create_escrow` | none |
 | `extend_deadline` | buyer | `NotFound`; `InvalidInput` (not `Funded` or new timeout not greater); `ArithmeticOverflow` | none |
 | `extend_basket_deadline` | buyer | `NotFound`; `InvalidInput` (not `Funded` or new timeout not greater); `ArithmeticOverflow` | none |
 | `touch_ttl` | none (keeper) | `NotFound` (no escrow record) | none; extends the persistent entry TTL only |
+| `create_milestone_escrow_v2` | buyer | `InvalidInput` (zero timeout, no milestones, more than `MAX_MILESTONES`, a non-positive milestone amount, or `deadlines` length differing from `amounts`); `ArithmeticOverflow` (milestone total or id counter) | none at creation; the total is funded separately |
+| `execute_milestone` | none (permissionless after the milestone deadline) | `NotFound` (no milestone escrow); `InvalidInput` (not `Funded`, not the next unpaid milestone, or no deadline set); `DeadlineReached` (milestone deadline has not passed yet); `TokenTransferFailed` | contract → seller, exactly that milestone's amount; the last execution completes the escrow |
 
 ### Read-only queries
 
@@ -88,6 +95,7 @@ creation so they can act later.
 | `get_release_request` | none | Returns `Option<ReleaseRequest>`; no storage write |
 | `review_period` | none | Returns the review window in seconds |
 | `get_arbiter_fee_bps` | none | Returns `0` when no fee was configured |
+| `is_arbiter_registered` | none | Returns whether the arbiter is in the external arbiter registry; no storage write |
 | `get_action_summary` | none | Caller-specific action eligibility; `NotFound` for an unknown id |
 | `get_basket_action_summary` | none | Basket-specific eligibility; no mutation |
 | `get_status` | none | `NotFound` for an unknown id; covers both record kinds |
@@ -109,6 +117,8 @@ funder sign and pulls the schedule's total into custody before recording it.
 | --- | --- | --- | --- |
 | `create_schedule` | beneficiary and funder | `InvalidInput` (non-positive amount, zero duration, cliff after duration, funder equals beneficiary); `ArithmeticOverflow` (id counter); `TokenTransferFailed` | funder → contract, `total_amount` before the schedule is recorded |
 | `create_tranche_schedule` | beneficiary and funder | `InvalidInput` (empty table, more than 32 tranches, non-positive amount, non-increasing offsets); `ArithmeticOverflow`; `TokenTransferFailed` | funder → contract, the table's total before the schedule is recorded |
+| `create_tranche_vesting_schedule` | beneficiary and funder | `InvalidInput` (empty/oversized table, non-positive amount, zero/oversized duration, cliff after duration, funder equals beneficiary); `ArithmeticOverflow`; `TokenTransferFailed` | funder → contract, the table's total before the schedule is recorded |
+| `claim_tranche` | current beneficiary | `NotFound` (not a cliffed-tranche id); `TrancheIndexOutOfRange`; `TokenTransferFailed`; `ArithmeticOverflow` | contract → current beneficiary, selected tranche's vested remainder |
 | `create_schedules_batch` | funder | `InvalidInput` (empty or more than 10 entries, mixed tokens, invalid entry); `ArithmeticOverflow` (aggregate); `TokenTransferFailed` | funder → contract, aggregate transfer before any record is written |
 | `revoke` | funder recorded on the linear schedule | `NotFound` (unknown or tranche id); `InvalidInput` (already `Completed` or `Revoked`); authorization failure for a non-funder | none; freezes the vested amount only |
 | `refund_revoked` | funder recorded on the linear schedule | `NotFound`; `InvalidInput` (not `Revoked`); `ArithmeticOverflow`; `TokenTransferFailed` | contract → funder, unvested remainder |
@@ -119,6 +129,7 @@ funder sign and pulls the schedule's total into custody before recording it.
 | `cancel_reassignment` | funder recorded on the linear schedule | `NotFound`; `InvalidInput` (no pending proposal); authorization failure for a non-funder | none; clears the pending proposal |
 | `claim` | current beneficiary | `NotFound`; `TokenTransferFailed`; `ArithmeticOverflow`; a zero claim returns before any transfer | contract → current beneficiary |
 | `claim_for` | explicitly named beneficiary, including a former beneficiary | `NotFound`; `TokenTransferFailed`; `ArithmeticOverflow` | contract → named beneficiary |
+| `touch_ttl` | none (permissionless keeper) | `NotFound` (unknown or archived schedule id) | none; extends persistent schedule and companion entry TTLs only |
 
 ### Read-only queries
 
@@ -135,6 +146,8 @@ funder sign and pulls the schedule's total into custody before recording it.
 | `pending_beneficiary` | none | Proposed beneficiary, if any; `NotFound` for an unknown id |
 | `preview_claimable` | none | Claimable amount, evaluation timestamp and next unlock boundary at the current ledger time; `NotFound` for an unknown id |
 | `preview_tranche` | none | Alias of `preview_claimable` |
+| `claimable_tranche` | none | Claimable amount of one tranche of a cliffed-tranche schedule; `NotFound` for any other id; `TrancheIndexOutOfRange` |
+| `get_tranche_vesting_schedule` | none | `NotFound` for an unknown id or an id of another schedule kind |
 
 ## Multi-Sig Wallet
 
@@ -214,17 +227,30 @@ The proposal bond is the only token custody in this contract.
 | --- | --- | --- | --- |
 | `initialize` | none (first caller fixes the governance token) | `AlreadyInitialized` | none |
 | `configure_bond` | none (first caller fixes token, amount, and treasury) | `AlreadyInitialized`; `InvalidInput` (non-positive bond) | none |
-| `set_governance_address` | current governance address (the contract itself until one is set) | host authorization failure for anyone else; returns no `ForgeError` of its own and never `NotInitialized`, since governance defaults to the contract address | none |
+| `set_governance_address` | current governance address (the contract itself until one is set) | host authorization failure for anyone else; returns no `ForgeError` of its own and never `NotInitialized`, since governance defaults to the contract address | none; stores a pending address that must call `accept_governance_address` |
 | `set_governance_policy` | governance address (the contract itself until one is set) | `InvalidInput` (quorum above 10 000 bps, negative minimum participation, zero voting period); authorization failure | none; applies to proposals created afterwards |
-| `propose` | proposer | `NotInitialized` (no bond configured); `InvalidInput` (zero duration or invalid dependency edge); `NotFound` (unknown dependency); `ProposerCooldown`; `ArithmeticOverflow`; `TokenTransferFailed` | proposer → contract, bond pulled before any state write |
+| `set_guardian` | governance address (the contract itself until one is set) | `Unauthorized` (host authorization failure for non-governance callers) | none; `None` clears the configured guardian |
+| `veto_proposal` | guardian address | `Unauthorized` (no guardian configured); `InvalidInput` (proposal not `Succeeded`); `ArithmeticOverflow`; `TokenTransferFailed` | contract -> treasury if a posted bond exists; moves proposal to `Vetoed` |
+| `set_supermajority_threshold` | governance address (the contract itself until one is set) | `InvalidInput` (threshold outside `5000..=10000` bps); authorization failure | none; `None` restores simple majority approval |
+| `set_min_proposer_voting_power` | governance address (the contract itself until one is set) | `InvalidInput` (negative minimum); authorization failure | none; applies to proposals created afterwards |
+| `set_execution_grace_period` | governance address (the contract itself until one is set) | host authorization failure for anyone else; returns no `ForgeError` of its own and never `InvalidInput`, since every value is accepted | none; applies to proposals created afterwards |
+| `propose` | proposer | `NotInitialized` (no bond or governance token configured when threshold is nonzero); `InsufficientProposerPower`; `InvalidInput` (zero duration or invalid dependency edge); `NotFound` (unknown dependency); `ProposerCooldown`; `ArithmeticOverflow`; `TokenTransferFailed` | proposer → contract, bond pulled before any state write |
 | `propose_with_delay` | proposer | Same failures as `propose`, plus `InvalidInput` for an invalid voting delay | proposer → contract, bond pulled before the proposal is stored |
 | `vote` | voter | `NotInitialized`; `InvalidInput` (inactive proposal, duplicate vote, zero token balance); `DeadlineReached`; `ArithmeticOverflow` | none |
+| `vote_abstain` | voter | `NotInitialized`; `NotFound`; `InvalidInput` (inactive proposal, duplicate vote, zero token balance); `DeadlineReached`; `ArithmeticOverflow` | none; abstain weight counts toward participation only |
+| `abstain_vote` | voter | `NotInitialized`; `NotFound`; `InvalidInput` (inactive proposal, duplicate vote, zero token balance); `DeadlineReached`; `ArithmeticOverflow` | none; compatibility alias for `vote_abstain` |
 | `revise_vote` | voter who already voted | `InvalidState` (proposal not `Active`); `InvalidInput` (no prior vote or same direction); `DeadlineReached`; `ArithmeticOverflow` | none; moves the weight locked at first vote between tally sides |
+| `revise_vote_abstain` | voter who already voted | `NotFound`; `InvalidState`; `InvalidInput` (no prior vote or already abstaining); `DeadlineReached`; `ArithmeticOverflow` | none; moves the locked vote weight to abstain |
+| `revise_vote_to_abstain` | voter who already voted | `NotFound`; `InvalidState`; `InvalidInput` (no prior vote or already abstaining); `DeadlineReached`; `ArithmeticOverflow` | none; compatibility alias for `revise_vote_abstain` |
+| `set_vote_reason` | voter who cast the vote | `NotFound` (unknown proposal); `InvalidInput` (voter has not voted); authorization failure | none; stores/replaces a 32-byte reason hash |
 | `delegate` | delegator (`from`) | `InvalidInput` (self-delegation, a cycle, or a chain longer than `MAX_DELEGATION_DEPTH` = 8 hops counting existing delegators); `NotInitialized` | none; moves voting weight, not tokens, and the delegator can no longer vote directly |
 | `undelegate` | delegator (`from`) | `NotInitialized`; a no-op when there is no active delegation | none; restores direct voting |
-| `execute` | none (permissionless after voting ends) | `NotFound`; `InvalidInput` (voting open, terminal, or conflict executed); `DeadlineReached` (required proposal not yet executed); `ContractInvocationFailed` (target reverted or dependency blocked); `TokenTransferFailed` (bond refund or forfeit); `ArithmeticOverflow` | contract → proposer on success or cancel, contract → treasury on defeat |
+| `execute` | none (permissionless after voting ends) | `NotFound`; `InvalidInput` (voting open, terminal, or conflict executed); `DeadlineReached` (required proposal not yet executed); `ProposalExpired`; `ContractInvocationFailed` (target reverted or dependency blocked); `TokenTransferFailed` (bond refund or forfeit); `ArithmeticOverflow` | contract → proposer on success or cancel, contract → treasury on defeat |
 | `cancel_proposal` | original proposer only | `NotFound`; `Unauthorized` (not the proposer); `InvalidInput` (not `Active`); `TokenTransferFailed` | contract → proposer, bond refunded before the state write |
 | `touch_ttl` | none (keeper) | `NotFound` (no proposal record) | none; extends the persistent entry TTL only |
+| `expire_proposal` | none (permissionless after the grace period) | `NotFound`; `InvalidInput` (not `Succeeded`, unlimited grace period, or grace period still running); `TokenTransferFailed`; `ArithmeticOverflow` | contract → treasury, the forfeited bond |
+| `accept_governance_address` | the proposed governance address | `NotFound` (no pending change); `Unauthorized` (not the proposed address) | none |
+| `cancel_governance_address_change` | current governance address (the contract itself until one is set) | `NotFound` (no pending change); authorization failure | none |
 
 ### Read-only queries
 
@@ -236,6 +262,8 @@ The proposal bond is the only token custody in this contract.
 | `get_proposal_status` | none | `NotFound`; `DeadlineReached` on lazy status evaluation |
 | `get_proposal_count` | none | No errors |
 | `get_proposals` | none | `InvalidInput` for zero limit; `ArithmeticOverflow`; `NotFound` |
+| `get_proposal_ids_by_status` | none | `InvalidInput` for zero limit |
+| `get_proposals_batch` | none | Ordered list of `ProposalLookupResult` (`Found` / `Missing`) for up to 50 proposal IDs; `InvalidInput` if exceeded |
 | `has_voted` | none | `NotFound`; `NotInitialized` |
 | `get_vote_receipt` | none | `NotFound` for an unknown proposal; no-vote receipt otherwise |
 | `get_vote_snapshot` | none | Snapshot ledger, timestamp and weight; zero weight for a non-voter; `NotFound` for an unknown proposal |
@@ -245,9 +273,18 @@ The proposal bond is the only token custody in this contract.
 | `get_proposal_policy` | none | Governance policy snapshotted onto the proposal; `NotFound` |
 | `get_voting_start` | none | Voting start timestamp (`0` when not delayed); `NotFound` |
 | `get_governance_policy` | none | Currently configured governance policy |
+| `get_supermajority_threshold` | none | Configured supermajority threshold in basis points (`5000..=10000`), or `None` when unset |
+| `get_min_proposer_voting_power` | none | Minimum effective voting power; `0` when unset |
+| `get_execution_grace_period` | none | Grace period in seconds; `0` means unlimited |
+| `get_abstain_votes` | none | Total abstain weight; `NotFound` for an unknown proposal |
+| `get_vote_reason` | none | Optional 32-byte reason hash for the voter |
 | `get_delegate` | none | Address the account delegated to, or `None` |
+| `get_guardian` | none | Currently configured guardian address, or `None` |
 | `get_voting_power` | none | Own balance plus weight delegated in transitively; `0` for an account that has delegated away or before initialization |
 | `get_active_proposal_count` | none | No errors |
+| `proposals_for_voter` | none | Ids in first-vote order, at most 100 per page; empty for a voter with no votes |
+| `get_pending_governance_address` | none | Proposed governance address, or `None` |
+| `get_proposals_by_proposer` | none | `InvalidInput` (limit of zero or above 50); ids in creation order |
 
 ## Subscription Payments
 
@@ -275,6 +312,7 @@ opt-in.
 | `charge` | provider | `NotFound`; `InvalidInput` (not due, paused, cancelled, or past due); `ArithmeticOverflow`; `TokenTransferFailed` | pull mode: subscriber → provider by `transfer_from` under the subscriber's allowance (no subscriber signature); prepaid mode: contract → provider |
 | `deposit` | subscriber | `NotFound`; `InvalidInput` (cancelled or non-positive amount); `ArithmeticOverflow`; `TokenTransferFailed` | subscriber → contract, credited as prepaid balance |
 | `withdraw_balance` | subscriber | `NotFound`; `InsufficientFunds`; `InvalidInput` (non-positive amount); `TokenTransferFailed` | contract → subscriber |
+| `recover_surplus` | subscriber | `NotFound`; `InsufficientFunds` (nothing recoverable); `ArithmeticOverflow` (period derivation); `TokenTransferFailed` | contract → subscriber, prepaid balance above the open period's amount while `Active`/`Paused`, or the whole remainder once `PastDue`/`Cancelled` |
 | `configure_auto_topup` | subscriber | `NotFound`; `Unauthorized`; `InvalidInput` (non-positive topup, negative threshold, cancelled) | none now; authorizes a subscriber → contract pull during a later charge, spending the subscriber's allowance |
 | `disable_auto_topup` | subscriber | `NotFound`; `Unauthorized`; idempotent | none |
 | `charge_catchup` | provider | `NotFound`; `InvalidInput` (past due, bad period count, cancelled, paused); `ArithmeticOverflow`; `TokenTransferFailed` | pull mode: subscriber → provider by `transfer_from` under the subscriber's allowance (no subscriber signature) |
@@ -285,6 +323,10 @@ opt-in.
 | `cancel` | subscriber | `NotFound`; `InvalidInput` (already `Cancelled`) | none; prepaid balance is not refunded here |
 | `cancel_by_provider` | provider | `NotFound`; `InvalidInput` (already `Cancelled`); `TokenTransferFailed` | contract → subscriber, unspent prepaid balance |
 | `touch_ttl` | none (keeper) | `NotFound` (no subscription record) | none; extends the persistent entry TTL only |
+| `create_plan` | provider | `InvalidInput` (non-positive amount or period, or invalid quota); `ArithmeticOverflow` | none |
+| `subscribe_to_plan` | subscriber | `NotFound`; `InvalidState` (plan withdrawn) | none at creation; later pull-mode charges spend the subscriber's token allowance to this contract |
+| `change_to_plan` | subscriber and provider | `NotFound`; `InvalidInput` (inactive subscription or plan, different provider, token or period, identical terms, or usage already recorded); `ArithmeticOverflow` | none; grants prorated credit |
+| `cancel_plan` | provider | `NotFound`; `InvalidInput` (already withdrawn) | none; existing subscriptions keep their terms |
 
 ### Read-only queries
 
@@ -298,11 +340,14 @@ opt-in.
 | `get_auto_topup` | none | Returns `None` when auto-topup is not configured |
 | `get_usage` | none | `NotFound`; an unused metric reads as a zeroed record |
 | `quote_period` | none | `NotFound`; uses the same derivation as `charge` |
+| `recoverable_surplus` | none | `NotFound`; `ArithmeticOverflow` (period derivation); returns `0` when nothing is recoverable |
 | `get_subscription` | none | `NotFound` for an unknown subscription |
 | `get_trial_end` | none | Trial end timestamp, or `None` when the subscription has no trial |
 | `get_subscription_count` | none | No errors |
 | `subscriptions_for_subscriber` | none | `InvalidInput` for zero limit; empty page when out of bounds |
 | `subscriptions_for_provider` | none | `InvalidInput` for zero limit; empty page when out of bounds |
+| `get_plan` | none | `NotFound` for an unknown plan |
+| `plan_count` | none | Returns `0` before any plan exists |
 
 ## Marketplace Royalties
 
@@ -328,21 +373,43 @@ settlement. One payer signature covers every nested token transfer in a batch.
 | `settle_sale` | collection and payer | `NotFound`; `InvalidInput` (non-positive amount); `ArithmeticOverflow`; `TokenTransferFailed` | payer → seller, then payer → each royalty recipient |
 | `settle_sales` | collection and payer (one authorization covers the batch) | `NotFound`; `InvalidInput` (empty or oversized batch, non-positive amount); `ArithmeticOverflow`; `TokenTransferFailed` | payer → every seller, then payer → each royalty recipient; all-or-nothing |
 | `touch_ttl` | none (keeper) | `NotFound` (no royalty config for the collection) | none; extends persistent entry TTLs only |
+| `set_minimum_sale_amount` | collection | `InvalidInput` (negative minimum) | none; `0` clears the minimum |
+| `set_minimum_sale` | collection | `InvalidInput` (negative minimum) | none; alias of `set_minimum_sale_amount` |
+| `add_exempt_seller` | collection | host authorization failure only; returns no `ForgeError` (adding a listed seller again is not `InvalidInput`) | none |
+| `remove_exempt_seller` | collection | host authorization failure only; returns no `ForgeError` (removing an unlisted seller is not `NotFound`) | none |
+| `set_exempt_sellers` | collection | host authorization failure only; returns no `ForgeError` (an empty list is not `InvalidInput`; it clears the set) | none; replaces the whole set |
+| `set_settlement_tokens` | collection | host authorization failure only; returns no `ForgeError` (an empty list is not `InvalidInput`; it clears the allowlist) | none |
+| `set_royalty_expiry` | collection | host authorization failure only; returns no `ForgeError` (a past timestamp is not `InvalidInput`; it ends royalties at once) | none; `None` clears the expiry |
 
 ### Read-only queries
 
 | Entrypoint | Auth | Notes / failures |
 | --- | --- | --- |
+| `validate_royalty_splits` | none | Returns the `InvalidInput` that `set_royalty_splits` would for the same split and cap; writes nothing |
 | `get_max_royalty_cap` | none | Returns 10,000 bps when no cap is configured |
+| `get_collection_config` | none | `NotFound` for an unknown collection; full snapshot of royalty, splits, tiers, max cap, and pending rotations |
+| `get_recipient_earnings` | none | Lifetime royalties paid to the recipient in the given token; zero before any payout |
 | `get_royalty` | none | `NotFound` for an unknown collection; legacy view of a split |
 | `get_royalty_splits` | none | `NotFound` for an unknown collection |
+| `get_configured_collections` | none | `InvalidInput` (`limit` zero or above 20) |
 | `get_royalty_tiers` | none | Configured price-bracket tiers; empty when none are set |
 | `get_royalty_increase_delay` | none | Delay in seconds; 0 when unset |
 | `get_pending_royalty` | none | Scheduled increase and its `effective_at`, or `None` |
 | `get_pending_rotation` | none | Proposed new recipient, or `None` when no rotation is pending |
 | `get_settlement_summary` | none | `NotFound` until the first successful settlement |
+| `get_settlement_summary_for_token` | none | `NotFound` until the first successful settlement in that token |
 | `quote_sale` | none | `NotFound`; `InvalidInput` (non-positive amount); `ArithmeticOverflow` |
+| `quote_sales` | none | `NotFound`; `InvalidInput` (empty or oversized batch, non-positive amount); `ArithmeticOverflow` — the same errors as `settle_sales`, without moving tokens or writing storage |
 | `preview_settlement` | none | `NotFound`; `InvalidInput` (non-positive amount) |
+| `get_minimum_sale_amount` | none | Returns `0` when no minimum is configured |
+| `get_minimum_sale` | none | Alias of `get_minimum_sale_amount` |
+| `get_exempt_sellers` | none | Returns an empty list when none are exempt |
+| `is_exempt_seller` | none | Returns `false` for an unknown collection |
+| `get_recipient_collections` | none | `InvalidInput` (zero limit); at most 100 per page, order not guaranteed after removals |
+| `get_collections_for_recipient` | none | Alias of `get_recipient_collections` |
+| `get_settlement_tokens` | none | Returns an empty list when any token is allowed |
+| `get_max_royalty_recipients` | none | Constant cap on recipients per split (`5`) |
+| `get_royalty_expiry` | none | Ledger timestamp from which sales pay no royalty, or `None` |
 
 ## Token transfer authority summary
 

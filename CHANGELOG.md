@@ -8,6 +8,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Subscription plan tiers and proration.** Providers can publish reusable
+  pricing and metering tiers; subscribers can join or switch active
+  subscriptions between compatible tiers with unused-period base-price
+  credit. Catalog withdrawal blocks future enrollment without changing existing
+  subscriptions. See `docs/contracts/subscription-payments.md`.
+- **Shared error mapping for clients.** `soroban-forge-shared-utils` adds
+  `ForgeError::ALL`, `code`/`from_code`/`TryFrom<u32>`, `name`, `category`
+  and `is_retryable`, and a typed `SdkError` (contract, unknown code, abort,
+  decode, RPC and timeout failures) with `from_try_call` for generated clients'
+  `try_*` results and helpers for RPC and timeout errors. Tests cover the
+  round-trips and check the names against the TypeScript `FORGE_ERRORS`
+  registry. Docs: `docs/contracts/errors.md` (#1011).
+- **Real-time indexer ingestion with reorg handling.** `createIngestor` streams
+  the six contracts' events from RPC with cursor pagination, persists its cursor
+  and recent ledger hashes (`FileIngestionStore` writes atomically), resumes after
+  a restart, and rolls back and replays ledgers when a stored ledger hash changes.
+  It exposes metrics (with a Prometheus renderer) and alert hooks. Docs:
+  `indexer/docs/ingestion.md` (#1004).
+- **DAO voter proposal history.** `proposals_for_voter` returns bounded,
+  oldest-first pages of first votes recorded by the per-voter index (#848).
+- **Marketplace settlement token allowlist.** Collections can restrict or
+  clear allowed payment tokens, including for batch settlements (#858).
+- **Readable royalty split cap.** `get_max_royalty_recipients` exposes the
+  existing five-recipient limit (#865).
+- **Marketplace authorization regressions.** Explicit authorization trees
+  cover tier, cap and recipient rotation entrypoints (#871).
+- **Royalty split dry run.** `validate_royalty_splits` returns the error
+  `set_royalty_splits` would, or success, without authorization or writes (#864).
+- **Batch quote for marketplace royalties.** `quote_sales(collection, sales)`
+  quotes up to 20 sales at once, taking the same `sales` argument as
+  `settle_sales`, and returns every per-sale quote with the gross, royalty and
+  seller totals. It runs the same validation and split code as `settle_sales`,
+  so it fails with the same errors and matches what settlement pays, and it
+  moves no tokens and writes nothing. The generated TypeScript clients, ABI
+  fixture and manifest include it.
+- **Marketplace integration guide.** `docs/contracts/marketplace-royalties-integration.md`
+  walks through quoting, authorizing, `settle_sale`, `settle_sales` and the
+  errors to handle. Its code samples run against the generated client in the
+  SDK tests.
+- **Royalty cap and TTL tests.** Property tests check that tiers, splits and
+  the max cap never let a royalty exceed the cap, and TTL boundary tests cover
+  configurations and pending rotations across long gaps between sales.
+- **Marketplace royalties collection listing.** `get_configured_collections`
+  returns the collections with royalties configured, one bounded page at a
+  time (#861).
 - **Admin area on the example site.** `/admin` asks for a password, then lets
   a maintainer assign issues to their Drips applicants (read from the
   application comments Drips posts, with each applicant's message), approve fork
@@ -18,6 +63,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   secrets are set (see `docs/VERCEL-DEPLOYMENT.md`).
 
 ### Changed
+- **Settlement keeps the max royalty cap alive.** `distribute`, `settle_sale`
+  and `settle_sales` now extend the collection's max-cap entry along with its
+  split, tiers and summary. Before, only `touch_ttl` did, so a collection that
+  kept selling could let its cap entry run out while the rest stayed alive.
 - **Testnet runs the v0.2.1 release.** All six contracts are deployed from
   the v0.2.1 release WASMs and proven in one run
   (`docs/testnet/contracts-v0.2.1-receipt.json`); the proof script now
@@ -26,6 +75,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `scripts/demo-testnet.sh` point to the new addresses, and the
   unreleased-build footnotes are gone. All six WASMs were rebuilt outside CI
   and match the release assets byte for byte.
+
+### Security
+- RUSTSEC-2026-0576 (`heapless` `IndexMap::truncate` could corrupt the map
+  before 0.9.4) is resolved by the soroban-sdk 30 upgrade, which resolves
+  `heapless` 0.9.4 through `stellar-strkey` 1.0.0. `deny.toml` now bans
+  `heapless` versions below 0.9.4 so a future downgrade cannot reintroduce
+  the unsound implementation (#883).
+- RUSTSEC-2024-0436 (`paste` is unmaintained) is resolved by patching the
+  transitive `paste` dependency to a local compatibility shim
+  (`crates/paste-compat`) that re-exports the maintained `pastey` fork.
+  `paste` is only pulled in by soroban-sdk's host-side dependencies (`ark-ff`
+  and `wasmi_core`), so no contract WASM changes.
+- RUSTSEC-2026-0543 (`chrono` is unmaintained) is ignored in
+  `.cargo/audit.toml` and both audit workflows, with the reason recorded
+  there. No crate in this workspace uses `chrono` and it is never compiled: it
+  is only the optional `chrono` dependency of `serde_with`, pulled in by
+  `stellar-xdr` and `soroban-ledger-snapshot`, and no patched release exists
+  because every version is affected.
 
 ## [0.2.1] - 2026-12-09
 

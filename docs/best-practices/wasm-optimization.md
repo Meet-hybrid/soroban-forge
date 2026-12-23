@@ -1,6 +1,8 @@
 # WASM Optimization
 
-Target < 100KB per contract.
+Per-contract limits live in [`reports/wasm-size-budgets.json`](../../reports/wasm-size-budgets.json);
+see [WASM Size Budgets](../WASM-SIZE-BUDGETS.md) for CI enforcement and the
+budget update process. Aim for < 100KB per contract.
 
 Techniques:
 - Use `opt-level = "z"` in release profile.
