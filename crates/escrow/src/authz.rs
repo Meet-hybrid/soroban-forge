@@ -1399,3 +1399,218 @@ fn blank_envelope_aborts_basket_create_and_writes_nothing() {
     let id = client.create_basket(buyer, seller, arbiter, &assets, &TIMEOUT);
     assert_eq!(id, 1);
 }
+
+// -----------------------------------------------------------------------
+// approve_milestone — negative authorization
+// -----------------------------------------------------------------------
+
+fn setup_milestone() -> (
+    soroban_sdk::Env,
+    soroban_sdk::Address, // token
+    soroban_sdk::token::Client<'static>,
+    soroban_sdk::Address, // contract_id
+    SorobanForgeEscrowClient<'static>,
+    soroban_forge_test_utils::TestAccounts,
+) {
+    let env = soroban_sdk::Env::default();
+    env.mock_all_auths();
+    env.ledger().set_timestamp(START);
+
+    let admin = soroban_sdk::Address::generate(&env);
+    let sac = env.register_stellar_asset_contract_v2(admin.clone());
+    let token = sac.address();
+    let token_admin = soroban_sdk::token::StellarAssetClient::new(&env, &token);
+
+    let contract_id = env.register(crate::Escrow, ());
+    let client = SorobanForgeEscrowClient::new(&env, &contract_id);
+    let accounts = soroban_forge_test_utils::TestAccounts::generate(&env);
+    token_admin.mint(&accounts.user1, &AMOUNT);
+
+    let tc = soroban_sdk::token::Client::new(&env, &token);
+    (env, token, tc, contract_id, client, accounts)
+}
+
+#[test]
+fn approve_milestone_rejects_seller_signature() {
+    let (env, token, tc, contract_id, client, accounts) = setup_milestone();
+    let buyer = &accounts.user1;
+    let seller = &accounts.user2;
+    let arbiter = &accounts.arbiter;
+
+    let mut amounts = Vec::new(&env);
+    amounts.push_back(AMOUNT / 2);
+    amounts.push_back(AMOUNT - AMOUNT / 2);
+    let id = client.create_milestone_escrow(buyer, seller, arbiter, &token, &amounts, &TIMEOUT);
+    client.deposit(&id);
+
+    env.mock_auths(&[MockAuth {
+        address: seller,
+        invoke: &MockAuthInvoke {
+            contract: &contract_id,
+            fn_name: "approve_milestone",
+            args: (id, 0_u32).into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
+
+    let res = client.try_approve_milestone(&id, &0);
+    assert_auth_abort!(res);
+    assert_eq!(tc.balance(&contract_id), AMOUNT);
+    assert_eq!(tc.balance(seller), 0);
+    assert_eq!(client.get_status(&id), EscrowStatus::Funded);
+}
+
+#[test]
+fn approve_milestone_rejects_arbiter_signature() {
+    let (env, token, tc, contract_id, client, accounts) = setup_milestone();
+    let buyer = &accounts.user1;
+    let seller = &accounts.user2;
+    let arbiter = &accounts.arbiter;
+
+    let mut amounts = Vec::new(&env);
+    amounts.push_back(AMOUNT / 2);
+    amounts.push_back(AMOUNT - AMOUNT / 2);
+    let id = client.create_milestone_escrow(buyer, seller, arbiter, &token, &amounts, &TIMEOUT);
+    client.deposit(&id);
+
+    env.mock_auths(&[MockAuth {
+        address: arbiter,
+        invoke: &MockAuthInvoke {
+            contract: &contract_id,
+            fn_name: "approve_milestone",
+            args: (id, 0_u32).into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
+
+    let res = client.try_approve_milestone(&id, &0);
+    assert_auth_abort!(res);
+    assert_eq!(tc.balance(&contract_id), AMOUNT);
+    assert_eq!(client.get_status(&id), EscrowStatus::Funded);
+}
+
+#[test]
+fn approve_milestone_accepts_buyer_signature() {
+    let (env, token, tc, contract_id, client, accounts) = setup_milestone();
+    let buyer = &accounts.user1;
+    let seller = &accounts.user2;
+    let arbiter = &accounts.arbiter;
+
+    let mut amounts = Vec::new(&env);
+    amounts.push_back(AMOUNT / 2);
+    amounts.push_back(AMOUNT - AMOUNT / 2);
+    let id = client.create_milestone_escrow(buyer, seller, arbiter, &token, &amounts, &TIMEOUT);
+    client.deposit(&id);
+
+    env.mock_auths(&[MockAuth {
+        address: buyer,
+        invoke: &MockAuthInvoke {
+            contract: &contract_id,
+            fn_name: "approve_milestone",
+            args: (id, 0_u32).into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
+
+    client
+        .try_approve_milestone(&id, &0)
+        .expect("outer ok")
+        .expect("contract ok");
+    assert_eq!(tc.balance(seller), AMOUNT / 2);
+    assert_eq!(tc.balance(&contract_id), AMOUNT - AMOUNT / 2);
+}
+
+#[test]
+fn approve_milestone_rejects_signature_over_different_index() {
+    let (env, token, tc, contract_id, client, accounts) = setup_milestone();
+    let buyer = &accounts.user1;
+    let seller = &accounts.user2;
+    let arbiter = &accounts.arbiter;
+
+    let mut amounts = Vec::new(&env);
+    amounts.push_back(AMOUNT / 2);
+    amounts.push_back(AMOUNT - AMOUNT / 2);
+    let id = client.create_milestone_escrow(buyer, seller, arbiter, &token, &amounts, &TIMEOUT);
+    client.deposit(&id);
+
+    // The buyer arms a signature for index 1 but the call sends index 0.
+    env.mock_auths(&[MockAuth {
+        address: buyer,
+        invoke: &MockAuthInvoke {
+            contract: &contract_id,
+            fn_name: "approve_milestone",
+            args: (id, 1_u32).into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
+
+    let res = client.try_approve_milestone(&id, &0);
+    assert_auth_abort!(res);
+    assert_eq!(tc.balance(&contract_id), AMOUNT);
+}
+
+// -----------------------------------------------------------------------
+// execute_milestone — permissionless (no authorization required)
+// -----------------------------------------------------------------------
+
+#[test]
+fn execute_milestone_requires_no_authorization() {
+    let (env, token, tc, _contract_id, client, accounts) = setup_milestone();
+    let buyer = &accounts.user1;
+    let seller = &accounts.user2;
+    let arbiter = &accounts.arbiter;
+
+    let milestone_deadline = START + 100;
+    let mut amounts = Vec::new(&env);
+    amounts.push_back(AMOUNT / 2);
+    amounts.push_back(AMOUNT - AMOUNT / 2);
+    let mut deadlines = Vec::new(&env);
+    deadlines.push_back(milestone_deadline);
+    deadlines.push_back(milestone_deadline + 100);
+
+    let id = client.create_milestone_escrow_v2(
+        buyer, seller, arbiter, &token, &amounts, &deadlines, &TIMEOUT,
+    );
+    client.deposit(&id);
+
+    env.ledger().set_timestamp(milestone_deadline + 1);
+    // No authorization entries at all: execute_milestone must succeed because
+    // it has no require_auth and is permissionless.
+    env.mock_auths(&[]);
+    client
+        .try_execute_milestone(&id, &0)
+        .expect("outer ok")
+        .expect("contract ok");
+    assert_eq!(tc.balance(seller), AMOUNT / 2);
+    assert_eq!(client.get_status(&id), EscrowStatus::Funded);
+}
+
+#[test]
+fn blank_envelope_does_not_block_execute_milestone() {
+    let (env, token, tc, _contract_id, client, accounts) = setup_milestone();
+    let buyer = &accounts.user1;
+    let seller = &accounts.user2;
+    let arbiter = &accounts.arbiter;
+
+    let milestone_deadline = START + 100;
+    let mut amounts = Vec::new(&env);
+    amounts.push_back(AMOUNT);
+    let mut deadlines = Vec::new(&env);
+    deadlines.push_back(milestone_deadline);
+
+    let id = client.create_milestone_escrow_v2(
+        buyer, seller, arbiter, &token, &amounts, &deadlines, &TIMEOUT,
+    );
+    client.deposit(&id);
+
+    env.ledger().set_timestamp(milestone_deadline + 1);
+    // set_auths(&[]) is a blank envelope: every require_auth fails.
+    // execute_milestone has no require_auth, so it must succeed even here.
+    env.set_auths(&[]);
+    client
+        .try_execute_milestone(&id, &0)
+        .expect("outer ok")
+        .expect("execute_milestone must be permissionless even with blank envelope");
+    assert_eq!(tc.balance(seller), AMOUNT);
+    assert_eq!(client.get_status(&id), EscrowStatus::Completed);
+}

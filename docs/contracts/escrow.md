@@ -31,7 +31,9 @@ fn touch_ttl(escrow_id) -> Result<(), ForgeError>              // either record 
 
 // Milestone schedules (single-token escrows with a fixed payment plan)
 fn create_milestone_escrow(buyer, seller, arbiter, token, amounts: Vec<i128>, timeout) -> Result<u64, ForgeError>
+fn create_milestone_escrow_v2(buyer, seller, arbiter, token, amounts: Vec<i128>, deadlines: Vec<u64>, timeout) -> Result<u64, ForgeError>
 fn approve_milestone(escrow_id, index: u32) -> Result<(), ForgeError>      // buyer; next unpaid only
+fn execute_milestone(escrow_id, index: u32) -> Result<(), ForgeError>      // permissionless after per-milestone deadline
 fn get_milestones(escrow_id) -> Result<Vec<Milestone>, ForgeError>
 
 // Multi-asset baskets (additive; the single-token interface above is unchanged)
@@ -161,6 +163,64 @@ without overflow.
 The invariant is maintained in the successful cancel path only: missing ids,
 non-`Pending` records, and failed authorization do not alter either party's
 index. No entrypoint signatures or generated TypeScript ABI changed.
+
+## Milestone Schedules
+
+A milestone escrow is a single-token escrow whose seller is paid in fixed,
+ordered tranches. All existing lifecycle paths — deposit, dispute, refund,
+refund_expired, resolve — work on the remaining (unpaid) balance unchanged.
+Ad-hoc `release`, `release_partial`, and `request_release` are blocked.
+
+### create_milestone_escrow
+
+Creates a milestone escrow with no per-milestone deadlines. The `amounts`
+vector must have between 1 and `MAX_MILESTONES` (20) positive entries summing
+to at most `i128::MAX`. Buyer-authorized at creation.
+
+### create_milestone_escrow_v2
+
+Creates a milestone escrow with a per-milestone deadline vector. `deadlines`
+must be the same length as `amounts`. Each deadline is a Unix timestamp (seconds);
+use `0` to leave a milestone without an expiry path. After a milestone's
+deadline passes, `execute_milestone` may be called by anyone to pay the seller
+without buyer approval.
+
+### approve_milestone
+
+Buyer-authorized. Pays exactly `amounts[index]` to the seller, but only for
+the **next unpaid** milestone. Out-of-order, repeated, or past-end approvals
+return `InvalidInput`. The final approval transitions the escrow to
+`Completed` and emits a terminal `Released` event in addition to
+`MilestoneReleased`.
+
+### execute_milestone
+
+**Permissionless** (no authorization required). Pays the next unpaid
+milestone to the seller after its `deadline` has passed. Requires:
+- The escrow is `Funded`.
+- `index` equals `schedule.paid` (the next unpaid milestone in order).
+- The milestone has a non-zero `deadline` (milestones created without a
+  deadline always return `InvalidInput`).
+- The current ledger timestamp is strictly greater than `deadline`.
+
+Returns `DeadlineReached` if the deadline has not yet passed (consistent with
+`refund_expired` semantics). Emits `MilestoneExecuted` (not `MilestoneReleased`).
+The final milestone also emits a terminal `Released`.
+
+### Milestone gating and partial refunds
+
+Milestones are always paid strictly in index order. Dispute, refund, or
+arbiter resolution on a partially-paid milestone escrow settles only the
+unpaid remainder; already-paid milestones are never clawed back.
+
+**Conservation property:** `paid_to_seller + refunded_to_buyer + held_in_contract == funded_total`
+at every step of a milestone schedule.
+
+### Events
+
+- `MilestoneReleased { escrow_id, index, amount }` — emitted by `approve_milestone`.
+- `MilestoneExecuted { escrow_id, index, amount }` — emitted by `execute_milestone`.
+- Final milestone of either path also emits `Released { escrow_id, data }`.
 
 ## Lifecycle
 

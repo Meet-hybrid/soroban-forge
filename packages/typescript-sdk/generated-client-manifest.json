@@ -1,14 +1,14 @@
 {
   "schema": "soroban-forge-generated-clients-v1",
-  "generatedAt": "2026-12-23T16:34:04.871Z",
-  "generationCommit": "3e3b7ee314b52656a0da4dd2162b34ecd5b4e94c",
+  "generatedAt": "2026-12-23T16:36:22.623Z",
+  "generationCommit": "565d417257c1054e3f9eb5ad6bf44a76ebbfcb52",
   "contracts": [
     {
       "crateName": "soroban-forge-escrow",
       "clientModule": "escrow",
       "contractVersion": "0.2.1",
       "generatedFiles": {
-        "src/clients/escrow.ts": "8b55515ec89aa1edd78186ce8ff52eb6f989506a07439ebaef539c5577a1f53c"
+        "src/clients/escrow.ts": "3cbe345f684a49fe17eafe3acf240053efc0bd32a4b667e3d41ff35625c2c60a"
       }
     },
     {
