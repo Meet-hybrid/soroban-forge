@@ -1,7 +1,8 @@
 # Vesting Contract
 
-Time-locked token release in two shapes: a cliff plus linear release, or an
-explicit table of unlock tranches.
+Time-locked token release in three shapes: a cliff plus linear release, an
+explicit table of discrete unlock tranches, or a table of independently
+cliffed linear tranches.
 
 ## Interface
 
@@ -16,7 +17,12 @@ fn reassign_beneficiary(schedule_id, new_beneficiary) -> Result<(), ForgeError>
 fn create_tranche_schedule(funder, beneficiary, token, tranches: Vec<Tranche>) -> Result<u64, ForgeError>
 fn get_tranche_schedule(schedule_id) -> Result<TrancheSchedule, ForgeError>
 fn revoke_tranche_schedule(schedule_id) -> Result<i128, ForgeError>
-// both kinds
+// cliffed tranches (per-tranche cliff + linear duration)
+fn create_tranche_vesting_schedule(funder, beneficiary, token, tranches: Vec<VestingTranche>) -> Result<u64, ForgeError>
+fn get_tranche_vesting_schedule(schedule_id) -> Result<TrancheVestingSchedule, ForgeError>
+fn claim_tranche(schedule_id, tranche_index: u32) -> Result<i128, ForgeError>
+fn claimable_tranche(schedule_id, tranche_index: u32) -> Result<i128, ForgeError>
+// all kinds
 fn claim(schedule_id) -> Result<i128, ForgeError>
 fn claim_for(schedule_id, beneficiary) -> Result<i128, ForgeError>
 fn claimable(schedule_id) -> Result<i128, ForgeError>
@@ -89,6 +95,43 @@ creation:
 A first tranche at `unlock_at == 0` unlocks at the creation timestamp — the
 "TGE tranche" of a typical agreement. The table is validated, stored once, and
 immutable afterwards.
+
+### Cliffed-tranche shape (issue #1005)
+
+`VestingTranche { amount, cliff, duration }` is a different shape from the
+discrete `Tranche { unlock_at, amount }`: each entry vests its own `amount`
+**linearly** from its own `cliff` offset through its own `duration` offset
+(both seconds measured from the shared schedule start), independently of every
+other entry. Tranches may overlap or have unrelated cliffs and durations.
+
+```text
+tranche 0: 0 ----cliff 0-------------------- duration 1_000  => 1_000 linear
+tranche 1: 0 --------cliff 500-------------------- duration 2_000 => 2_000 linear
+tranche 2: 0 -------------cliff 1_000-------------------- duration 4_000 => 3_000 linear
+```
+
+Validation at creation: non-empty table of at most `MAX_TRANCHES` entries,
+every `amount > 0`, `duration > 0`, `duration <= MAX_VESTING_DURATION`,
+`cliff <= duration`, sum fitting in `i128`, and `funder != beneficiary`.
+Creation requires both funder and beneficiary signatures and pulls the total
+from the funder into custody before writing the persistent record.
+
+- Each tranche's vested amount at elapsed time `t` is `0` before its cliff,
+  `amount` at/after its duration, and
+  `floor(amount * (t - cliff) / (duration - cliff))` in between.
+- `claimable(schedule_id)` / `claim(schedule_id)` aggregate all tranches;
+  `claimable_tranche` / `claim_tranche(schedule_id, index)` read or claim one
+  zero-based tranche and leave the others untouched. Per-tranche claimed
+  counters (`tranche_claimed`) keep both entrypoints reconciled, and each
+  tranche's floor residue is paid by its final claim.
+- An out-of-range index returns `ForgeError::TrancheIndexOutOfRange`.
+- `create_tranche_vesting_schedule` publishes `TrancheVestingCreated`;
+  `claim_tranche` and aggregate `claim` publish `TrancheClaimed` for each
+  tranche that paid a non-zero amount.
+- Reassignment and the existing revocation/refund entrypoints remain scoped
+  to linear and discrete-tranche schedules; a cliffed-tranche id returns
+  `NotFound` there and cannot be reassigned. All three kinds share the id
+  counter, persistent storage layout, TTL keeper, and enumeration indexes.
 
 ## Release Formula
 
@@ -229,6 +272,8 @@ atomically in the same call.
   beneficiary.
 - `claimable`, `claimable_for`, `preview_claimable`, `preview_tranche`, `get_status`, `get_schedule`, and
   `get_tranche_schedule` are read-only views.
+- `touch_ttl(schedule_id)` requires no signer: any account may pay to extend a
+  live schedule's persistent TTL without changing its state.
 
 ## Claimable preview with timestamp
 
@@ -275,37 +320,86 @@ for an explicit beneficiary:
 
 ## Storage Layout & Upgrade Compatibility
 
-The vesting contract uses instance storage partitioned into four key variants:
+Schedule-scoped records are **persistent** per-id entries, so storage cost and
+TTL scale per schedule rather than with a single shared instance map:
 
 ```rust
 enum DataKey {
-    /// Holds a `VestingSchedule` record keyed by monotonic schedule id.
+    /// Persistent linear `VestingSchedule` record (legacy instance fallback).
     Schedule(u64),
-    /// Holds a `TrancheSchedule` record keyed by the same id space.
+    /// Persistent discrete-unlock `TrancheSchedule` record.
     TrancheSchedule(u64),
-    /// Monotonic id counter (`u64`), initialized at 0 and incremented on each schedule creation.
+    /// Persistent cliffed-tranche `TrancheVestingSchedule` record.
+    TrancheVesting(u64),
+    /// Instance-only monotonic id counter (`u64`).
     Count,
-    /// Frozen, unclaimed amount owed to a former beneficiary.
+    /// Persistent frozen, unclaimed amount owed to a former beneficiary.
     FormerBeneficiaryClaim(u64, Address),
+    /// Persistent unvested amount already refunded to a funder.
+    RevokedRefund(u64),
+    /// Persistent creation-order enumeration indexes.
+    BeneficiaryIndex(Address),
+    FunderIndex(Address),
+    /// Instance-only legacy index boundary.
+    LegacyIndexEnd,
+    /// Persistent pending reassignment proposal.
+    PendingBeneficiary(u64),
 }
 ```
 
-### Storage Model
+### Storage Model & TTL Keepers
 
-- **`DataKey::Count`**: Stores a single `u64` representing the highest allocated schedule id. Next id allocation uses checked addition (`checked_add(1)`), returning `ForgeError::ArithmeticOverflow` on counter saturation.
-- **`DataKey::Schedule(u64)`**: Stores the `VestingSchedule` struct containing funder, current beneficiary, token address, total amount, start timestamp, cliff duration, total duration, total claimed amount, the current assignment's vested snapshot and claimed amount, reassignment count, optional frozen vested amount (`revoked_vested`), and derived lifecycle status.
-- **`DataKey::FormerBeneficiaryClaim(u64, Address)`**: Stores a former beneficiary's frozen, unclaimed balance for that schedule. The schedule id is part of the key, so balances from separate grants never mix.
-- **`DataKey::TrancheSchedule(u64)`**: Stores the `TrancheSchedule` struct containing funder, beneficiary, token address, total amount, start timestamp, the immutable unlock table, claimed amount, optional frozen unlocked amount (`revoked_unlocked`), refunded amount (`refunded_amount`), and derived lifecycle status.
-- Instance storage lifetime is bound to the contract instance. In environments with storage TTL expiration, the contract instance TTL must be maintained to prevent storage eviction.
+- **`DataKey::Schedule(u64)`** and **`DataKey::TrancheSchedule(u64)`**
+  hold the full linear and discrete-tranche records; **`DataKey::TrancheVesting(u64)`**
+  holds the cliffed-tranche record described above.
+- **`FormerBeneficiaryClaim(u64, Address)`**, **`RevokedRefund(u64)`** and
+  **`PendingBeneficiary(u64)`** are persistent per-id companion entries, so a
+  reassignment or revocation balance survives independently of the schedule
+  map. `FormerBeneficiaryClaim` is keyed by schedule id and address so grants
+  and beneficiaries never mix.
+- **`DataKey::Count`** and **`DataKey::LegacyIndexEnd`** are the only instance
+  entries; they are single small scalars written on creation/index migration.
+- Every persistent write bumps the entry's TTL with the shared 30-day
+  threshold/extend policy (`BUMP_THRESHOLD = 29 days`, `BUMP_AMOUNT = 30 days`
+  in ledger units).
+- **`touch_ttl(schedule_id)`** is a permissionless keeper call: it extends the
+  persistent schedule key (plus any present per-id companion entries) without
+  changing claimed/vested/status state, emits no events, and returns
+  `ForgeError::NotFound` when the id never existed or its persistent entry is
+  already archived. Call it before an idle schedule approaches expiry.
+- Expiry is fail-loud: an archived entry returns `ForgeError::NotFound` from
+  claim/claimable/views/touch_ttl and is never recreated with defaults. After
+  a ledger-entry restore (`RestoreFootprint` / protocol auto-restoration), the
+  restored record resumes with its saved state and bumped TTL. Tokens remain
+  at the contract address while a record is archived.
+
+### Migration from Instance Storage
+
+The persistent cutover keeps every `DataKey` variant unchanged, so it is a
+lazy, non-breaking migration from the earlier instance-only layout:
+
+1. Reads check persistent storage first and fall back to the legacy instance
+   key. Existing linear/tranche schedules, former-beneficiary balances,
+   `RevokedRefund` values and pending reassignments are served unchanged.
+2. The next state-changing call for a migrated record writes it to persistent
+   storage, bumps its TTL, and removes the legacy instance copy. `touch_ttl`
+   performs the same migration for an idle legacy schedule.
+3. New schedules only ever write persistent records. `claim`, `claimable`,
+   `get_schedule`, `get_tranche_schedule` and `get_status` behave identically
+   for both storage generations.
+4. Record schema changes remain breaking (see below) and require an explicit
+   data migration; the tier migration itself does not alter any record shape
+   or event payload.
 
 ### Upgrade Compatibility
 
-- **Key Segregation**: Because `DataKey::Schedule(u64)` and `DataKey::TrancheSchedule(u64)` use tuple variants and `DataKey::Count` is a unit variant, keys occupy non-overlapping namespaces within instance storage.
+- **Key Segregation**: `Schedule(u64)` and `TrancheSchedule(u64)` use tuple
+  variants and `Count` is a unit variant, so keys occupy non-overlapping
+  namespaces across both storage tiers. `touch_ttl` accepts either kind.
 - **Record Schema Evolution**:
-  - The `VestingSchedule` and `TrancheSchedule` structs are serialized via Soroban's `#[contracttype]`, where every struct field is a required key. The revocation/reassignment additions (`funder`, `revoked_vested`, `reassignment_vested`, `beneficiary_claimed`, and `reassignment_count` on `VestingSchedule`, plus `funder`, `revoked_unlocked`, and `refunded_amount` on `TrancheSchedule`) make this a **storage-breaking upgrade**: records written by an older build do not deserialize into the new types. Deployments must migrate or reset their instance storage before upgrading. The former-beneficiary key and `RevokedRefund` key are additive.
-  - Future additions to either struct must maintain backwards deserialization compatibility (e.g. using `Option<T>` for newly introduced optional fields, or migrating storage records upon upgrade) — note that `Option<T>` helps only for reading absent fields into an optional, not for the required-key encoding itself.
-  - Storage key enums must preserve existing discriminant ordering if extended (e.g. adding new key variants for administrative roles or persistent storage migration).
-- **Storage Tier Migration**: If migrating from instance storage to persistent storage with per-schedule TTL management (mirroring the Escrow contract architecture), schedule records and `FormerBeneficiaryClaim` entries can be migrated to persistent storage while retaining `DataKey::Count` in instance storage. Reassignment adds a key variant but no storage tier.
+  - The `VestingSchedule` and `TrancheSchedule` structs are serialized via Soroban's `#[contracttype]`, where every struct field is a required key. The revocation/reassignment additions (`funder`, `revoked_vested`, `reassignment_vested`, `beneficiary_claimed`, and `reassignment_count` on `VestingSchedule`, plus `funder`, `revoked_unlocked`, and `refunded_amount` on `TrancheSchedule`) make schema changes from older builds **storage-breaking**: such records do not deserialize into the current types. Deployments carrying those older schemas must migrate or reset their records before upgrading.
+  - Future additions to either struct must maintain backwards deserialization compatibility (e.g. migrating records upon upgrade).
+  - Storage key enums must preserve existing discriminant ordering when extended; new variants are appended.
 
 Tests live in-crate (`crates/vesting/src/lib.rs`) and run with
 `cargo test -p soroban-forge-vesting --all-targets --locked`.

@@ -17,6 +17,7 @@
     { "code": 14, "name": "SubscriptionPastDue", "doc": "A subscription is in the `PastDue` lapsed state and the requested operation cannot be performed until a catch-up charge restores it to `Active`. Kept distinct from [`ForgeError::DeadlineReached`] so a caller can tell a lapsed billing state from an argument that was merely too early." },
     { "code": 15, "name": "ProposerCooldown", "doc": "A proposer has reached the maximum allowed concurrent active proposals or is within the proposer cooldown window." },
     { "code": 16, "name": "ReleasePending", "doc": "A seller's release request is waiting out its review window, so the buyer cannot take the funds back by refunding. The buyer can approve the release or raise a dispute instead. Kept distinct from [`ForgeError::InvalidInput`] so a wallet can explain why the refund was refused and offer the dispute path." },
-    { "code": 17, "name": "InvalidState", "doc": "The current lifecycle state does not allow the operation." }
+    { "code": 17, "name": "InvalidState", "doc": "The current lifecycle state does not allow the operation." },
+    { "code": 18, "name": "TrancheIndexOutOfRange", "doc": "A tranche index passed to a per-tranche vesting operation is outside the schedule's tranche table; inspect the recorded tranche count and retry with a valid zero-based index." }
   ]
 }

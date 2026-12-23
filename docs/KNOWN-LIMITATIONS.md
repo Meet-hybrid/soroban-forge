@@ -53,19 +53,15 @@ while a proposal is open, changing the influence represented by those
 accounts. This is a simple stake-weighted foundation, not a manipulation-
 resistant snapshot or delegation system.
 
-### 3. Instance-only storage outside escrow, multi-sig wallet, DAO governance, marketplace royalties, and subscriptions
+### 3. Persistent records still require TTL keepers
 
-Vesting schedule records remain in `env.storage().instance()` and face the
-byte-budget and TTL-expiry bricking problem. Subscription records moved to
-persistent storage with `touch_ttl`; their small counter and enumeration
-indexes remain in instance storage. Escrow, multi-sig wallet, DAO governance,
-and marketplace royalties also use persistent records with keeper entrypoints.
-Vesting keeps schedule records in `env.storage().instance()` and therefore
-still faces the byte-budget and TTL-expiry bricking problem. Subscription
-records use persistent storage; only their small counter and enumeration
-indexes remain in instance storage. Escrow, multi-sig wallet, DAO governance,
-and marketplace royalties migrated per-record data to persistent storage with
-`touch_ttl`/`touch_tx_ttl` keeper entrypoints.
+Vesting schedule records and per-id companion entries (`FormerBeneficiaryClaim`,
+`RevokedRefund`, `PendingBeneficiary`) now use persistent storage with
+`touch_ttl`; only its small counter and legacy index boundary remain in
+instance storage. Subscription records also use persistent storage with
+`touch_ttl`; their small counter and enumeration indexes remain in instance
+storage. Escrow, multi-sig wallet, DAO governance, and marketplace royalties
+use persistent records with `touch_ttl`/`touch_tx_ttl` keeper entrypoints.
 
 Persistent entries have their own TTL cost: a multi-sig transaction or DAO
 proposal that sits below threshold / waiting for votes still needs its TTL

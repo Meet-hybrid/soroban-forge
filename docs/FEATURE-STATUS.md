@@ -59,9 +59,10 @@ machine.
 | Revocation                    | ✅ Implemented     | Funder-only; freezes vesting at the revoke timestamp; reassignment is rejected after revocation, and prior frozen balances remain claimable if revocation follows reassignment |
 | Events                        | ✅ Implemented     | `BeneficiaryReassignedFrom` and `BeneficiaryReassignedTo` identify both parties and include vested-unclaimed amount and reassignment count |
 | Reassignment count            | ✅ Implemented     | Exposed in `VestingSchedule.reassignment_count` through `get_schedule` |
-| Storage                       | ✅ Instance-only   | Schedule-scoped former-beneficiary balances; linear schema additions are storage-breaking; no migration to persistent storage |
+| Storage                       | ✅ Persistent + TTL | Schedule, tranche, former-beneficiary, refund and pending entries are per-id persistent records with lazy legacy-instance fallback; `Count`/`LegacyIndexEnd` remain instance-only; permissionless `touch_ttl` keeper extends TTL without state change |
 | Tests                         | ✅ Implemented     | Exact same-ledger split, token settlement, schedule isolation, timeline invariants, auth rejection, event count, and revoke interaction |
 | `VestingSchedule.token` field | ✅ Wired           | Read by `claim` for the SEP-41 payout                                                                                                                                                                                                |
+| Cliffed tranches              | ? Implemented     | `create_tranche_vesting_schedule` stores per-tranche `VestingTranche { amount, cliff, duration }`; each tranche vests independently, `claim_tranche`/`claimable_tranche` address one index (`TrancheIndexOutOfRange`), aggregate `claim`/`claimable` reconcile per-tranche counters, and `TrancheVestingCreated`/`TrancheClaimed` events are emitted |
 
 ## Multi-Sig Wallet (`crates/multi-sig-wallet`)
 
@@ -146,7 +147,7 @@ machine.
 | Checked arithmetic | ✅ Workspace-wide | Overflow-safe; vesting guards documented |
 | `require_auth` on every state change | ✅ Workspace-wide | Escrow, vesting, DAO governance, and marketplace royalties have dedicated negative-auth suites; the remaining contracts are covered at call-graph level (see [Known Limitations](KNOWN-LIMITATIONS.md)) |
 | Events | ✅ Implemented | Escrow, multi-sig, DAO, marketplace, subscription, and vesting lifecycle events are covered |
-| Persistent storage + TTL | ✅ Most records | Escrow, royalties, multi-sig, DAO, and subscriptions use persistent records with keeper entrypoints; vesting schedules remain instance-backed |
+| Persistent storage + TTL | ✅ Most records | Escrow, royalties, multi-sig, DAO, subscriptions and vesting schedules use persistent records with keeper entrypoints |
 | SEP-41 token settlement | ✅ All six contracts | Transfers use transfer-before-state ordering; prepaid subscriptions custody deposits and issue exact debits/refunds |
 | Testnet deployment | ✅ Escrow deployed | Contract ID, WASM hash, and receipt rounds are in the README proof table; the other five contracts are not deployed |
 | Mainnet deployment | ⚠️ Not deployed | Mainnet smoke SAC is live; escrow deployment remains deferred pending funding; no production contract is claimed |

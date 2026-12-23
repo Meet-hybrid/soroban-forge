@@ -203,6 +203,15 @@ export const VESTING_EVENT_SPECS = {
       duration: "u64",
     },
   },
+  TrancheClaimed: {
+    topics: 2,
+    fields: {
+      schedule_id: "u64",
+      tranche_index: "u32",
+      beneficiary: "address",
+      amount: "i128",
+    },
+  },
   TrancheRevoked: {
     topics: 2,
     fields: {
@@ -210,6 +219,15 @@ export const VESTING_EVENT_SPECS = {
       funder: "address",
       unlocked_at_revocation: "i128",
       refunded_to_funder: "i128",
+    },
+  },
+  TrancheVestingCreated: {
+    topics: 2,
+    fields: {
+      schedule_id: "u64",
+      beneficiary: "address",
+      total_amount: "i128",
+      tranche_count: "u32",
     },
   },
 } as const;
