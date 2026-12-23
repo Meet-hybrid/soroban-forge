@@ -17,14 +17,27 @@ jobs:
       - uses: actions/checkout@v4
       - name: Block auto-run configs, binary payloads and npm lifecycle hooks
         run: bash scripts/check-repo-hygiene.sh
+      - name: Contract API reference drift check
+        run: node scripts/generate-contract-api-reference.mjs --check
       - name: ForgeGuard scanner regression tests
         run: bash scripts/forgeguard/test-scan.sh
       - name: ForgeReview regression tests
         run: bash scripts/forgereview/test-review.sh
+      - name: TTL health-check script self-test
+        run: |
+          bash -n scripts/ttl-health-check.sh
+          bash scripts/ttl-health-check.sh --self-test
+      - name: TypeScript SDK tests and coverage
+        working-directory: packages/typescript-sdk
+        run: |
+          npm ci --ignore-scripts
+          npm run test:coverage
       - name: GitHub Actions workflow lint
         run: python3 scripts/ci/lint-workflows.py
       - name: Focused crate path-matrix regression tests
         run: python3 scripts/ci/test-path-matrix.py
+      - name: WASM size budget report regression tests
+        run: python3 scripts/ci/test-wasm-size-report.py
       - name: Testnet deployment script validation
         run: |
           bash -n scripts/deploy-testnet.sh scripts/demo-testnet.sh scripts/verify-testnet-deployments.sh
@@ -130,6 +143,11 @@ jobs:
   wasm-size:
     name: WASM Size Check
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Needed only for the sticky PR size report comment; fork PRs are
+      # skipped by a guard because their token is read-only.
+      pull-requests: write
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -156,29 +174,67 @@ jobs:
         run: |
           # The workspace's cdylib crates are exactly the contract crates.
           stellar contract build --locked --profile release --optimize=false
-      - name: Report WASM artifact sizes
+      - name: Check WASM sizes against committed budgets
         run: |
-          shopt -s nullglob
-          for wasm in target/wasm32v1-none/release/*.wasm; do
-            echo "$(basename "$wasm"): $(stat -c%s "$wasm") bytes"
-          done
-      - name: Enforce maximum WASM size
-        run: |
-          MAX_SIZE=150000
-          shopt -s nullglob
-          found=0
-          for wasm in target/wasm32v1-none/release/*.wasm; do
-            found=1
-            SIZE=$(stat -c%s "$wasm")
-            if [ "$SIZE" -gt "$MAX_SIZE" ]; then
-              echo "::error::$wasm exceeds $MAX_SIZE bytes: $SIZE bytes"
-              exit 1
-            fi
-          done
-          if [ "$found" -eq 0 ]; then
-            echo "::error::No WASM artifacts were produced; the size check cannot run"
-            exit 1
-          fi
+          python3 scripts/wasm-size-report.py \
+            --budgets reports/wasm-size-budgets.json \
+            --wasm-dir target/wasm32v1-none/release \
+            --json-output wasm-size-report.json \
+            --markdown-output wasm-size-report.md
+      - name: Upload WASM size report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wasm-size-report-${{ github.run_id }}
+          path: |
+            wasm-size-report.json
+            wasm-size-report.md
+            reports/wasm-size-budgets.json
+          if-no-files-found: warn
+      - name: Post or update WASM size report on PR
+        # Runs even when the size check failed, so the PR always shows the
+        # per-contract table. Fork PR tokens are read-only, so guard and keep
+        # comment failures non-fatal; the report artifact is still uploaded.
+        if: >-
+          always()
+          && github.event_name == 'pull_request'
+          && github.event.pull_request.head.repo.full_name == github.repository
+          && hashFiles('wasm-size-report.md') != ''
+        continue-on-error: true
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const fs = require('fs');
+            const marker = '<!-- wasm-size-report -->';
+            const body = fs.readFileSync('wasm-size-report.md', 'utf8');
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const comments = await github.paginate(
+              github.rest.issues.listComments,
+              { owner, repo, issue_number, per_page: 100 }
+            );
+            const existing = comments.find(
+              (comment) =>
+                comment.user &&
+                comment.user.type === 'Bot' &&
+                comment.body &&
+                comment.body.includes(marker)
+            );
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner,
+                repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number,
+                body,
+              });
+            }
 
   scaffold:
     name: Scaffold Check

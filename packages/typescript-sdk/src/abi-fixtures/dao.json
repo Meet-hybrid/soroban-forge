@@ -3,6 +3,41 @@
   "contract": "soroban-forge-dao-governance",
   "functions": [
     {
+      "name": "abstain_vote",
+      "inputs": [
+        {
+          "name": "proposal_id",
+          "type": "u64"
+        },
+        {
+          "name": "voter",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "accept_governance_address",
+      "inputs": [
+        {
+          "name": "governance",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "cancel_governance_address_change",
+      "inputs": [],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "cancel_proposal",
       "inputs": [
         {
@@ -67,6 +102,30 @@
       ]
     },
     {
+      "name": "expire_proposal",
+      "inputs": [
+        {
+          "name": "proposal_id",
+          "type": "u64"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "get_abstain_votes",
+      "inputs": [
+        {
+          "name": "proposal_id",
+          "type": "u64"
+        }
+      ],
+      "outputs": [
+        "result<i128,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "get_active_proposal_count",
       "inputs": [
         {
@@ -110,10 +169,38 @@
       ]
     },
     {
+      "name": "get_execution_grace_period",
+      "inputs": [],
+      "outputs": [
+        "u64"
+      ]
+    },
+    {
       "name": "get_governance_policy",
       "inputs": [],
       "outputs": [
         "result<udt:GovernancePolicy,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "get_guardian",
+      "inputs": [],
+      "outputs": [
+        "option<address>"
+      ]
+    },
+    {
+      "name": "get_min_proposer_voting_power",
+      "inputs": [],
+      "outputs": [
+        "i128"
+      ]
+    },
+    {
+      "name": "get_pending_governance_address",
+      "inputs": [],
+      "outputs": [
+        "option<address>"
       ]
     },
     {
@@ -133,6 +220,26 @@
       "inputs": [],
       "outputs": [
         "u64"
+      ]
+    },
+    {
+      "name": "get_proposal_ids_by_status",
+      "inputs": [
+        {
+          "name": "state",
+          "type": "udt:ProposalState"
+        },
+        {
+          "name": "offset",
+          "type": "u32"
+        },
+        {
+          "name": "limit",
+          "type": "u32"
+        }
+      ],
+      "outputs": [
+        "result<vec<u64>,udt:ForgeError>"
       ]
     },
     {
@@ -197,6 +304,49 @@
       ],
       "outputs": [
         "result<vec<udt:ProposalLookupResult>,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "get_proposals_by_proposer",
+      "inputs": [
+        {
+          "name": "proposer",
+          "type": "address"
+        },
+        {
+          "name": "cursor",
+          "type": "u64"
+        },
+        {
+          "name": "limit",
+          "type": "u32"
+        }
+      ],
+      "outputs": [
+        "result<udt:ProposalIdsPage,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "get_supermajority_threshold",
+      "inputs": [],
+      "outputs": [
+        "result<option<u32>,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "get_vote_reason",
+      "inputs": [
+        {
+          "name": "proposal_id",
+          "type": "u64"
+        },
+        {
+          "name": "voter",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "option<bytesN>"
       ]
     },
     {
@@ -316,6 +466,26 @@
       ]
     },
     {
+      "name": "proposals_for_voter",
+      "inputs": [
+        {
+          "name": "voter",
+          "type": "address"
+        },
+        {
+          "name": "cursor",
+          "type": "u32"
+        },
+        {
+          "name": "limit",
+          "type": "u32"
+        }
+      ],
+      "outputs": [
+        "udt:VoterProposalsPage"
+      ]
+    },
+    {
       "name": "propose",
       "inputs": [
         {
@@ -404,6 +574,50 @@
       ]
     },
     {
+      "name": "revise_vote_abstain",
+      "inputs": [
+        {
+          "name": "proposal_id",
+          "type": "u64"
+        },
+        {
+          "name": "voter",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "revise_vote_to_abstain",
+      "inputs": [
+        {
+          "name": "proposal_id",
+          "type": "u64"
+        },
+        {
+          "name": "voter",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "set_execution_grace_period",
+      "inputs": [
+        {
+          "name": "grace_seconds",
+          "type": "u64"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "set_governance_address",
       "inputs": [
         {
@@ -436,6 +650,62 @@
       ]
     },
     {
+      "name": "set_guardian",
+      "inputs": [
+        {
+          "name": "guardian",
+          "type": "option<address>"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "set_min_proposer_voting_power",
+      "inputs": [
+        {
+          "name": "minimum",
+          "type": "i128"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "set_supermajority_threshold",
+      "inputs": [
+        {
+          "name": "threshold_bps",
+          "type": "option<u32>"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "set_vote_reason",
+      "inputs": [
+        {
+          "name": "proposal_id",
+          "type": "u64"
+        },
+        {
+          "name": "voter",
+          "type": "address"
+        },
+        {
+          "name": "reason_hash",
+          "type": "bytesN"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "touch_ttl",
       "inputs": [
         {
@@ -460,6 +730,18 @@
       ]
     },
     {
+      "name": "veto_proposal",
+      "inputs": [
+        {
+          "name": "proposal_id",
+          "type": "u64"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "vote",
       "inputs": [
         {
@@ -473,6 +755,22 @@
         {
           "name": "support",
           "type": "bool"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "vote_abstain",
+      "inputs": [
+        {
+          "name": "proposal_id",
+          "type": "u64"
+        },
+        {
+          "name": "voter",
+          "type": "address"
         }
       ],
       "outputs": [
@@ -562,6 +860,58 @@
       ]
     },
     {
+      "name": "GovernanceChangeAccepted",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "previous",
+          "type": "address"
+        },
+        {
+          "name": "current",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "name": "GovernanceChangeCancelled",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "current",
+          "type": "address"
+        },
+        {
+          "name": "cancelled",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "name": "GovernanceChangeProposed",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "current",
+          "type": "address"
+        },
+        {
+          "name": "proposed",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "name": "GuardianUpdated",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "guardian",
+          "type": "option<address>"
+        }
+      ]
+    },
+    {
       "name": "PolicyUpdated",
       "dataFormat": "scSpecEventDataFormatMap",
       "params": [
@@ -580,6 +930,20 @@
       ]
     },
     {
+      "name": "ProposalVetoed",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "proposal_id",
+          "type": "u64"
+        },
+        {
+          "name": "guardian",
+          "type": "address"
+        }
+      ]
+    },
+    {
       "name": "Proposed",
       "dataFormat": "scSpecEventDataFormatMap",
       "params": [
@@ -594,12 +958,40 @@
       ]
     },
     {
+      "name": "SupermajorityThresholdUpdated",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "threshold_bps",
+          "type": "option<u32>"
+        }
+      ]
+    },
+    {
       "name": "Undelegated",
       "dataFormat": "scSpecEventDataFormatMap",
       "params": [
         {
           "name": "from",
           "type": "address"
+        }
+      ]
+    },
+    {
+      "name": "VoteAbstained",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "proposal_id",
+          "type": "u64"
+        },
+        {
+          "name": "voter",
+          "type": "address"
+        },
+        {
+          "name": "weight",
+          "type": "i128"
         }
       ]
     },
@@ -622,6 +1014,24 @@
         {
           "name": "weight",
           "type": "i128"
+        }
+      ]
+    },
+    {
+      "name": "VoteReason",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "proposal_id",
+          "type": "u64"
+        },
+        {
+          "name": "voter",
+          "type": "address"
+        },
+        {
+          "name": "reason_hash",
+          "type": "bytesN"
         }
       ]
     },
@@ -770,6 +1180,26 @@
         {
           "name": "InvalidState",
           "value": 17
+        },
+        {
+          "name": "TrancheIndexOutOfRange",
+          "value": 18
+        },
+        {
+          "name": "ArbiterNotRegistered",
+          "value": 19
+        },
+        {
+          "name": "ArbiterAlreadyRegistered",
+          "value": 20
+        },
+        {
+          "name": "InsufficientProposerPower",
+          "value": 21
+        },
+        {
+          "name": "ProposalExpired",
+          "value": 22
         }
       ]
     },
@@ -850,6 +1280,20 @@
       ]
     },
     {
+      "kind": "struct",
+      "name": "ProposalIdsPage",
+      "fields": [
+        {
+          "name": "next_cursor",
+          "type": "option<u64>"
+        },
+        {
+          "name": "proposal_ids",
+          "type": "vec<u64>"
+        }
+      ]
+    },
+    {
       "kind": "union",
       "name": "ProposalLookupResult",
       "variants": [
@@ -911,6 +1355,14 @@
         },
         {
           "name": "Cancelled",
+          "types": []
+        },
+        {
+          "name": "Vetoed",
+          "types": []
+        },
+        {
+          "name": "Expired",
           "types": []
         }
       ]
@@ -996,6 +1448,24 @@
           "type": "i128"
         }
       ]
+    },
+    {
+      "kind": "struct",
+      "name": "VoterProposalsPage",
+      "fields": [
+        {
+          "name": "ids",
+          "type": "vec<u64>"
+        },
+        {
+          "name": "next_cursor",
+          "type": "option<u32>"
+        },
+        {
+          "name": "total",
+          "type": "u32"
+        }
+      ]
     }
   ],
   "errors": [
@@ -1066,6 +1536,26 @@
     {
       "name": "InvalidState",
       "code": 17
+    },
+    {
+      "name": "TrancheIndexOutOfRange",
+      "code": 18
+    },
+    {
+      "name": "ArbiterNotRegistered",
+      "code": 19
+    },
+    {
+      "name": "ArbiterAlreadyRegistered",
+      "code": 20
+    },
+    {
+      "name": "InsufficientProposerPower",
+      "code": 21
+    },
+    {
+      "name": "ProposalExpired",
+      "code": 22
     }
   ]
 }

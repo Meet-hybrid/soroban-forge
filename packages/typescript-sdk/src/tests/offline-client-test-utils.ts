@@ -24,6 +24,8 @@ export const FORGE_ERRORS: Record<number, string> = {
   8: "InsufficientAllowance", 9: "ArithmeticOverflow", 10: "Custom",
   11: "TokenTransferFailed", 12: "ContractInvocationFailed", 13: "WithdrawalLimitExceeded",
   14: "SubscriptionPastDue", 15: "ProposerCooldown", 16: "ReleasePending", 17: "InvalidState",
+  18: "TrancheIndexOutOfRange", 19: "ArbiterNotRegistered", 20: "ArbiterAlreadyRegistered",
+  21: "InsufficientProposerPower", 22: "ProposalExpired",
 };
 
 export type AbiInput = { name: string; type: string };
@@ -61,8 +63,9 @@ export function assertForgeErrors(ForgeError: unknown): void {
   const runtime = ForgeError as Record<number, { message: string }>;
   const runtimeCodes = Object.keys(runtime).map(Number).sort((a, b) => a - b);
 
-  assert.deepEqual(runtimeCodes, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]);
-  for (let code = 1; code <= 17; code += 1) {
+  const expectedCodes = Object.keys(FORGE_ERRORS).map(Number).sort((a, b) => a - b);
+  assert.deepEqual(runtimeCodes, expectedCodes);
+  for (const code of expectedCodes) {
     assert.equal(runtime[code]?.message, FORGE_ERRORS[code], `ForgeError ${code} name/message`);
   }
 }
@@ -106,6 +109,7 @@ export function sampleValue(contract: string, type: string): unknown {
   if (type === "i128") return 0n;
   if (type === "bool") return false;
   if (type === "bytes") return Buffer.alloc(0);
+  if (type === "bytesN") return Buffer.alloc(32);
   if (type === "symbol") return "fixture";
   if (type === "val") return 0n;
   if (type.startsWith("option<")) return undefined;
@@ -124,6 +128,7 @@ export function edgeValue(contract: string, type: string, edge = true): unknown 
   if (type === "i128") return 170_141_183_460_469_231_731_687_303_715_884_105_727n;
   if (type === "address") return ADDRESS_B;
   if (type === "bytes") return Buffer.alloc(64, 0xff);
+  if (type === "bytesN") return Buffer.alloc(32, 0xff);
   if (type === "symbol") return "x".repeat(32);
   if (type.startsWith("option<")) return edge ? edgeValue(contract, type.slice(7, -1), edge) : undefined;
   if (type.startsWith("vec<")) {

@@ -1034,6 +1034,26 @@
         {
           "name": "InvalidState",
           "value": 17
+        },
+        {
+          "name": "TrancheIndexOutOfRange",
+          "value": 18
+        },
+        {
+          "name": "ArbiterNotRegistered",
+          "value": 19
+        },
+        {
+          "name": "ArbiterAlreadyRegistered",
+          "value": 20
+        },
+        {
+          "name": "InsufficientProposerPower",
+          "value": 21
+        },
+        {
+          "name": "ProposalExpired",
+          "value": 22
         }
       ]
     },
@@ -1344,6 +1364,26 @@
     {
       "name": "InvalidState",
       "code": 17
+    },
+    {
+      "name": "TrancheIndexOutOfRange",
+      "code": 18
+    },
+    {
+      "name": "ArbiterNotRegistered",
+      "code": 19
+    },
+    {
+      "name": "ArbiterAlreadyRegistered",
+      "code": 20
+    },
+    {
+      "name": "InsufficientProposerPower",
+      "code": 21
+    },
+    {
+      "name": "ProposalExpired",
+      "code": 22
     }
   ]
 }
