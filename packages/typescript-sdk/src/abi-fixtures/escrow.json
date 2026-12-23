@@ -219,6 +219,42 @@
       ]
     },
     {
+      "name": "create_milestone_escrow_v2",
+      "inputs": [
+        {
+          "name": "buyer",
+          "type": "address"
+        },
+        {
+          "name": "seller",
+          "type": "address"
+        },
+        {
+          "name": "arbiter",
+          "type": "address"
+        },
+        {
+          "name": "token",
+          "type": "address"
+        },
+        {
+          "name": "amounts",
+          "type": "vec<i128>"
+        },
+        {
+          "name": "deadlines",
+          "type": "vec<u64>"
+        },
+        {
+          "name": "timeout",
+          "type": "u64"
+        }
+      ],
+      "outputs": [
+        "result<u64,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "deposit",
       "inputs": [
         {
@@ -292,6 +328,22 @@
       ],
       "outputs": [
         "udt:ParticipantEscrowsPage"
+      ]
+    },
+    {
+      "name": "execute_milestone",
+      "inputs": [
+        {
+          "name": "escrow_id",
+          "type": "u64"
+        },
+        {
+          "name": "index",
+          "type": "u32"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
       ]
     },
     {
@@ -935,6 +987,24 @@
       ]
     },
     {
+      "name": "MilestoneExecuted",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "escrow_id",
+          "type": "u64"
+        },
+        {
+          "name": "index",
+          "type": "u32"
+        },
+        {
+          "name": "amount",
+          "type": "i128"
+        }
+      ]
+    },
+    {
       "name": "MilestoneReleased",
       "dataFormat": "scSpecEventDataFormatMap",
       "params": [
@@ -1541,6 +1611,10 @@
         {
           "name": "amount",
           "type": "i128"
+        },
+        {
+          "name": "deadline",
+          "type": "u64"
         },
         {
           "name": "index",

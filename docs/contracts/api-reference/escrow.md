@@ -5,7 +5,7 @@
 - **Contract**: `soroban-forge-escrow`
 - **Crate**: `crates/escrow`
 - **Spec**: `packages/typescript-sdk/src/abi-fixtures/escrow.json` (`soroban-forge/contract-abi@1`)
-- **Entrypoints**: 43
+- **Entrypoints**: 45
 
 See also the [Escrow guide](../escrow.md) and the [API reference index](./README.md).
 
@@ -65,6 +65,12 @@ See also the [Escrow guide](../escrow.md) and the [API reference index](./README
 - **Returns**: `result<u64,udt:ForgeError>`
 - **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
+### `create_milestone_escrow_v2`
+
+- **Args**: `buyer`: `address`, `seller`: `address`, `arbiter`: `address`, `token`: `address`, `amounts`: `vec<i128>`, `deadlines`: `vec<u64>`, `timeout`: `u64`
+- **Returns**: `result<u64,udt:ForgeError>`
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
+
 ### `deposit`
 
 - **Args**: `escrow_id`: `u64`
@@ -94,6 +100,12 @@ See also the [Escrow guide](../escrow.md) and the [API reference index](./README
 - **Args**: `participant`: `address`, `cursor`: `u32`, `limit`: `u32`
 - **Returns**: `udt:ParticipantEscrowsPage`
 - **Errors**: None (function does not return a `Result`)
+
+### `execute_milestone`
+
+- **Args**: `escrow_id`: `u64`, `index`: `u32`
+- **Returns**: `result<void,udt:ForgeError>`
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `execute_release`
 

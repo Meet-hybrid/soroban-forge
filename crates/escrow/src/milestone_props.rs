@@ -294,6 +294,8 @@ fn run_case(plan: &[i128], ops: &[Op]) -> Result<(), TestCaseError> {
         for milestone in milestones.iter() {
             prop_assert_eq!(milestone.amount, model.amounts[milestone.index as usize]);
             prop_assert_eq!(milestone.status, model.expected_status(milestone.index));
+            // Milestones created without deadlines have deadline == 0.
+            prop_assert_eq!(milestone.deadline, 0u64);
         }
     }
     Ok(())

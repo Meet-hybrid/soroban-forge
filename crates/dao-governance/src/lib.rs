@@ -4098,6 +4098,92 @@ mod tests {
     }
 
     #[test]
+    fn governance_policy_guide_examples_pass_and_fail_at_documented_values() {
+        let (env, _token, _token_client, _contract_id, client, accounts, target_id) = fresh_bond!();
+
+        // Small team: 20,000 for / 10,000 against passes; 10,000 / 15,000 fails.
+        client.set_governance_policy(&6_000, &1_000, &10_000);
+        let small_pass = client.propose(
+            &accounts.user1,
+            &target_id,
+            &payload(&env),
+            &0,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+        );
+        assert_eq!(client.get_proposal(&small_pass).voting_ends, START + 10_000);
+        client.vote(&small_pass, &accounts.user2, &true);
+        client.vote(&small_pass, &accounts.user3, &true);
+        client.vote(&small_pass, &accounts.validator, &false);
+        env.ledger().set_timestamp(START + 10_000);
+        client.execute(&small_pass);
+        assert_eq!(
+            client.get_proposal(&small_pass).state,
+            ProposalState::Succeeded
+        );
+
+        // Token community: 66.67% approval fails a 75% quorum.
+        client.set_governance_policy(&7_500, &2_000, &10_000);
+        let community_fail = client.propose(
+            &accounts.user1,
+            &target_id,
+            &payload(&env),
+            &0,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+        );
+        client.vote(&community_fail, &accounts.user2, &true);
+        client.vote(&community_fail, &accounts.user3, &true);
+        client.vote(&community_fail, &accounts.validator, &false);
+        env.ledger().set_timestamp(START + 20_000);
+        client.execute(&community_fail);
+        assert_eq!(
+            client.get_proposal(&community_fail).state,
+            ProposalState::Defeated
+        );
+
+        // Cautious treasury: 20,000 for passes; 10,000 / 10,000 fails 60% quorum.
+        client.set_governance_policy(&6_000, &15_000, &5_000);
+        let treasury_pass = client.propose(
+            &accounts.user1,
+            &target_id,
+            &payload(&env),
+            &0,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+        );
+        assert_eq!(
+            client.get_proposal(&treasury_pass).voting_ends,
+            START + 25_000
+        );
+        client.vote(&treasury_pass, &accounts.user2, &true);
+        client.vote(&treasury_pass, &accounts.user3, &true);
+        env.ledger().set_timestamp(START + 25_000);
+        client.execute(&treasury_pass);
+        assert_eq!(
+            client.get_proposal(&treasury_pass).state,
+            ProposalState::Succeeded
+        );
+
+        let treasury_fail = client.propose(
+            &accounts.user1,
+            &target_id,
+            &payload(&env),
+            &0,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+        );
+        client.vote(&treasury_fail, &accounts.user2, &true);
+        client.vote(&treasury_fail, &accounts.user3, &false);
+        env.ledger().set_timestamp(START + 30_000);
+        client.execute(&treasury_fail);
+        assert_eq!(
+            client.get_proposal(&treasury_fail).state,
+            ProposalState::Defeated
+        );
+    }
+
+    #[test]
     fn proposal_finalization_applies_snapshot_policy_without_changing_existing() {
         let (env, _token, _token_client, _contract_id, client, accounts, target_id) = fresh_bond!();
         // Proposal 1 created under default/unconstrained policy (50% simple majority)
