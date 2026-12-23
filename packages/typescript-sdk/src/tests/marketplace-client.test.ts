@@ -20,6 +20,7 @@ test("marketplace: ForgeError codes map to names and messages", () => assertForg
 test("marketplace: main read methods decode fixture ScVals", async () => {
   const fixture = {
     gross: 250n,
+    minimum_sale_amount: 0n,
     royalty_amount: 25n,
     royalty_bps: 1000n,
     seller_net: 225n,

@@ -24,7 +24,8 @@ export const FORGE_ERRORS: Record<number, string> = {
   8: "InsufficientAllowance", 9: "ArithmeticOverflow", 10: "Custom",
   11: "TokenTransferFailed", 12: "ContractInvocationFailed", 13: "WithdrawalLimitExceeded",
   14: "SubscriptionPastDue", 15: "ProposerCooldown", 16: "ReleasePending", 17: "InvalidState",
-  18: "InsufficientProposerPower", 19: "ProposalExpired",
+  18: "TrancheIndexOutOfRange", 19: "ArbiterNotRegistered", 20: "ArbiterAlreadyRegistered",
+  21: "InsufficientProposerPower", 22: "ProposalExpired",
 };
 
 export type AbiInput = { name: string; type: string };

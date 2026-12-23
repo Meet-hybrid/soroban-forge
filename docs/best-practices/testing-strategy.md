@@ -18,15 +18,30 @@ Located in `tests/integration/`. Spin up a soroban environment and interact with
 
 ## Cross-Contract Composition Tests
 
-The `test-utils` crate provides a `composition` module with a `CrossContractHarness` for verifying interactions between multiple contracts in a single Soroban `Env`. The harness deploys real contract WASM and exercises cross-contract calls via `try_invoke_contract`.
+Composition scenarios live in
+[`crates/composition-tests`](../../crates/composition-tests) (crate
+`soroban-forge-composition-tests`). Each test deploys real contract clients
+into one Soroban `Env`. The shared harness in
+[`harness.rs`](../../crates/composition-tests/src/harness.rs) provides
+deterministic actors, real Stellar Asset Contract tokens, and a
+`ConservationLedger` that asserts exact participant balances and total token
+supply after each step.
+
+See [Cross-Contract Composition Tests](../testing/composition-tests.md) for the
+flow-by-flow map and links to every test module, including failure/rollback and
+conservation checks.
 
 ### Tested Composition Patterns
 
-- **Escrow + Vesting:** Vesting schedule funds escrow for milestone payments.
-- **Multi-sig + Escrow:** Multi-sig controls escrow release authority.
-- `DAO* + Multi-sig:** DAO proposal executes a multi-sig transaction.
-- **Marketplace + Vesting:** Royalties distributed to a vesting schedule.
-- `Subscription + Escrow:** Subscription deposits are held in escrow.
+- **Escrow + multi-sig wallet:** threshold-approved wallet calls create and
+  fund escrows, including insufficient-funds rollback and retry.
+- **Subscription + vesting:** vesting claims fund prepaid subscription
+  deposits, including rollback when a downstream deposit exceeds claim
+  proceeds.
+- **Marketplace + royalties:** escrow and subscription proceeds settle through
+  royalty splits, including mid-settlement token failure rollback.
+- **DAO dispatch:** passed proposals resolve disputed escrows, including rollback
+  of a target's partial state change and retry after failure.
 
 ### Property Testing
 
@@ -34,20 +49,7 @@ Cross-contract property tests use `proptest` to generate randomized sequences of
 
 - **Conservation properties:** total value is preserved across contract boundaries.
 - **Failure isolation:** a failure in one contract does not corrupt the state of others.
-- `Authorization:** unauthorized cross-contract calls are rejected.
-
-### Example
-
-```rust
-use soroban-forge-test-utils::composition::CrossContractHarness;
-
-#`[cfg(test)]
-fn test_milestone_vesting_escrow() {
-    let harness = CrossContractHarness::new();
-    harness.setup_milestone_vesting_escrow();
-    harness.run_milestone_property_test();
-}
-```
+- **Authorization:** unauthorized cross-contract calls are rejected.
 
 ## Fuzzing
 

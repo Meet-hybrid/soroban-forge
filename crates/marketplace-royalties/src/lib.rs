@@ -87,18 +87,21 @@ use soroban_sdk::{
 /// checked **before any transfer** and reported as
 /// [`ForgeError::InvalidInput`].
 ///
-/// Rationale: each sale issues up to two cross-contract token transfers, so
-/// the cap bounds one transaction's worst case to
-/// `2 * MAX_SETTLE_SALES` nested token invocations plus the batch's own
-/// contract work. That keeps a batched settlement comfortably inside
-/// Soroban's per-transaction instruction budget and ledger bandwidth
-/// (host metering, entry accesses, and event size) while still covering a
-/// realistic order batch or payout sweep in a single transaction. Callers
-/// with larger sets simply issue several calls; each remains atomic on its
-/// own.
+/// Rationale: each sale issues up to one seller transfer plus
+/// [`MAX_ROYALTY_RECIPIENTS`] royalty transfers. Together these caps bound
+/// the number of nested invocations, entry accesses and events per batch.
+/// A batch with more nonzero shares consumes more of Soroban's transaction
+/// resource budget. Callers can split larger payout sweeps into smaller
+/// batches; each remains atomic on its own.
 pub const MAX_SETTLE_SALES: u32 = 20;
 
 /// Maximum recipients in a collection royalty split.
+///
+/// Each nonzero share requires one nested token transfer and updates that
+/// recipient's earnings. Five recipients bound a sale to six transfers
+/// (including the seller) and a 20-sale batch to at most 120 transfers,
+/// bounding host work, ledger accesses, authorization and event payloads.
+/// Larger lists cannot be configured, even when some shares are zero.
 pub const MAX_ROYALTY_RECIPIENTS: u32 = 5;
 
 /// Maximum number of price-bracket tiers a collection may configure.
@@ -108,6 +111,19 @@ pub const MAX_ROYALTY_RECIPIENTS: u32 = 5;
 /// persistent storage size and per-transaction lookup work while covering
 /// realistic tiered royalty schedules.
 pub const MAX_ROYALTY_TIERS: u32 = 16;
+
+/// Maximum number of collections one `get_configured_collections` page returns.
+pub const MAX_COLLECTION_PAGE_SIZE: u32 = 20;
+
+/// One page of the collections that have royalties configured.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CollectionPage {
+    /// Collections in the order they were first configured.
+    pub collections: soroban_sdk::Vec<Address>,
+    /// Cursor for the next page, or `None` when this is the last one.
+    pub next_cursor: Option<u32>,
+}
 
 /// One recipient and its basis-point rate in a collection split.
 #[contracttype]
@@ -143,6 +159,20 @@ pub trait SorobanForgeMarketplaceRoyalties {
         collection: Address,
         recipients: soroban_sdk::Vec<RoyaltyShare>,
     ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// Read the maximum number of recipients allowed in a royalty split.
+    fn get_max_royalty_recipients(env: Env) -> u32;
+
+    /// Replace a collection's settlement token allowlist. An empty list
+    /// clears the restriction. Requires the collection's authorization.
+    fn set_settlement_tokens(
+        env: Env,
+        collection: Address,
+        tokens: soroban_sdk::Vec<Address>,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// Read allowed settlement tokens; an empty list allows every token.
+    fn get_settlement_tokens(env: Env, collection: Address) -> soroban_sdk::Vec<Address>;
 
     /// Set or update the collection-wide maximum royalty rate in basis points.
     fn set_max_royalty_cap(
@@ -195,12 +225,78 @@ pub trait SorobanForgeMarketplaceRoyalties {
         collection: Address,
     ) -> Result<CollectionConfig, soroban_forge_shared_utils::ForgeError>;
 
+    /// Set or clear the minimum accepted sale amount for `collection`.
+    /// Passing `0` removes the policy; negative values are rejected.
+    fn set_minimum_sale_amount(
+        env: Env,
+        collection: Address,
+        minimum: i128,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// Read the minimum accepted sale amount, or `0` when none is configured.
+    fn get_minimum_sale_amount(env: Env, collection: Address) -> i128;
+
+    /// Add a seller to the collection's royalty exemption set.
+    fn add_exempt_seller(
+        env: Env,
+        collection: Address,
+        seller: Address,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// Remove a seller from the collection's royalty exemption set.
+    fn remove_exempt_seller(
+        env: Env,
+        collection: Address,
+        seller: Address,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// Read every seller exempted from royalties for `collection`.
+    fn get_exempt_sellers(env: Env, collection: Address) -> soroban_sdk::Vec<Address>;
+
+    /// Read whether `seller` is exempt from royalties for `collection`.
+    fn is_exempt_seller(env: Env, collection: Address, seller: Address) -> bool;
+
+    /// Read collections whose royalty split includes `recipient`, paginated
+    /// by live offset and limit.
+    fn get_recipient_collections(
+        env: Env,
+        recipient: Address,
+        offset: u32,
+        limit: u32,
+    ) -> Result<soroban_sdk::Vec<Address>, soroban_forge_shared_utils::ForgeError>;
+
+    /// Alias for [`Self::get_recipient_collections`].
+    fn get_collections_for_recipient(
+        env: Env,
+        recipient: Address,
+        offset: u32,
+        limit: u32,
+    ) -> Result<soroban_sdk::Vec<Address>, soroban_forge_shared_utils::ForgeError>;
+
+    /// Alias for [`Self::set_minimum_sale_amount`].
+    fn set_minimum_sale(
+        env: Env,
+        collection: Address,
+        minimum: i128,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// Alias for [`Self::get_minimum_sale_amount`].
+    fn get_minimum_sale(env: Env, collection: Address) -> i128;
+
+    /// Replace the collection's exempt-seller set.
+    fn set_exempt_sellers(
+        env: Env,
+        collection: Address,
+        sellers: soroban_sdk::Vec<Address>,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
     /// Distribute the royalty share of `amount` from a sale of `collection`:
     /// transfer it from `payer` to the configured recipient in `token` and
     /// return the net owed to the seller after royalties. A standalone
     /// royalty settlement for cases where the underlying sale/payment is
     /// handled outside `settle_sale` — the seller's net is not transferred
-    /// here.
+    /// here. A token outside a configured settlement allowlist returns
+    /// [`ForgeError::InvalidInput`] before any transfer.
     fn distribute(
         env: Env,
         collection: Address,
@@ -212,7 +308,8 @@ pub trait SorobanForgeMarketplaceRoyalties {
 
     /// Settle a sale of `collection` atomically: transfer the seller's net
     /// and the royalty share from `payer` in `token`, then commit the
-    /// collection's cumulative settlement totals.
+    /// collection's cumulative settlement totals. A token outside a
+    /// configured settlement allowlist returns [`ForgeError::InvalidInput`].
     fn settle_sale(
         env: Env,
         collection: Address,
@@ -237,7 +334,8 @@ pub trait SorobanForgeMarketplaceRoyalties {
     /// every balance and the summary untouched. The single payer
     /// authorization covers all nested token transfers in the batch, the
     /// same trust model as `settle_sale`. The summary is committed exactly
-    /// once per call with the batch's aggregate deltas.
+    /// once per call with the batch's aggregate deltas. A token outside a
+    /// configured settlement allowlist returns [`ForgeError::InvalidInput`].
     fn settle_sales(
         env: Env,
         collection: Address,
@@ -271,6 +369,24 @@ pub trait SorobanForgeMarketplaceRoyalties {
         collection: Address,
     ) -> Result<soroban_sdk::Vec<RoyaltyShare>, soroban_forge_shared_utils::ForgeError>;
 
+    /// List the collections that have royalties configured, in the order they
+    /// were first configured (read-only view).
+    ///
+    /// Start with `cursor` 0, then pass each page's `next_cursor` until it is
+    /// `None`. A cursor at or past the end returns an empty page. Collections
+    /// configured before the index existed appear once they are configured
+    /// again.
+    ///
+    /// # Errors
+    ///
+    /// * [`ForgeError::InvalidInput`] — `limit` is zero or above
+    ///   [`MAX_COLLECTION_PAGE_SIZE`].
+    fn get_configured_collections(
+        env: Env,
+        cursor: u32,
+        limit: u32,
+    ) -> Result<CollectionPage, soroban_forge_shared_utils::ForgeError>;
+
     /// Read the cumulative settlement totals for `collection` (read-only
     /// view); `NotFound` until the first successful settlement.
     fn get_settlement_summary(
@@ -283,6 +399,15 @@ pub trait SorobanForgeMarketplaceRoyalties {
     /// when the recipient has never been paid in that token.
     fn get_recipient_earnings(env: Env, recipient: Address, token: Address) -> i128;
 
+    /// Read the cumulative settlement totals for `collection` and `token`
+    /// (read-only view); `NotFound` until the first successful settlement in
+    /// that token.
+    fn get_settlement_summary_for_token(
+        env: Env,
+        collection: Address,
+        token: Address,
+    ) -> Result<TokenSettlementSummary, soroban_forge_shared_utils::ForgeError>;
+
     /// Quote the exact split a settlement of `amount` for `collection`
     /// would apply (read-only view).
     ///
@@ -293,7 +418,7 @@ pub trait SorobanForgeMarketplaceRoyalties {
     /// A quote and the settlement it describes cannot disagree: the same
     /// `effective_bps` and `split` resolution the
     /// settlement entrypoints run produces the quote's numbers, rounding
-    /// included.
+    /// included. Check `get_settlement_tokens` separately for token eligibility.
     ///
     /// No storage mutation, no authorization, no events.
     ///
@@ -319,7 +444,8 @@ pub trait SorobanForgeMarketplaceRoyalties {
     /// split math as `settle_sales` — including the aggregate check against
     /// the stored summary — so it fails with the same errors, and the quote
     /// matches what `settle_sales` would pay. The seller addresses in `sales`
-    /// are validated by the type only and do not affect the quote.
+    /// are validated by the type only and do not affect the quote. Check
+    /// `get_settlement_tokens` separately for token eligibility.
     ///
     /// No storage mutation, no authorization, no events, no TTL extension.
     ///
@@ -440,6 +566,20 @@ pub struct SettlementSummary {
     pub royalties_paid: i128,
 }
 
+/// Cumulative settlement totals for one collection and settlement token.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TokenSettlementSummary {
+    /// Token whose settlements these totals describe.
+    pub token: Address,
+    /// Number of sales settled so far in `token`.
+    pub sales: u32,
+    /// Sum of every settled sale amount in `token`.
+    pub gross_volume: i128,
+    /// Sum of every royalty share transferred in `token`.
+    pub royalties_paid: i128,
+}
+
 /// The split one sale of a collection would apply at settlement time, as
 /// returned by [`MarketplaceRoyalties::quote_sale`]. For a split config,
 /// `royalty_amount` sums the independently floored share for each recipient.
@@ -454,6 +594,8 @@ pub struct SettlementSummary {
 pub struct SaleQuote {
     /// The sale amount the quote was computed for.
     pub gross: i128,
+    /// Minimum accepted sale amount, or `0` when no minimum is configured.
+    pub minimum_sale_amount: i128,
     /// Effective royalty rate applied, in basis points. Zero for a
     /// `Disabled` configuration — matching `settle_sale`, which settles
     /// such a sale in full to the seller.
@@ -553,6 +695,28 @@ enum DataKey {
     /// Lifetime royalty earnings for `(recipient, token)` (persistent
     /// storage), appended to preserve the existing encoded discriminants.
     Earnings(Address, Address),
+    /// Number of collections in the index.
+    CollectionCount,
+    /// The collection listed at a zero-based index slot.
+    CollectionAt(u32),
+    /// The index slot a collection occupies; present once it is listed.
+    CollectionPosition(Address),
+    /// Cumulative settlement totals for (`Address` collection, `Address` token).
+    /// Appended to preserve the encoded discriminants of existing keys.
+    SummaryByToken(Address, Address),
+    /// Number of collections paying `Address` recipient.
+    RecipientCollectionCount(Address),
+    /// The collection at a zero-based slot of a recipient's index. One entry
+    /// per slot, so no single entry grows with the number of collections.
+    RecipientCollectionAt(Address, u32),
+    /// The slot `(recipient, collection)` occupies; present while indexed.
+    RecipientCollectionSlot(Address, Address),
+    /// Minimum accepted sale amount for `Address` collection.
+    MinimumSaleAmount(Address),
+    /// Sellers exempt from royalties for `Address` collection.
+    ExemptSellers(Address),
+    /// Optional collection-owned allowlist of settlement token addresses.
+    SettlementTokens(Address),
 }
 
 /// The deployable marketplace royalties contract.
@@ -605,12 +769,16 @@ impl MarketplaceRoyalties {
         bump_entry(&env, &DataKey::Splits(royalty.collection.clone()));
         bump_entry(&env, &key);
 
+        sync_recipient_collections(&env, &royalty.collection, &old_splits, &new_splits);
+
         // Clear any pending rotation for all previously configured recipients.
         if let Some(old) = old_splits {
             clear_pending_rotations_for_collection(&env, &royalty.collection, &old);
         }
         // Also clear for the new recipient in case it had a pending rotation.
         clear_pending_rotations_for_collection(&env, &royalty.collection, &new_splits);
+
+        registry::register(&env, &royalty.collection)?;
 
         events::royalty_configured(&env, &royalty);
         Ok(())
@@ -654,6 +822,7 @@ impl MarketplaceRoyalties {
         env.storage()
             .persistent()
             .set(&DataKey::Splits(collection), &recipients);
+        sync_recipient_collections(&env, &royalty.collection, &old_splits, &recipients);
         bump_entry(&env, &DataKey::Splits(royalty.collection.clone()));
         bump_entry(&env, &key);
 
@@ -664,9 +833,40 @@ impl MarketplaceRoyalties {
         // Also clear for all recipients in the new split.
         clear_pending_rotations_for_collection(&env, &royalty.collection, &recipients);
 
+        registry::register(&env, &royalty.collection)?;
+
         events::royalty_configured(&env, &royalty);
         events::royalty_splits_configured(&env, &royalty.collection, &recipients, total);
         Ok(())
+    }
+
+    /// Read the maximum number of recipients allowed in a royalty split.
+    pub fn get_max_royalty_recipients(_env: Env) -> u32 {
+        MAX_ROYALTY_RECIPIENTS
+    }
+
+    /// Replace a collection's settlement token allowlist. An empty list
+    /// clears the restriction. Requires the collection's authorization.
+    pub fn set_settlement_tokens(
+        env: Env,
+        collection: Address,
+        tokens: soroban_sdk::Vec<Address>,
+    ) -> Result<(), ForgeError> {
+        collection.require_auth();
+        let key = DataKey::SettlementTokens(collection);
+        if tokens.is_empty() {
+            env.storage().persistent().remove(&key);
+        } else {
+            env.storage().persistent().set(&key, &tokens);
+            bump_entry(&env, &key);
+        }
+        Ok(())
+    }
+
+    /// Read the configured settlement tokens without requiring authorization.
+    /// An empty list (including legacy collections) permits every token.
+    pub fn get_settlement_tokens(env: Env, collection: Address) -> soroban_sdk::Vec<Address> {
+        settlement_tokens(&env, &collection)
     }
 
     /// Set or update the collection-wide maximum royalty rate in basis points.
@@ -704,9 +904,11 @@ impl MarketplaceRoyalties {
             }
         }
 
-        let key = DataKey::MaxCap(collection);
+        let old_cap = max_royalty_cap(&env, &collection);
+        let key = DataKey::MaxCap(collection.clone());
         env.storage().persistent().set(&key, &max_bps);
         bump_entry(&env, &key);
+        events::max_royalty_cap_changed(&env, &collection, old_cap, max_bps);
         Ok(())
     }
 
@@ -734,9 +936,13 @@ impl MarketplaceRoyalties {
     ) -> Result<(), ForgeError> {
         if tiers.is_empty() {
             collection.require_auth();
+            let old_tiers =
+                royalty_tiers(&env, &collection).unwrap_or_else(|| soroban_sdk::Vec::new(&env));
             env.storage()
                 .persistent()
-                .remove(&DataKey::Tiers(collection));
+                .remove(&DataKey::Tiers(collection.clone()));
+            let new_tiers = soroban_sdk::Vec::new(&env);
+            events::royalty_tiers_cleared(&env, &collection, &old_tiers, &new_tiers);
             return Ok(());
         }
         if tiers.len() > MAX_ROYALTY_TIERS {
@@ -778,9 +984,13 @@ impl MarketplaceRoyalties {
     /// restoring flat-rate behavior. Requires the collection's authorization.
     pub fn clear_royalty_tiers(env: Env, collection: Address) -> Result<(), ForgeError> {
         collection.require_auth();
+        let old_tiers =
+            royalty_tiers(&env, &collection).unwrap_or_else(|| soroban_sdk::Vec::new(&env));
         env.storage()
             .persistent()
-            .remove(&DataKey::Tiers(collection));
+            .remove(&DataKey::Tiers(collection.clone()));
+        let new_tiers = soroban_sdk::Vec::new(&env);
+        events::royalty_tiers_cleared(&env, &collection, &old_tiers, &new_tiers);
         Ok(())
     }
 
@@ -846,6 +1056,157 @@ impl MarketplaceRoyalties {
         })
     }
 
+    pub fn set_minimum_sale_amount(
+        env: Env,
+        collection: Address,
+        minimum: i128,
+    ) -> Result<(), ForgeError> {
+        if minimum < 0 {
+            return Err(ForgeError::InvalidInput);
+        }
+        collection.require_auth();
+        let key = DataKey::MinimumSaleAmount(collection);
+        if minimum == 0 {
+            env.storage().persistent().remove(&key);
+        } else {
+            env.storage().persistent().set(&key, &minimum);
+            bump_entry(&env, &key);
+        }
+        Ok(())
+    }
+
+    pub fn get_minimum_sale_amount(env: Env, collection: Address) -> i128 {
+        env.storage()
+            .persistent()
+            .get(&DataKey::MinimumSaleAmount(collection))
+            .unwrap_or(0)
+    }
+
+    pub fn add_exempt_seller(
+        env: Env,
+        collection: Address,
+        seller: Address,
+    ) -> Result<(), ForgeError> {
+        collection.require_auth();
+        let key = DataKey::ExemptSellers(collection);
+        let mut sellers: soroban_sdk::Vec<Address> = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .unwrap_or_else(|| soroban_sdk::Vec::new(&env));
+        if !sellers.iter().any(|current| current == seller) {
+            sellers.push_back(seller);
+            env.storage().persistent().set(&key, &sellers);
+            bump_entry(&env, &key);
+        }
+        Ok(())
+    }
+
+    pub fn remove_exempt_seller(
+        env: Env,
+        collection: Address,
+        seller: Address,
+    ) -> Result<(), ForgeError> {
+        collection.require_auth();
+        let key = DataKey::ExemptSellers(collection);
+        let sellers: soroban_sdk::Vec<Address> = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .unwrap_or_else(|| soroban_sdk::Vec::new(&env));
+        let mut remaining = soroban_sdk::Vec::new(&env);
+        for current in sellers.iter() {
+            if current != seller {
+                remaining.push_back(current);
+            }
+        }
+        if remaining.is_empty() {
+            env.storage().persistent().remove(&key);
+        } else {
+            env.storage().persistent().set(&key, &remaining);
+            bump_entry(&env, &key);
+        }
+        Ok(())
+    }
+
+    pub fn get_exempt_sellers(env: Env, collection: Address) -> soroban_sdk::Vec<Address> {
+        env.storage()
+            .persistent()
+            .get(&DataKey::ExemptSellers(collection))
+            .unwrap_or_else(|| soroban_sdk::Vec::new(&env))
+    }
+
+    pub fn is_exempt_seller(env: Env, collection: Address, seller: Address) -> bool {
+        env.storage()
+            .persistent()
+            .get::<_, soroban_sdk::Vec<Address>>(&DataKey::ExemptSellers(collection))
+            .map(|sellers| sellers.iter().any(|current| current == seller))
+            .unwrap_or(false)
+    }
+
+    pub fn get_recipient_collections(
+        env: Env,
+        recipient: Address,
+        offset: u32,
+        limit: u32,
+    ) -> Result<soroban_sdk::Vec<Address>, ForgeError> {
+        if limit == 0 {
+            return Err(ForgeError::InvalidInput);
+        }
+        let limit = core::cmp::min(limit, 100);
+        let total: u32 = env
+            .storage()
+            .persistent()
+            .get(&DataKey::RecipientCollectionCount(recipient.clone()))
+            .unwrap_or(0);
+        let mut page = soroban_sdk::Vec::new(&env);
+        let end = offset.saturating_add(limit).min(total);
+        for slot in offset..end {
+            let key = DataKey::RecipientCollectionAt(recipient.clone(), slot);
+            if let Some(collection) = env.storage().persistent().get(&key) {
+                page.push_back(collection);
+            }
+        }
+        Ok(page)
+    }
+
+    pub fn get_collections_for_recipient(
+        env: Env,
+        recipient: Address,
+        offset: u32,
+        limit: u32,
+    ) -> Result<soroban_sdk::Vec<Address>, ForgeError> {
+        Self::get_recipient_collections(env, recipient, offset, limit)
+    }
+
+    pub fn set_minimum_sale(
+        env: Env,
+        collection: Address,
+        minimum: i128,
+    ) -> Result<(), ForgeError> {
+        Self::set_minimum_sale_amount(env, collection, minimum)
+    }
+
+    pub fn get_minimum_sale(env: Env, collection: Address) -> i128 {
+        Self::get_minimum_sale_amount(env, collection)
+    }
+
+    pub fn set_exempt_sellers(
+        env: Env,
+        collection: Address,
+        sellers: soroban_sdk::Vec<Address>,
+    ) -> Result<(), ForgeError> {
+        collection.require_auth();
+        let key = DataKey::ExemptSellers(collection);
+        if sellers.is_empty() {
+            env.storage().persistent().remove(&key);
+        } else {
+            env.storage().persistent().set(&key, &sellers);
+            bump_entry(&env, &key);
+        }
+        Ok(())
+    }
+
     /// Distribute the royalty share of `amount` from a sale of `collection`
     /// in `token`.
     ///
@@ -864,7 +1225,8 @@ impl MarketplaceRoyalties {
     /// amount. Token failures are bucketed into
     /// [`ForgeError::TokenTransferFailed`], and any returned error rolls
     /// the whole invocation back — a failed transfer never commits totals.
-    /// The contract never takes custody of tokens.
+    /// The contract never takes custody of tokens. A token outside a
+    /// configured settlement allowlist returns [`ForgeError::InvalidInput`].
     pub fn distribute(
         env: Env,
         collection: Address,
@@ -881,16 +1243,25 @@ impl MarketplaceRoyalties {
         if amount <= 0 {
             return Err(ForgeError::InvalidInput);
         }
+        check_minimum_sale(&env, &collection, amount)?;
         collection.require_auth();
         payer.require_auth();
+        require_settlement_token(&env, &collection, &token)?;
 
         // Every fallible computation runs before the transfer, so an
         // arithmetic failure can never strand funds mid-settlement.
         let recipients = royalty_splits(&env, &royalty)?;
         let tiers = royalty_tiers(&env, &collection);
-        let (shares, royalty_share, seller_net) =
+        let (mut shares, mut royalty_share, mut seller_net) =
             split_recipients_for_amount(&env, amount, &royalty, &recipients, tiers.as_ref())?;
+        if is_exempt_seller_impl(&env, &collection, &seller) {
+            shares = zero_shares(&env, recipients.len());
+            royalty_share = 0;
+            seller_net = amount;
+        }
         let summary = next_summary(&env, &collection, 1, amount, royalty_share)?;
+        let token_summary =
+            next_summary_for_token(&env, &collection, &token, 1, amount, royalty_share)?;
         let mut staged_earnings = soroban_sdk::Vec::new(&env);
         stage_recipient_earnings(&env, &token, &recipients, &shares, &mut staged_earnings)?;
 
@@ -907,19 +1278,25 @@ impl MarketplaceRoyalties {
         // Only after the transfer succeeded commit settlement state.
         commit_recipient_earnings(&env, &token, &staged_earnings);
         let summary_key = DataKey::Summary(collection.clone());
+        let token_summary_key = DataKey::SummaryByToken(collection.clone(), token.clone());
         let royalty_key = DataKey::Royalty(collection.clone());
         env.storage().persistent().set(&summary_key, &summary);
+        env.storage()
+            .persistent()
+            .set(&token_summary_key, &token_summary);
         bump_entry(&env, &royalty_key);
         let splits_key = DataKey::Splits(collection.clone());
         if env.storage().persistent().has(&splits_key) {
             bump_entry(&env, &splits_key);
         }
         bump_max_cap(&env, &collection);
+        bump_settlement_tokens(&env, &collection);
         let tiers_key = DataKey::Tiers(collection.clone());
         if env.storage().persistent().has(&tiers_key) {
             bump_entry(&env, &tiers_key);
         }
         bump_entry(&env, &summary_key);
+        bump_entry(&env, &token_summary_key);
         events::sale_settled(
             &env,
             &collection,
@@ -949,6 +1326,8 @@ impl MarketplaceRoyalties {
     /// error rolls the whole invocation back — including an earlier
     /// successful transfer — so retrying after a failure never double-pays.
     /// Use `settle_sales` to settle a batch of sales in one invocation.
+    /// A token outside a configured settlement allowlist returns
+    /// [`ForgeError::InvalidInput`] before any transfer.
     pub fn settle_sale(
         env: Env,
         collection: Address,
@@ -965,16 +1344,25 @@ impl MarketplaceRoyalties {
         if amount <= 0 {
             return Err(ForgeError::InvalidInput);
         }
+        check_minimum_sale(&env, &collection, amount)?;
         collection.require_auth();
         payer.require_auth();
+        require_settlement_token(&env, &collection, &token)?;
 
         // Every fallible computation runs before the first transfer, so an
         // arithmetic failure can never strand funds mid-settlement.
         let recipients = royalty_splits(&env, &royalty)?;
         let tiers = royalty_tiers(&env, &collection);
-        let (shares, royalty_share, seller_net) =
+        let (mut shares, mut royalty_share, mut seller_net) =
             split_recipients_for_amount(&env, amount, &royalty, &recipients, tiers.as_ref())?;
+        if is_exempt_seller_impl(&env, &collection, &seller) {
+            shares = zero_shares(&env, recipients.len());
+            royalty_share = 0;
+            seller_net = amount;
+        }
         let summary = next_summary(&env, &collection, 1, amount, royalty_share)?;
+        let token_summary =
+            next_summary_for_token(&env, &collection, &token, 1, amount, royalty_share)?;
         let mut staged_earnings = soroban_sdk::Vec::new(&env);
         stage_recipient_earnings(&env, &token, &recipients, &shares, &mut staged_earnings)?;
 
@@ -994,19 +1382,25 @@ impl MarketplaceRoyalties {
         // Both transfers succeeded; only now commit settlement state.
         commit_recipient_earnings(&env, &token, &staged_earnings);
         let summary_key = DataKey::Summary(collection.clone());
+        let token_summary_key = DataKey::SummaryByToken(collection.clone(), token.clone());
         let royalty_key = DataKey::Royalty(collection.clone());
         env.storage().persistent().set(&summary_key, &summary);
+        env.storage()
+            .persistent()
+            .set(&token_summary_key, &token_summary);
         bump_entry(&env, &royalty_key);
         let splits_key = DataKey::Splits(collection.clone());
         if env.storage().persistent().has(&splits_key) {
             bump_entry(&env, &splits_key);
         }
         bump_max_cap(&env, &collection);
+        bump_settlement_tokens(&env, &collection);
         let tiers_key = DataKey::Tiers(collection.clone());
         if env.storage().persistent().has(&tiers_key) {
             bump_entry(&env, &tiers_key);
         }
         bump_entry(&env, &summary_key);
+        bump_entry(&env, &token_summary_key);
         events::sale_settled(
             &env,
             &collection,
@@ -1036,7 +1430,8 @@ impl MarketplaceRoyalties {
     /// and non-positive amounts return `InvalidInput`. All inputs and totals
     /// are checked before transfers. A failure rolls back the whole batch.
     /// On success the summary is committed once and settlements are returned
-    /// in sale order.
+    /// in sale order. A token outside a configured settlement allowlist
+    /// returns [`ForgeError::InvalidInput`] before any transfer.
     pub fn settle_sales(
         env: Env,
         collection: Address,
@@ -1045,8 +1440,15 @@ impl MarketplaceRoyalties {
         sales: soroban_sdk::Vec<(Address, i128)>,
     ) -> Result<soroban_sdk::Vec<Settlement>, ForgeError> {
         let royalty = validate_batch(&env, &collection, &sales)?;
+        for (_, amount) in sales.iter() {
+            if amount <= 0 {
+                return Err(ForgeError::InvalidInput);
+            }
+            check_minimum_sale(&env, &collection, amount)?;
+        }
         collection.require_auth();
         payer.require_auth();
+        require_settlement_token(&env, &collection, &token)?;
 
         // Every fallible computation for the whole batch runs before the
         // first transfer: per-sale split math, the aggregate deltas, and the
@@ -1067,6 +1469,14 @@ impl MarketplaceRoyalties {
         for shares in per_sale_shares.iter() {
             stage_recipient_earnings(&env, &token, &recipients, &shares, &mut staged_earnings)?;
         }
+        let token_summary = next_summary_for_token(
+            &env,
+            &collection,
+            &token,
+            count,
+            gross_volume,
+            royalties_paid,
+        )?;
 
         // Transfer-before-state (escrow pattern), per sale in sale order:
         // each sale pays its seller first, then the nonzero royalty shares.
@@ -1124,19 +1534,25 @@ impl MarketplaceRoyalties {
         // Every transfer succeeded; only now commit settlement state, once.
         commit_recipient_earnings(&env, &token, &staged_earnings);
         let summary_key = DataKey::Summary(collection.clone());
+        let token_summary_key = DataKey::SummaryByToken(collection.clone(), token.clone());
         let royalty_key = DataKey::Royalty(collection.clone());
         env.storage().persistent().set(&summary_key, &summary);
+        env.storage()
+            .persistent()
+            .set(&token_summary_key, &token_summary);
         bump_entry(&env, &royalty_key);
         let splits_key = DataKey::Splits(collection.clone());
         if env.storage().persistent().has(&splits_key) {
             bump_entry(&env, &splits_key);
         }
         bump_max_cap(&env, &collection);
+        bump_settlement_tokens(&env, &collection);
         let tiers_key = DataKey::Tiers(collection);
         if env.storage().persistent().has(&tiers_key) {
             bump_entry(&env, &tiers_key);
         }
         bump_entry(&env, &summary_key);
+        bump_entry(&env, &token_summary_key);
 
         Ok(settlements)
     }
@@ -1166,6 +1582,16 @@ impl MarketplaceRoyalties {
         royalty_splits(&env, &royalty)
     }
 
+    /// List configured collections, `limit` at a time, starting at `cursor`.
+    /// Performs no authorization, storage writes, or TTL bumps.
+    pub fn get_configured_collections(
+        env: Env,
+        cursor: u32,
+        limit: u32,
+    ) -> Result<CollectionPage, ForgeError> {
+        registry::page(&env, cursor, limit)
+    }
+
     /// Read the cumulative settlement totals for `collection` (read-only
     /// view). `NotFound` until the collection settles its first sale.
     pub fn get_settlement_summary(
@@ -1187,6 +1613,20 @@ impl MarketplaceRoyalties {
             .unwrap_or(0)
     }
 
+    /// Read the cumulative settlement totals for `collection` and `token`
+    /// (read-only view). `NotFound` until the collection settles its first
+    /// sale in that token.
+    pub fn get_settlement_summary_for_token(
+        env: Env,
+        collection: Address,
+        token: Address,
+    ) -> Result<TokenSettlementSummary, ForgeError> {
+        env.storage()
+            .persistent()
+            .get(&DataKey::SummaryByToken(collection, token))
+            .ok_or(ForgeError::NotFound)
+    }
+
     /// Quote the exact split a settlement of `amount` for `collection`
     /// would apply (read-only view).
     ///
@@ -1194,8 +1634,8 @@ impl MarketplaceRoyalties {
     /// split derivation as the settlement entrypoints — configuration load
     /// (`NotFound`), `amount > 0` (`InvalidInput`, mirroring
     /// `distribute`/`settle_sale`), then `effective_bps` + `split` —
-    /// so the quote never succeeds where `settle_sale` would fail, and the
-    /// returned numbers are the settlement's own, rounding included. A
+    /// so the returned numbers are the settlement's own, rounding included.
+    /// Check `get_settlement_tokens` separately for token eligibility. A
     /// `Disabled` configuration quotes at zero bps, matching `settle_sale`'s
     /// settle-in-full behavior. No storage mutation, no authorization, no
     /// events.
@@ -1205,11 +1645,13 @@ impl MarketplaceRoyalties {
         amount: i128,
     ) -> Result<SaleQuote, ForgeError> {
         let (royalty, recipients) = quote_inputs(&env, collection.clone(), amount)?;
+        let minimum_sale_amount = get_minimum_sale_amount_impl(&env, &collection);
         let tiers = royalty_tiers(&env, &collection);
         let (_, royalty_amount, seller_net) =
             split_recipients_for_amount(&env, amount, &royalty, &recipients, tiers.as_ref())?;
         Ok(SaleQuote {
             gross: amount,
+            minimum_sale_amount,
             royalty_bps: effective_bps_for_amount(&royalty, tiers.as_ref(), amount),
             royalty_amount,
             seller_net,
@@ -1224,15 +1666,20 @@ impl MarketplaceRoyalties {
     /// oversized batch or a non-positive amount, and `ArithmeticOverflow`
     /// from the split math or the aggregate summary check — and the returned
     /// per-sale quotes and totals are the numbers `settle_sales` pays,
-    /// rounding included. No authorization, no transfers, no events, and no
-    /// storage writes or TTL extensions.
+    /// rounding included. Check `get_settlement_tokens` separately for token
+    /// eligibility. No authorization, no transfers, no events, and no storage
+    /// writes or TTL extensions.
     pub fn quote_sales(
         env: Env,
         collection: Address,
         sales: soroban_sdk::Vec<(Address, i128)>,
     ) -> Result<BatchQuote, ForgeError> {
         let royalty = validate_batch(&env, &collection, &sales)?;
+        for (_, amount) in sales.iter() {
+            check_minimum_sale(&env, &collection, amount)?;
+        }
         let plan = plan_batch(&env, &collection, &royalty, &sales)?;
+        let minimum_sale_amount = get_minimum_sale_amount_impl(&env, &collection);
         let mut quotes = soroban_sdk::Vec::new(&env);
         for (index, (_, gross)) in sales.iter().enumerate() {
             let index = index as u32;
@@ -1246,6 +1693,7 @@ impl MarketplaceRoyalties {
                 .ok_or(ForgeError::InvalidInput)?;
             quotes.push_back(SaleQuote {
                 gross,
+                minimum_sale_amount,
                 royalty_bps,
                 royalty_amount: settlement.royalty_share,
                 seller_net: settlement.seller_net,
@@ -1302,6 +1750,7 @@ impl MarketplaceRoyalties {
             return Err(ForgeError::NotFound);
         }
         bump_entry(&env, &royalty_key);
+        registry::bump(&env, &collection);
         let splits_key = DataKey::Splits(collection.clone());
         if env.storage().persistent().has(&splits_key) {
             bump_entry(&env, &splits_key);
@@ -1314,6 +1763,7 @@ impl MarketplaceRoyalties {
         if env.storage().persistent().has(&tiers_key) {
             bump_entry(&env, &tiers_key);
         }
+        bump_settlement_tokens(&env, &collection);
         let summary_key = DataKey::Summary(collection);
         if env.storage().persistent().has(&summary_key) {
             bump_entry(&env, &summary_key);
@@ -1424,6 +1874,7 @@ impl MarketplaceRoyalties {
         let splits_key = DataKey::Splits(collection.clone());
         env.storage().persistent().set(&royalty_key, &royalty);
         env.storage().persistent().set(&splits_key, &new_splits);
+        sync_recipient_collections(&env, &collection, &Some(splits), &new_splits);
         bump_entry(&env, &royalty_key);
         bump_entry(&env, &splits_key);
 
@@ -1468,6 +1919,112 @@ impl MarketplaceRoyalties {
         env.storage()
             .persistent()
             .get(&DataKey::PendingRotation(collection, current))
+    }
+}
+
+fn is_exempt_seller_impl(env: &Env, collection: &Address, seller: &Address) -> bool {
+    env.storage()
+        .persistent()
+        .get::<_, soroban_sdk::Vec<Address>>(&DataKey::ExemptSellers(collection.clone()))
+        .map(|sellers| sellers.iter().any(|current| current == *seller))
+        .unwrap_or(false)
+}
+
+fn zero_shares(env: &Env, count: u32) -> soroban_sdk::Vec<i128> {
+    let mut shares = soroban_sdk::Vec::new(env);
+    for _ in 0..count {
+        shares.push_back(0);
+    }
+    shares
+}
+
+fn get_minimum_sale_amount_impl(env: &Env, collection: &Address) -> i128 {
+    env.storage()
+        .persistent()
+        .get(&DataKey::MinimumSaleAmount(collection.clone()))
+        .unwrap_or(0)
+}
+
+fn check_minimum_sale(env: &Env, collection: &Address, amount: i128) -> Result<(), ForgeError> {
+    let minimum = get_minimum_sale_amount_impl(env, collection);
+    if minimum > 0 && amount < minimum {
+        return Err(ForgeError::InvalidInput);
+    }
+    Ok(())
+}
+
+fn sync_recipient_collections(
+    env: &Env,
+    collection: &Address,
+    old_splits: &Option<soroban_sdk::Vec<RoyaltyShare>>,
+    new_splits: &soroban_sdk::Vec<RoyaltyShare>,
+) {
+    if let Some(old) = old_splits {
+        for share in old.iter() {
+            if !new_splits
+                .iter()
+                .any(|new_share| new_share.recipient == share.recipient)
+            {
+                remove_recipient_collection(env, &share.recipient, collection);
+            }
+        }
+    }
+    for share in new_splits.iter() {
+        add_recipient_collection(env, &share.recipient, collection);
+    }
+}
+
+/// Append `collection` to the recipient's index; a listed one is left alone.
+fn add_recipient_collection(env: &Env, recipient: &Address, collection: &Address) {
+    let store = env.storage().persistent();
+    let slot_key = DataKey::RecipientCollectionSlot(recipient.clone(), collection.clone());
+    if store.has(&slot_key) {
+        return;
+    }
+    let count_key = DataKey::RecipientCollectionCount(recipient.clone());
+    let slot: u32 = store.get(&count_key).unwrap_or(0);
+    let at_key = DataKey::RecipientCollectionAt(recipient.clone(), slot);
+    store.set(&at_key, collection);
+    store.set(&slot_key, &slot);
+    store.set(&count_key, &(slot + 1));
+    for key in [&at_key, &slot_key, &count_key] {
+        bump_entry(env, key);
+    }
+}
+
+/// Remove `collection` from the recipient's index in constant time by moving
+/// the last collection into the freed slot.
+fn remove_recipient_collection(env: &Env, recipient: &Address, collection: &Address) {
+    let store = env.storage().persistent();
+    let slot_key = DataKey::RecipientCollectionSlot(recipient.clone(), collection.clone());
+    let count_key = DataKey::RecipientCollectionCount(recipient.clone());
+    let Some(slot) = store.get::<_, u32>(&slot_key) else {
+        return;
+    };
+    let Some(last) = store
+        .get::<_, u32>(&count_key)
+        .and_then(|count| count.checked_sub(1))
+    else {
+        return;
+    };
+    let last_key = DataKey::RecipientCollectionAt(recipient.clone(), last);
+    if slot != last {
+        if let Some(moved) = store.get::<_, Address>(&last_key) {
+            let at_key = DataKey::RecipientCollectionAt(recipient.clone(), slot);
+            let moved_key = DataKey::RecipientCollectionSlot(recipient.clone(), moved.clone());
+            store.set(&at_key, &moved);
+            store.set(&moved_key, &slot);
+            bump_entry(env, &at_key);
+            bump_entry(env, &moved_key);
+        }
+    }
+    store.remove(&last_key);
+    store.remove(&slot_key);
+    if last == 0 {
+        store.remove(&count_key);
+    } else {
+        store.set(&count_key, &last);
+        bump_entry(env, &count_key);
     }
 }
 
@@ -1532,16 +2089,26 @@ fn plan_batch(
     let mut per_sale_shares = soroban_sdk::Vec::new(env);
     let mut gross_volume: i128 = 0;
     let mut royalties_paid: i128 = 0;
-    for (_, amount) in sales.iter() {
-        let (shares, royalty_share, seller_net) =
+    for (seller, amount) in sales.iter() {
+        let (mut shares, mut royalty_share, mut seller_net) =
             split_recipients_for_amount(env, amount, royalty, &recipients, tiers.as_ref())?;
+        let exempt = is_exempt_seller_impl(env, collection, &seller);
+        if exempt {
+            shares = zero_shares(env, recipients.len());
+            royalty_share = 0;
+            seller_net = amount;
+        }
         gross_volume = gross_volume
             .checked_add(amount)
             .ok_or(ForgeError::ArithmeticOverflow)?;
         royalties_paid = royalties_paid
             .checked_add(royalty_share)
             .ok_or(ForgeError::ArithmeticOverflow)?;
-        royalty_bps.push_back(effective_bps_for_amount(royalty, tiers.as_ref(), amount));
+        royalty_bps.push_back(if exempt {
+            0
+        } else {
+            effective_bps_for_amount(royalty, tiers.as_ref(), amount)
+        });
         settlements.push_back(Settlement {
             royalty_share,
             seller_net,
@@ -1560,6 +2127,8 @@ fn plan_batch(
     })
 }
 
+mod registry;
+
 fn quote_inputs(
     env: &Env,
     collection: Address,
@@ -1568,11 +2137,12 @@ fn quote_inputs(
     let royalty = env
         .storage()
         .persistent()
-        .get(&DataKey::Royalty(collection))
+        .get(&DataKey::Royalty(collection.clone()))
         .ok_or(ForgeError::NotFound)?;
     if amount <= 0 {
         return Err(ForgeError::InvalidInput);
     }
+    check_minimum_sale(env, &collection, amount)?;
     let recipients = royalty_splits(env, &royalty)?;
     Ok((royalty, recipients))
 }
@@ -1726,6 +2296,34 @@ fn max_royalty_cap(env: &Env, collection: &Address) -> u32 {
         .unwrap_or(10_000)
 }
 
+/// Read the optional allowlist. Missing storage preserves unrestricted settlement.
+fn settlement_tokens(env: &Env, collection: &Address) -> soroban_sdk::Vec<Address> {
+    env.storage()
+        .persistent()
+        .get(&DataKey::SettlementTokens(collection.clone()))
+        .unwrap_or_else(|| soroban_sdk::Vec::new(env))
+}
+
+/// Reject a disallowed token using the shared typed input error, before transfers.
+fn require_settlement_token(
+    env: &Env,
+    collection: &Address,
+    token: &Address,
+) -> Result<(), ForgeError> {
+    let tokens = settlement_tokens(env, collection);
+    if !tokens.is_empty() && !tokens.contains(token) {
+        return Err(ForgeError::InvalidInput);
+    }
+    Ok(())
+}
+
+fn bump_settlement_tokens(env: &Env, collection: &Address) {
+    let key = DataKey::SettlementTokens(collection.clone());
+    if env.storage().persistent().has(&key) {
+        bump_entry(env, &key);
+    }
+}
+
 /// The one set of rules for a royalty split, shared by `set_royalty_splits`
 /// and its dry run. Read-only. Returns the total rate in basis points.
 fn check_royalty_splits(
@@ -1871,6 +2469,44 @@ fn next_summary(
     Ok(summary)
 }
 
+fn next_summary_for_token(
+    env: &Env,
+    collection: &Address,
+    token: &Address,
+    sales: u32,
+    gross_volume: i128,
+    royalties_paid: i128,
+) -> Result<TokenSettlementSummary, ForgeError> {
+    let current: Option<TokenSettlementSummary> = env
+        .storage()
+        .persistent()
+        .get(&DataKey::SummaryByToken(collection.clone(), token.clone()));
+    let summary = match current {
+        None => TokenSettlementSummary {
+            token: token.clone(),
+            sales,
+            gross_volume,
+            royalties_paid,
+        },
+        Some(totals) => TokenSettlementSummary {
+            token: totals.token,
+            sales: totals
+                .sales
+                .checked_add(sales)
+                .ok_or(ForgeError::ArithmeticOverflow)?,
+            gross_volume: totals
+                .gross_volume
+                .checked_add(gross_volume)
+                .ok_or(ForgeError::ArithmeticOverflow)?,
+            royalties_paid: totals
+                .royalties_paid
+                .checked_add(royalties_paid)
+                .ok_or(ForgeError::ArithmeticOverflow)?,
+        },
+    };
+    Ok(summary)
+}
+
 /// Stage updated lifetime earnings for each positive share without writing
 /// storage yet. All checked additions run before any transfer, so an overflow
 /// aborts the settlement while no funds moved; the caller commits the staged
@@ -1980,6 +2616,22 @@ mod events {
     }
 
     #[contractevent]
+    pub struct MaxRoyaltyCapChanged {
+        #[topic]
+        pub collection: Address,
+        pub old_cap: u32,
+        pub new_cap: u32,
+    }
+
+    #[contractevent]
+    pub struct RoyaltyTiersCleared {
+        #[topic]
+        pub collection: Address,
+        pub old_tiers: soroban_sdk::Vec<(i128, u32)>,
+        pub new_tiers: soroban_sdk::Vec<(i128, u32)>,
+    }
+
+    #[contractevent]
     pub struct SaleSettled {
         #[topic]
         pub collection: Address,
@@ -2035,6 +2687,29 @@ mod events {
             collection: collection.clone(),
             recipients: recipients.clone(),
             total_bps,
+        }
+        .publish(env);
+    }
+
+    pub fn max_royalty_cap_changed(env: &Env, collection: &Address, old_cap: u32, new_cap: u32) {
+        MaxRoyaltyCapChanged {
+            collection: collection.clone(),
+            old_cap,
+            new_cap,
+        }
+        .publish(env);
+    }
+
+    pub fn royalty_tiers_cleared(
+        env: &Env,
+        collection: &Address,
+        old_tiers: &soroban_sdk::Vec<(i128, u32)>,
+        new_tiers: &soroban_sdk::Vec<(i128, u32)>,
+    ) {
+        RoyaltyTiersCleared {
+            collection: collection.clone(),
+            old_tiers: old_tiers.clone(),
+            new_tiers: new_tiers.clone(),
         }
         .publish(env);
     }
@@ -2139,6 +2814,9 @@ mod rotation_props;
 mod split_validation;
 
 #[cfg(test)]
+mod registry_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use soroban_forge_shared_utils::ttl::{BUMP_AMOUNT, BUMP_THRESHOLD};
@@ -2148,7 +2826,46 @@ mod tests {
     };
     use soroban_sdk::testutils::{Address as _, Events as _};
     use soroban_sdk::token::{Client as TokenClient, StellarAssetClient};
+    use soroban_sdk::xdr::{ContractEventBody, ScVal};
     use soroban_sdk::Env;
+
+    fn contract_event(
+        env: &Env,
+        contract_id: &Address,
+        symbol: &str,
+    ) -> (std::vec::Vec<ScVal>, ScVal) {
+        let expected = ScVal::Symbol(symbol.try_into().unwrap());
+        let all_events = env.events().all();
+        let filtered = all_events.filter_by_contract(contract_id);
+        for event in filtered.events() {
+            let ContractEventBody::V0(body) = &event.body;
+            if body.topics.first() == Some(&expected) {
+                return (body.topics.iter().cloned().collect(), body.data.clone());
+            }
+        }
+        panic!("expected contract event '{symbol}' was not emitted");
+    }
+
+    fn event_field_value(data: &ScVal, field: &str) -> ScVal {
+        let ScVal::Map(Some(entries)) = data else {
+            panic!("expected event data map");
+        };
+        let key = ScVal::Symbol(field.try_into().unwrap());
+        entries
+            .iter()
+            .find(|entry| entry.key == key)
+            .unwrap_or_else(|| panic!("missing event field '{field}'"))
+            .val
+            .clone()
+    }
+
+    fn event_tiers(env: &Env, data: &ScVal, field: &str) -> soroban_sdk::Vec<(i128, u32)> {
+        let value = event_field_value(data, field);
+        <soroban_sdk::Vec<(i128, u32)> as soroban_sdk::TryFromVal<Env, ScVal>>::try_from_val(
+            env, &value,
+        )
+        .expect("event tiers should decode")
+    }
 
     /// Build a fresh env with mocked auths, a registered contract, a registered
     /// royalty config (500 bps = 5%), and named accounts.
@@ -2713,6 +3430,92 @@ mod tests {
     // -------------------------------------------------------------------
     // settle_sale — atomic SEP-41 settlement against a real token
     // -------------------------------------------------------------------
+
+    #[test]
+    fn settlement_token_allowlist_guards_all_settlement_paths_and_can_be_cleared() {
+        let (env, allowed, allowed_client, _contract_id, client, accounts) = setup_settlement!();
+        let excluded = env
+            .register_stellar_asset_contract_v2(Address::generate(&env))
+            .address();
+        let excluded_client = TokenClient::new(&env, &excluded);
+        StellarAssetClient::new(&env, &excluded).mint(&accounts.user1, &1_000);
+        let collection = &accounts.arbiter;
+        let payer = &accounts.user1;
+        let seller = &accounts.user3;
+        let recipient = &accounts.user2;
+        let sales = sales_of(&env, &[(seller.clone(), 100), (seller.clone(), 100)]);
+
+        assert!(client.get_settlement_tokens(collection).is_empty());
+        // Legacy unrestricted configuration accepts any token.
+        client.settle_sale(collection, &excluded, payer, seller, &100);
+        let allowed_tokens = soroban_sdk::vec![&env, allowed.clone()];
+        client.set_settlement_tokens(collection, &allowed_tokens);
+        assert_eq!(client.get_settlement_tokens(collection), allowed_tokens);
+
+        client.distribute(collection, &allowed, payer, seller, &100);
+        client.settle_sale(collection, &allowed, payer, seller, &100);
+        let batch = client.settle_sales(collection, &allowed, payer, &sales);
+        assert_eq!(batch.len(), 2);
+        assert_eq!(allowed_client.balance(recipient), 20);
+        assert_eq!(allowed_client.balance(seller), 285);
+        let summary = client.get_settlement_summary(collection);
+        let balances = (
+            excluded_client.balance(payer),
+            excluded_client.balance(seller),
+            excluded_client.balance(recipient),
+        );
+        let earnings = client.get_recipient_earnings(recipient, &excluded);
+        assert_eq!(
+            client
+                .try_distribute(collection, &excluded, payer, seller, &100)
+                .unwrap_err()
+                .unwrap(),
+            ForgeError::InvalidInput
+        );
+        assert_eq!(
+            client
+                .try_settle_sale(collection, &excluded, payer, seller, &100)
+                .unwrap_err()
+                .unwrap(),
+            ForgeError::InvalidInput
+        );
+        assert_eq!(
+            client
+                .try_settle_sales(collection, &excluded, payer, &sales)
+                .unwrap_err()
+                .unwrap(),
+            ForgeError::InvalidInput
+        );
+        assert_eq!(client.get_settlement_summary(collection), summary);
+        assert_eq!(
+            client.get_recipient_earnings(recipient, &excluded),
+            earnings
+        );
+        assert_eq!(
+            (
+                excluded_client.balance(payer),
+                excluded_client.balance(seller),
+                excluded_client.balance(recipient)
+            ),
+            balances
+        );
+
+        // A restriction is scoped to the configured collection only.
+        let other_collection = Address::generate(&env);
+        client.set_royalty(&other_collection, recipient, &500);
+        assert!(client.get_settlement_tokens(&other_collection).is_empty());
+        client.settle_sale(&other_collection, &excluded, payer, seller, &100);
+        client.set_settlement_tokens(collection, &soroban_sdk::Vec::new(&env));
+        assert!(client.get_settlement_tokens(collection).is_empty());
+        assert_eq!(
+            client
+                .settle_sales(collection, &excluded, payer, &sales)
+                .len(),
+            2
+        );
+        assert_eq!(excluded_client.balance(recipient), 20);
+        assert_eq!(excluded_client.balance(seller), 380);
+    }
 
     #[test]
     fn settle_sale_pays_seller_and_recipient_and_records_totals() {
@@ -3605,6 +4408,91 @@ mod tests {
     }
 
     #[test]
+    fn settlement_summaries_are_tracked_per_token() {
+        let (env, token_a, tc_a, _contract_id, client, accounts) = setup_settlement!();
+        let collection = &accounts.arbiter;
+        let payer = &accounts.user1;
+        let seller_a = &accounts.user3;
+        let seller_b = &accounts.validator;
+        let recipient = &accounts.user2;
+
+        let admin_b = Address::generate(&env);
+        let sac_b = env.register_stellar_asset_contract_v2(admin_b);
+        let token_b = sac_b.address();
+        let token_admin_b = StellarAssetClient::new(&env, &token_b);
+        let tc_b = TokenClient::new(&env, &token_b);
+        token_admin_b.mint(payer, &2_000_i128);
+
+        // token A: one single sale (1000, 5% => royalty 50)
+        client.settle_sale(collection, &token_a, payer, seller_a, &1_000_i128);
+
+        // token B: batch of two sales (200 + 300 = 500 gross, royalties 10 + 15)
+        let batch = sales_of(
+            &env,
+            &[(seller_a.clone(), 200_i128), (seller_b.clone(), 300_i128)],
+        );
+        client.settle_sales(collection, &token_b, payer, &batch);
+
+        // another token B sale to confirm accumulation across calls
+        client.settle_sale(collection, &token_b, payer, seller_b, &500_i128);
+
+        let summary_a = client.get_settlement_summary_for_token(collection, &token_a);
+        assert_eq!(summary_a.token, token_a);
+        assert_eq!(summary_a.sales, 1);
+        assert_eq!(summary_a.gross_volume, 1_000);
+        assert_eq!(summary_a.royalties_paid, 50);
+
+        let summary_b = client.get_settlement_summary_for_token(collection, &token_b);
+        assert_eq!(summary_b.token, token_b);
+        assert_eq!(summary_b.sales, 3);
+        assert_eq!(summary_b.gross_volume, 1_000);
+        assert_eq!(summary_b.royalties_paid, 50);
+
+        // Existing summary remains available and unchanged in shape/meaning.
+        let summary = client.get_settlement_summary(collection);
+        assert_eq!(summary.sales, summary_a.sales + summary_b.sales);
+        assert_eq!(
+            summary.gross_volume,
+            summary_a.gross_volume + summary_b.gross_volume
+        );
+        assert_eq!(
+            summary.royalties_paid,
+            summary_a.royalties_paid + summary_b.royalties_paid
+        );
+
+        // Actual token movements stayed isolated per token.
+        assert_eq!(tc_a.balance(payer), 0);
+        assert_eq!(tc_a.balance(seller_a), 950);
+        assert_eq!(tc_a.balance(recipient), 50);
+        assert_eq!(tc_b.balance(payer), 1_000);
+        assert_eq!(tc_b.balance(seller_a), 190);
+        assert_eq!(tc_b.balance(seller_b), 285 + 475);
+        assert_eq!(tc_b.balance(recipient), 50);
+    }
+
+    #[test]
+    fn get_settlement_summary_for_token_missing_is_not_found() {
+        let (env, token, _tc, _contract_id, client, accounts) = setup_settlement!();
+        let collection = &accounts.arbiter;
+        let other_token = env
+            .register_stellar_asset_contract_v2(Address::generate(&env))
+            .address();
+
+        client.settle_sale(
+            collection,
+            &token,
+            &accounts.user1,
+            &accounts.user3,
+            &100_i128,
+        );
+        let err = client
+            .try_get_settlement_summary_for_token(collection, &other_token)
+            .unwrap_err()
+            .unwrap();
+        assert_eq!(err, ForgeError::NotFound);
+    }
+
+    #[test]
     fn touch_ttl_extends_and_keeps_state_intact() {
         let (env, token, _tc, contract_id, client, accounts) = setup_settlement!();
         let collection = &accounts.arbiter;
@@ -3656,6 +4544,74 @@ mod tests {
 
         let events = env.events().all();
         assert!(!events.events().is_empty());
+    }
+
+    #[test]
+    fn set_max_royalty_cap_emits_old_and_new_cap() {
+        let (env, client, accounts) = setup!();
+        let collection = &accounts.arbiter;
+        let contract_id = client.address.clone();
+
+        client.set_max_royalty_cap(collection, &800_u32);
+        let (topics, data) = contract_event(&env, &contract_id, "max_royalty_cap_changed");
+        assert_eq!(topics.len(), 2);
+        assert_eq!(
+            topics[1],
+            ScVal::from(collection.clone()),
+            "collection should be the topic field"
+        );
+        assert_eq!(
+            event_field_value(&data, "old_cap"),
+            ScVal::U32(10_000),
+            "first change starts from the default cap"
+        );
+        assert_eq!(event_field_value(&data, "new_cap"), ScVal::U32(800));
+
+        client.set_max_royalty_cap(collection, &1_000_u32);
+        let (_, data) = contract_event(&env, &contract_id, "max_royalty_cap_changed");
+        assert_eq!(event_field_value(&data, "old_cap"), ScVal::U32(800));
+        assert_eq!(event_field_value(&data, "new_cap"), ScVal::U32(1_000));
+    }
+
+    #[test]
+    fn clear_royalty_tiers_emits_old_and_empty_new_tiers() {
+        let (env, client, accounts) = setup!();
+        let collection = &accounts.arbiter;
+        let contract_id = client.address.clone();
+        let tiers = soroban_sdk::vec![&env, (1_i128, 500_u32), (1_000_i128, 250_u32),];
+        client.set_royalty_tiers(collection, &tiers);
+
+        client.clear_royalty_tiers(collection);
+        let (topics, data) = contract_event(&env, &contract_id, "royalty_tiers_cleared");
+        assert_eq!(topics.len(), 2);
+        assert_eq!(
+            topics[1],
+            ScVal::from(collection.clone()),
+            "collection should be the topic field"
+        );
+        assert_eq!(event_tiers(&env, &data, "old_tiers"), tiers);
+        assert!(event_tiers(&env, &data, "new_tiers").is_empty());
+
+        client.clear_royalty_tiers(collection);
+        let (_, data) = contract_event(&env, &contract_id, "royalty_tiers_cleared");
+        assert!(event_tiers(&env, &data, "old_tiers").is_empty());
+        assert!(event_tiers(&env, &data, "new_tiers").is_empty());
+    }
+
+    #[test]
+    fn set_royalty_tiers_empty_emits_old_and_empty_new_tiers() {
+        let (env, client, accounts) = setup!();
+        let collection = &accounts.arbiter;
+        let contract_id = client.address.clone();
+        let tiers = soroban_sdk::vec![&env, (1_i128, 500_u32)];
+
+        client.set_royalty_tiers(collection, &tiers);
+        client.set_royalty_tiers(collection, &soroban_sdk::Vec::new(&env));
+        let (topics, data) = contract_event(&env, &contract_id, "royalty_tiers_cleared");
+        assert_eq!(topics.len(), 2);
+        assert_eq!(topics[1], ScVal::from(collection.clone()));
+        assert_eq!(event_tiers(&env, &data, "old_tiers"), tiers);
+        assert!(event_tiers(&env, &data, "new_tiers").is_empty());
     }
 
     #[test]
@@ -4527,6 +5483,171 @@ mod tests {
             client.try_get_settlement_summary(collection),
             Err(Ok(ForgeError::NotFound))
         );
+    }
+
+    #[test]
+    fn recipient_collections_track_added_removed_and_rotated_recipients() {
+        let (env, client, accounts) = setup!();
+        let collection = &accounts.arbiter;
+
+        assert_eq!(
+            client
+                .get_recipient_collections(&accounts.user2, &0, &10)
+                .get(0),
+            Some(collection.clone())
+        );
+
+        client.set_royalty_splits(
+            collection,
+            &soroban_sdk::vec![
+                &env,
+                RoyaltyShare {
+                    recipient: accounts.validator.clone(),
+                    bps: 500,
+                },
+            ],
+        );
+        assert!(client
+            .get_recipient_collections(&accounts.user2, &0, &10)
+            .is_empty());
+        assert_eq!(
+            client
+                .get_recipient_collections(&accounts.validator, &0, &10)
+                .get(0),
+            Some(collection.clone())
+        );
+
+        client.propose_recipient_rotation(collection, &accounts.validator, &accounts.user3);
+        client.accept_recipient_rotation(collection, &accounts.validator);
+        assert!(client
+            .get_recipient_collections(&accounts.validator, &0, &10)
+            .is_empty());
+        assert_eq!(
+            client
+                .get_collections_for_recipient(&accounts.user3, &0, &10)
+                .get(0),
+            Some(collection.clone())
+        );
+        assert_eq!(
+            client
+                .try_get_recipient_collections(&accounts.user3, &0, &0)
+                .unwrap_err()
+                .unwrap(),
+            ForgeError::InvalidInput
+        );
+    }
+
+    #[test]
+    fn recipient_collections_page_and_stay_dense_after_removals() {
+        let (env, client, accounts) = setup!();
+        let recipient = &accounts.user3;
+        let collections: std::vec::Vec<Address> = (0..5).map(|_| Address::generate(&env)).collect();
+        for collection in &collections {
+            client.set_royalty(collection, recipient, &500);
+            // Setting the same recipient again must not list it twice.
+            client.set_royalty(collection, recipient, &600);
+        }
+        let first = client.get_recipient_collections(recipient, &0, &2);
+        let second = client.get_recipient_collections(recipient, &2, &2);
+        let third = client.get_recipient_collections(recipient, &4, &2);
+        assert_eq!((first.len(), second.len(), third.len()), (2, 2, 1));
+
+        // Remove a middle entry, then the last slot, then everything else.
+        let mut expected = collections.clone();
+        for index in [1, 3, 0, 0, 0] {
+            let removed = expected.remove(index);
+            client.set_royalty(&removed, &accounts.validator, &500);
+            let listed = client.get_recipient_collections(recipient, &0, &10);
+            assert_eq!(listed.len() as usize, expected.len());
+            assert!(expected.iter().all(|c| listed.contains(c)));
+        }
+        client.set_royalty(&collections[0], recipient, &500);
+        assert_eq!(
+            client.get_recipient_collections(recipient, &0, &10),
+            soroban_sdk::vec![&env, collections[0].clone()]
+        );
+    }
+
+    #[test]
+    fn minimum_sale_exact_boundary_quote_and_batch() {
+        let (env, token, tc, _contract_id, client, accounts) = setup_settlement!();
+        let collection = &accounts.arbiter;
+        client.set_minimum_sale_amount(collection, &100_i128);
+
+        assert_eq!(client.get_minimum_sale_amount(collection), 100);
+        let quote = client.quote_sale(collection, &100_i128);
+        assert_eq!(quote.minimum_sale_amount, 100);
+        assert_eq!(quote.royalty_amount, 5);
+
+        assert_eq!(
+            client.try_settle_sale(
+                collection,
+                &token,
+                &accounts.user1,
+                &accounts.user3,
+                &99_i128,
+            ),
+            Err(Ok(ForgeError::InvalidInput))
+        );
+
+        let mixed = sales_of(
+            &env,
+            &[
+                (accounts.user3.clone(), 100),
+                (accounts.validator.clone(), 99),
+            ],
+        );
+        assert_eq!(
+            client.try_settle_sales(collection, &token, &accounts.user1, &mixed),
+            Err(Ok(ForgeError::InvalidInput))
+        );
+        assert_eq!(tc.balance(&accounts.user1), 1_000);
+
+        client.settle_sales(
+            collection,
+            &token,
+            &accounts.user1,
+            &sales_of(
+                &env,
+                &[
+                    (accounts.user3.clone(), 100),
+                    (accounts.validator.clone(), 100),
+                ],
+            ),
+        );
+    }
+
+    #[test]
+    fn exempt_sellers_settle_mixed_batch_with_zero_royalty() {
+        let (env, token, tc, _contract_id, client, accounts) = setup_settlement!();
+        let collection = &accounts.arbiter;
+        let exempt = &accounts.user3;
+        let non_exempt = &accounts.validator;
+        client.add_exempt_seller(collection, exempt);
+        assert!(client.is_exempt_seller(collection, exempt));
+
+        let batch = sales_of(&env, &[(exempt.clone(), 500), (non_exempt.clone(), 500)]);
+        let settlements = client.settle_sales(collection, &token, &accounts.user1, &batch);
+        assert_eq!(
+            settlements.get(0),
+            Some(Settlement {
+                royalty_share: 0,
+                seller_net: 500
+            })
+        );
+        assert_eq!(
+            settlements.get(1),
+            Some(Settlement {
+                royalty_share: 25,
+                seller_net: 475
+            })
+        );
+        assert_eq!(tc.balance(exempt), 500);
+        assert_eq!(tc.balance(non_exempt), 475);
+        assert_eq!(tc.balance(&accounts.user2), 25);
+
+        client.remove_exempt_seller(collection, exempt);
+        assert!(!client.is_exempt_seller(collection, exempt));
     }
 
     #[test]

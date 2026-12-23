@@ -1036,12 +1036,24 @@
           "value": 17
         },
         {
-          "name": "InsufficientProposerPower",
+          "name": "TrancheIndexOutOfRange",
           "value": 18
         },
         {
-          "name": "ProposalExpired",
+          "name": "ArbiterNotRegistered",
           "value": 19
+        },
+        {
+          "name": "ArbiterAlreadyRegistered",
+          "value": 20
+        },
+        {
+          "name": "InsufficientProposerPower",
+          "value": 21
+        },
+        {
+          "name": "ProposalExpired",
+          "value": 22
         }
       ]
     },
@@ -1354,12 +1366,24 @@
       "code": 17
     },
     {
-      "name": "InsufficientProposerPower",
+      "name": "TrancheIndexOutOfRange",
       "code": 18
     },
     {
-      "name": "ProposalExpired",
+      "name": "ArbiterNotRegistered",
       "code": 19
+    },
+    {
+      "name": "ArbiterAlreadyRegistered",
+      "code": 20
+    },
+    {
+      "name": "InsufficientProposerPower",
+      "code": 21
+    },
+    {
+      "name": "ProposalExpired",
+      "code": 22
     }
   ]
 }

@@ -18,7 +18,10 @@
     { "code": 15, "name": "ProposerCooldown", "doc": "A proposer has reached the maximum allowed concurrent active proposals or is within the proposer cooldown window." },
     { "code": 16, "name": "ReleasePending", "doc": "A seller's release request is waiting out its review window, so the buyer cannot take the funds back by refunding. The buyer can approve the release or raise a dispute instead. Kept distinct from [`ForgeError::InvalidInput`] so a wallet can explain why the refund was refused and offer the dispute path." },
     { "code": 17, "name": "InvalidState", "doc": "The current lifecycle state does not allow the operation." },
-    { "code": 18, "name": "InsufficientProposerPower", "doc": "A proposer does not have enough effective voting power to create a proposal." },
-    { "code": 19, "name": "ProposalExpired", "doc": "A succeeded proposal was not executed within its configured grace period." }
+    { "code": 18, "name": "TrancheIndexOutOfRange", "doc": "A tranche index passed to a per-tranche vesting operation is outside the schedule's tranche table; inspect the recorded tranche count and retry with a valid zero-based index." },
+    { "code": 19, "name": "ArbiterNotRegistered", "doc": "The selected arbiter is not in the external arbiter registry (never registered, or since removed). Kept distinct from [`ForgeError::NotFound`] so a wallet can prompt for a different arbiter." },
+    { "code": 20, "name": "ArbiterAlreadyRegistered", "doc": "The arbiter is already present in the external arbiter registry." },
+    { "code": 21, "name": "InsufficientProposerPower", "doc": "A proposer does not have enough effective voting power to create a proposal." },
+    { "code": 22, "name": "ProposalExpired", "doc": "A succeeded proposal was not executed within its configured grace period." }
   ]
 }

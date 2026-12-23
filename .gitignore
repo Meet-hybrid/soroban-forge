@@ -39,6 +39,9 @@ coverage/
 /contract-resource-report.json
 /contract-resource-comparison.json
 /contract-resource-baseline.json
+# WASM size report outputs are generated locally or uploaded as CI artifacts.
+/wasm-size-report.json
+/wasm-size-report.md
 # Smoke receipts are machine-readable run outputs, not source evidence.
 /artifacts/
 *.profraw

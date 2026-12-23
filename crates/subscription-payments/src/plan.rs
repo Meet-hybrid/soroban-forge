@@ -603,7 +603,7 @@ fn subscribe_to_plan_requires_subscriber_auth() {
 
 #[test]
 fn subscription_from_plan_can_be_charged_after_period() {
-    let (env, token, _ta, _cid, client, accounts) = setup!();
+    let (env, token, _ta, contract_id, client, accounts) = setup!();
     let plan_id = client.create_plan(
         &accounts.validator,
         &token,
@@ -613,6 +613,7 @@ fn subscription_from_plan_can_be_charged_after_period() {
     );
     let sub_id = client.subscribe_to_plan(&plan_id, &accounts.user1);
 
+    crate::approve_pulls(&env, &token, &accounts.user1, &contract_id);
     env.ledger().set_timestamp(START + PERIOD);
     let billed = client.charge(&sub_id);
     assert_eq!(billed, AMOUNT);
@@ -691,4 +692,105 @@ fn explicit_subscribe_still_works_alongside_plans() {
     assert_eq!(se.amount, 50);
     assert_eq!(se.period, 500);
     assert_eq!(client.get_subscription_count(), 2);
+}
+
+#[test]
+fn mid_period_upgrade_prorates_and_preserves_metered_billing() {
+    let (env, token, _ta, contract_id, client, accounts) = setup!();
+    let metric = soroban_sdk::symbol_short!("calls");
+    let mut quotas = Vec::new(&env);
+    quotas.push_back(MetricQuota {
+        metric: metric.clone(),
+        included_units: 100,
+        overage_price: 10,
+        bucket_units: 10,
+        max_overage_units: Some(1_000),
+    });
+    let base_plan = client.create_plan(
+        &accounts.validator,
+        &token,
+        &AMOUNT,
+        &PERIOD,
+        &Vec::new(&env),
+    );
+    let upgrade_plan =
+        client.create_plan(&accounts.validator, &token, &(AMOUNT * 2), &PERIOD, &quotas);
+    let sub_id = client.subscribe_to_plan(&base_plan, &accounts.user1);
+
+    env.ledger().set_timestamp(START + PERIOD / 2);
+    assert_eq!(client.change_to_plan(&sub_id, &upgrade_plan), AMOUNT / 2);
+    client.record_usage(&sub_id, &metric, &80);
+    assert_eq!(client.quote_period(&sub_id), AMOUNT * 2 - AMOUNT / 2);
+
+    crate::approve_pulls(&env, &token, &accounts.user1, &contract_id);
+    env.ledger().set_timestamp(START + PERIOD);
+    assert_eq!(client.charge(&sub_id), AMOUNT * 2 - AMOUNT / 2);
+    let sub = client.get_subscription(&sub_id);
+    assert_eq!(sub.amount, AMOUNT * 2);
+    assert_eq!(sub.quotas.get_unchecked(0).included_units, 100);
+    assert_eq!(client.quote_period(&sub_id), AMOUNT * 2);
+}
+
+#[test]
+fn mid_period_downgrade_applies_credit_without_creating_value() {
+    let (env, token, _ta, contract_id, client, accounts) = setup!();
+    let higher = client.create_plan(
+        &accounts.validator,
+        &token,
+        &AMOUNT,
+        &PERIOD,
+        &Vec::new(&env),
+    );
+    let lower = client.create_plan(
+        &accounts.validator,
+        &token,
+        &(AMOUNT / 2),
+        &PERIOD,
+        &Vec::new(&env),
+    );
+    let sub_id = client.subscribe_to_plan(&higher, &accounts.user1);
+    let before = soroban_sdk::token::Client::new(&env, &token).balance(&accounts.validator);
+
+    env.ledger().set_timestamp(START + PERIOD / 2);
+    assert_eq!(client.change_to_plan(&sub_id, &lower), AMOUNT / 2);
+    assert_eq!(client.quote_period(&sub_id), 0);
+    crate::approve_pulls(&env, &token, &accounts.user1, &contract_id);
+    env.ledger().set_timestamp(START + PERIOD);
+    assert_eq!(client.charge(&sub_id), 0);
+    assert_eq!(
+        soroban_sdk::token::Client::new(&env, &token).balance(&accounts.validator),
+        before
+    );
+    assert_eq!(
+        client.get_subscription(&sub_id).last_charged,
+        START + PERIOD
+    );
+    assert_eq!(client.quote_period(&sub_id), AMOUNT / 2);
+}
+
+#[test]
+fn withdrawing_a_plan_blocks_new_signups_but_preserves_existing_terms() {
+    let (_env, token, _ta, _cid, client, accounts) = setup!();
+    let plan_id = client.create_plan(
+        &accounts.validator,
+        &token,
+        &AMOUNT,
+        &PERIOD,
+        &Vec::new(&client.env),
+    );
+    let existing = client.subscribe_to_plan(&plan_id, &accounts.user1);
+    client.cancel_plan(&plan_id);
+    assert!(!client.get_plan(&plan_id).active);
+
+    let err = client
+        .try_subscribe_to_plan(&plan_id, &accounts.user2)
+        .unwrap_err()
+        .unwrap();
+    assert_eq!(err, ForgeError::InvalidState);
+    assert_eq!(client.get_subscription(&existing).amount, AMOUNT);
+    client.cancel(&existing);
+    assert_eq!(
+        client.get_subscription(&existing).status,
+        SubscriptionStatus::Cancelled
+    );
 }

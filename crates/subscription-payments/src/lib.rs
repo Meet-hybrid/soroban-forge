@@ -239,6 +239,9 @@ use soroban_sdk::{
     Symbol, TryFromVal, Val, Vec,
 };
 
+mod types;
+pub use types::Plan;
+
 /// Maximum configurable grace duration, in seconds (30 days).
 pub const MAX_GRACE_SECONDS: u64 = 30 * 24 * 60 * 60;
 
@@ -352,6 +355,23 @@ pub trait SorobanForgeSubscriptionPayments {
     ) -> Result<u64, soroban_forge_shared_utils::ForgeError>;
 
     fn change_plan(env: Env, subscription_id: u64, new_amount: i128) -> Result<i128, ForgeError>;
+    /// Publish a reusable provider-owned tier. Quotas are included units and
+    /// overage terms for each metered dimension.
+    fn create_plan(
+        env: Env,
+        provider: Address,
+        token: Address,
+        amount: i128,
+        period: u64,
+        quotas: Vec<MetricQuota>,
+    ) -> Result<u64, ForgeError>;
+    fn subscribe_to_plan(env: Env, plan_id: u64, subscriber: Address) -> Result<u64, ForgeError>;
+    /// Move a subscription to another tier of the same provider. Requires the
+    /// subscriber and the provider, as `change_plan` does.
+    fn change_to_plan(env: Env, subscription_id: u64, plan_id: u64) -> Result<i128, ForgeError>;
+    fn cancel_plan(env: Env, plan_id: u64) -> Result<(), ForgeError>;
+    fn get_plan(env: Env, plan_id: u64) -> Result<Plan, ForgeError>;
+    fn plan_count(env: Env) -> u64;
     fn preview_catchup(
         env: Env,
         subscription_id: u64,
@@ -822,6 +842,12 @@ enum DataKey {
     /// `disable_auto_topup`, read by `charge`.
     AutoTopup(u64),
     PlanCredit(u64),
+    /// Published catalog plan; keyed by its independent plan id.
+    Plan(u64),
+    /// Monotonic catalog plan id counter.
+    PlanCount,
+    /// Current catalog plan for subscriptions created from or switched to one.
+    SubscriptionPlan(u64),
     GracePeriod(u64),
     GraceDeadline(u64),
     PendingProvider(u64),
@@ -950,6 +976,176 @@ impl SubscriptionPayments {
         provider.require_auth();
 
         Self::create_subscription(&env, subscriber, provider, token, amount, period)
+    }
+
+    /// Publish a reusable tier. The provider signs because it commits to the
+    /// token, cadence, included units, and overage prices offered to subscribers.
+    pub fn create_plan(
+        env: Env,
+        provider: Address,
+        token: Address,
+        amount: i128,
+        period: u64,
+        quotas: Vec<MetricQuota>,
+    ) -> Result<u64, ForgeError> {
+        if amount <= 0 || period == 0 {
+            return Err(ForgeError::InvalidInput);
+        }
+        validate_quotas(&quotas)?;
+        provider.require_auth();
+
+        let count: u64 = env
+            .storage()
+            .persistent()
+            .get(&DataKey::PlanCount)
+            .unwrap_or(0);
+        let plan_id = count.checked_add(1).ok_or(ForgeError::ArithmeticOverflow)?;
+        let plan = Plan {
+            plan_id,
+            provider,
+            token,
+            amount,
+            period,
+            quotas,
+            active: true,
+        };
+        let key = DataKey::Plan(plan_id);
+        env.storage().persistent().set(&key, &plan);
+        bump_entry(&env, &key);
+        let count_key = DataKey::PlanCount;
+        env.storage().persistent().set(&count_key, &plan_id);
+        bump_entry(&env, &count_key);
+        events::plan_created(&env, &plan);
+        Ok(plan_id)
+    }
+
+    /// Create a subscriber-authorized subscription using a snapshot of a
+    /// currently published plan's terms.
+    pub fn subscribe_to_plan(
+        env: Env,
+        plan_id: u64,
+        subscriber: Address,
+    ) -> Result<u64, ForgeError> {
+        let plan = Self::get_plan_impl(&env, plan_id)?;
+        if !plan.active {
+            return Err(ForgeError::InvalidState);
+        }
+        subscriber.require_auth();
+        let subscription_id = Self::create_subscription(
+            &env,
+            subscriber,
+            plan.provider,
+            plan.token,
+            plan.amount,
+            plan.period,
+        )?;
+        let mut subscription = Self::get_subscription_impl(&env, subscription_id)?;
+        subscription.quotas = plan.quotas;
+        Self::store_subscription(&env, subscription_id, &subscription);
+        env.storage()
+            .persistent()
+            .set(&DataKey::SubscriptionPlan(subscription_id), &plan_id);
+        bump_entry(&env, &DataKey::SubscriptionPlan(subscription_id));
+        events::plan_subscribed(&env, subscription_id, plan_id, plan.amount);
+        Ok(subscription_id)
+    }
+
+    /// Switch an active subscription to another tier from the same provider,
+    /// token, and billing cadence. Unused base-price value is credited using
+    /// the same proration rules as `change_plan`; recorded usage is not
+    /// repriced mid-period.
+    pub fn change_to_plan(
+        env: Env,
+        subscription_id: u64,
+        plan_id: u64,
+    ) -> Result<i128, ForgeError> {
+        let mut subscription = Self::get_subscription_impl(&env, subscription_id)?;
+        let plan = Self::get_plan_impl(&env, plan_id)?;
+        if subscription.status != SubscriptionStatus::Active
+            || subscription.provider != plan.provider
+            || subscription.token != plan.token
+            || subscription.period != plan.period
+            || subscription.amount == plan.amount && subscription.quotas == plan.quotas
+            || Self::has_recorded_usage(&env, &subscription)
+            || !plan.active
+        {
+            return Err(ForgeError::InvalidInput);
+        }
+        // Both parties sign, as for `change_plan`: every switch credits the
+        // unused period, so a subscriber alone could switch after each charge
+        // and never pay a full bill.
+        subscription.subscriber.require_auth();
+        subscription.provider.require_auth();
+
+        let old_amount = subscription.amount;
+        let credit = if old_amount == plan.amount {
+            0
+        } else {
+            Self::grant_plan_credit(&env, &mut subscription, plan.amount)?
+        };
+        for quota in subscription.quotas.iter() {
+            env.storage()
+                .persistent()
+                .remove(&DataKey::RolloverCap(subscription_id, quota.metric.clone()));
+            env.storage()
+                .persistent()
+                .remove(&DataKey::RolloverUnits(subscription_id, quota.metric));
+        }
+        subscription.quotas = plan.quotas;
+        Self::store_subscription(&env, subscription_id, &subscription);
+        env.storage()
+            .persistent()
+            .set(&DataKey::SubscriptionPlan(subscription_id), &plan_id);
+        bump_entry(&env, &DataKey::SubscriptionPlan(subscription_id));
+        events::tier_changed(
+            &env,
+            subscription_id,
+            plan_id,
+            old_amount,
+            plan.amount,
+            credit,
+        );
+        Ok(credit)
+    }
+
+    /// Withdraw a tier from new subscriptions. Existing subscriptions retain
+    /// their snapshotted terms and can still be cancelled normally.
+    pub fn cancel_plan(env: Env, plan_id: u64) -> Result<(), ForgeError> {
+        let mut plan = Self::get_plan_impl(&env, plan_id)?;
+        if !plan.active {
+            return Err(ForgeError::InvalidInput);
+        }
+        plan.provider.require_auth();
+        plan.active = false;
+        let key = DataKey::Plan(plan_id);
+        env.storage().persistent().set(&key, &plan);
+        bump_entry(&env, &key);
+        events::plan_cancelled(&env, plan_id, &plan.provider);
+        Ok(())
+    }
+
+    pub fn get_plan(env: Env, plan_id: u64) -> Result<Plan, ForgeError> {
+        Self::get_plan_impl(&env, plan_id)
+    }
+
+    pub fn plan_count(env: Env) -> u64 {
+        let key = DataKey::PlanCount;
+        let count = env.storage().persistent().get(&key).unwrap_or(0);
+        if count > 0 {
+            bump_entry(&env, &key);
+        }
+        count
+    }
+
+    fn get_plan_impl(env: &Env, plan_id: u64) -> Result<Plan, ForgeError> {
+        let key = DataKey::Plan(plan_id);
+        let plan = env
+            .storage()
+            .persistent()
+            .get::<_, Plan>(&key)
+            .ok_or(ForgeError::NotFound)?;
+        bump_entry(env, &key);
+        Ok(plan)
     }
 
     /// Opt into grace of 1 second to 30 days. Zero restores the legacy
@@ -1437,34 +1633,8 @@ impl SubscriptionPayments {
         }
         sub.subscriber.require_auth();
         sub.provider.require_auth();
-        let key = DataKey::PlanCredit(subscription_id);
-        let (balance, credited): (i128, bool) =
-            env.storage().persistent().get(&key).unwrap_or_default();
-        let elapsed = env
-            .ledger()
-            .timestamp()
-            .checked_sub(sub.last_charged)
-            .ok_or(ForgeError::ArithmeticOverflow)?;
-        let remaining = sub.period.saturating_sub(elapsed);
-        // Splitting off the quotient avoids overflowing old_price * remaining.
-        // Both factors of the remainder product fit in u64.
-        let period = i128::from(sub.period);
-        let credit = if credited {
-            0
-        } else {
-            let fraction =
-                ((sub.amount % period) as u128 * u128::from(remaining)) / u128::from(sub.period);
-            (sub.amount / period)
-                .checked_mul(i128::from(remaining))
-                .and_then(|whole| whole.checked_add(fraction as i128))
-                .ok_or(ForgeError::ArithmeticOverflow)?
-        };
-        let available = balance
-            .checked_add(credit)
-            .ok_or(ForgeError::ArithmeticOverflow)?;
-        env.storage().persistent().set(&key, &(available, true));
         let old_amount = sub.amount;
-        sub.amount = new_amount;
+        let credit = Self::grant_plan_credit(&env, &mut sub, new_amount)?;
         Self::store_subscription(&env, subscription_id, &sub);
         events::PlanChanged {
             subscription_id,
@@ -1473,6 +1643,44 @@ impl SubscriptionPayments {
             credit,
         }
         .publish(&env);
+        Ok(credit)
+    }
+
+    /// Accrue unused-period credit once, then replace the subscription's base
+    /// amount. Both the legacy repricing call and tier changes use this path.
+    fn grant_plan_credit(
+        env: &Env,
+        subscription: &mut Subscription,
+        new_amount: i128,
+    ) -> Result<i128, ForgeError> {
+        let subscription_id = subscription.subscription_id;
+        let key = DataKey::PlanCredit(subscription_id);
+        let (balance, credited): (i128, bool) =
+            env.storage().persistent().get(&key).unwrap_or_default();
+        let elapsed = env
+            .ledger()
+            .timestamp()
+            .checked_sub(subscription.last_charged)
+            .ok_or(ForgeError::ArithmeticOverflow)?;
+        let remaining = subscription.period.saturating_sub(elapsed);
+        // Splitting off the quotient avoids overflowing old_price * remaining.
+        // Both factors of the remainder product fit in u64.
+        let period = i128::from(subscription.period);
+        let credit = if credited {
+            0
+        } else {
+            let fraction = ((subscription.amount % period) as u128 * u128::from(remaining))
+                / u128::from(subscription.period);
+            (subscription.amount / period)
+                .checked_mul(i128::from(remaining))
+                .and_then(|whole| whole.checked_add(fraction as i128))
+                .ok_or(ForgeError::ArithmeticOverflow)?
+        };
+        let available = balance
+            .checked_add(credit)
+            .ok_or(ForgeError::ArithmeticOverflow)?;
+        env.storage().persistent().set(&key, &(available, true));
+        subscription.amount = new_amount;
         Ok(credit)
     }
 
@@ -2493,12 +2701,99 @@ mod events {
     use super::*;
 
     #[contractevent]
+    pub struct PlanCreated {
+        #[topic]
+        pub plan_id: u64,
+        #[topic]
+        pub provider: Address,
+        pub token: Address,
+        pub amount: i128,
+        pub period: u64,
+        pub quotas: Vec<MetricQuota>,
+    }
+
+    #[contractevent]
+    pub struct PlanCancelled {
+        #[topic]
+        pub plan_id: u64,
+        #[topic]
+        pub provider: Address,
+    }
+
+    #[contractevent]
+    pub struct TierChanged {
+        #[topic]
+        pub subscription_id: u64,
+        #[topic]
+        pub plan_id: u64,
+        pub old_amount: i128,
+        pub new_amount: i128,
+        pub credit: i128,
+    }
+
+    #[contractevent]
+    pub struct PlanSubscribed {
+        #[topic]
+        pub subscription_id: u64,
+        #[topic]
+        pub plan_id: u64,
+        pub amount: i128,
+    }
+
+    #[contractevent]
     pub struct PlanChanged {
         #[topic]
         pub subscription_id: u64,
         pub old_amount: i128,
         pub new_amount: i128,
         pub credit: i128,
+    }
+
+    pub fn plan_created(env: &Env, plan: &Plan) {
+        PlanCreated {
+            plan_id: plan.plan_id,
+            provider: plan.provider.clone(),
+            token: plan.token.clone(),
+            amount: plan.amount,
+            period: plan.period,
+            quotas: plan.quotas.clone(),
+        }
+        .publish(env);
+    }
+
+    pub fn plan_cancelled(env: &Env, plan_id: u64, provider: &Address) {
+        PlanCancelled {
+            plan_id,
+            provider: provider.clone(),
+        }
+        .publish(env);
+    }
+
+    pub fn tier_changed(
+        env: &Env,
+        subscription_id: u64,
+        plan_id: u64,
+        old_amount: i128,
+        new_amount: i128,
+        credit: i128,
+    ) {
+        TierChanged {
+            subscription_id,
+            plan_id,
+            old_amount,
+            new_amount,
+            credit,
+        }
+        .publish(env);
+    }
+
+    pub fn plan_subscribed(env: &Env, subscription_id: u64, plan_id: u64, amount: i128) {
+        PlanSubscribed {
+            subscription_id,
+            plan_id,
+            amount,
+        }
+        .publish(env);
     }
 
     #[contractevent]
@@ -2717,6 +3012,8 @@ mod conservation;
 mod lifecycle_props;
 #[cfg(test)]
 mod metering;
+#[cfg(test)]
+mod plan;
 #[cfg(test)]
 mod prepaid;
 #[cfg(test)]

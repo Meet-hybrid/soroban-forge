@@ -16,6 +16,9 @@ fn set_royalty_splits(collection, recipients: Vec<RoyaltyShare>) -> Result<(), F
 fn validate_royalty_splits(collection, recipients: Vec<RoyaltyShare>) -> Result<(), ForgeError> // dry run, writes nothing
 fn set_max_royalty_cap(collection, max_bps) -> Result<(), ForgeError>
 fn get_max_royalty_cap(collection) -> u32
+fn get_max_royalty_recipients() -> u32
+fn set_settlement_tokens(collection, tokens: Vec<Address>) -> Result<(), ForgeError>
+fn get_settlement_tokens(collection) -> Vec<Address>
 fn set_royalty_tiers(collection, tiers: Vec<(i128, u32)>) -> Result<(), ForgeError>
 fn clear_royalty_tiers(collection) -> Result<(), ForgeError>
 fn get_royalty_tiers(collection) -> Vec<(i128, u32)>
@@ -28,7 +31,9 @@ fn get_collection_config(collection) -> Result<CollectionConfig, ForgeError>
 fn get_royalty(collection) -> Result<Royalty, ForgeError>
 fn get_royalty_splits(collection) -> Result<Vec<RoyaltyShare>, ForgeError>
 fn get_settlement_summary(collection) -> Result<SettlementSummary, ForgeError>
+fn get_settlement_summary_for_token(collection, token) -> Result<TokenSettlementSummary, ForgeError>
 fn get_recipient_earnings(recipient, token) -> i128
+fn get_configured_collections(cursor, limit) -> Result<CollectionPage, ForgeError>
 fn quote_sale(collection, amount) -> Result<SaleQuote, ForgeError>
 fn quote_sales(collection, sales: Vec<(seller, amount)>) -> Result<BatchQuote, ForgeError>
 fn preview_settlement(collection, amount) -> Result<SettlementPreview, ForgeError>
@@ -40,6 +45,15 @@ fn accept_recipient_rotation(collection, current) -> Result<(), ForgeError>
 fn cancel_recipient_rotation(collection, current) -> Result<(), ForgeError>
 fn get_pending_rotation(collection, current) -> Option<Address>
 ```
+
+## Listing configured collections
+
+A collection is added to an index the first time `set_royalty` or
+`set_royalty_splits` succeeds for it. Call
+`get_configured_collections(cursor, limit)` with `cursor` 0, then pass back
+`next_cursor` until it is `None`. `limit` must be between 1 and
+`MAX_COLLECTION_PAGE_SIZE` (20). Collections configured before the index
+existed appear once they are configured again.
 
 ## Concepts
 
@@ -67,6 +81,14 @@ ordering:
 4. Only after both transfers succeed, commit the collection's cumulative
    settlement totals and return the `Settlement`.
 
+`get_settlement_summary` keeps reporting the collection-wide aggregate across
+all tokens. `get_settlement_summary_for_token(collection, token)` reports the
+same totals for one token: number of sales, gross volume, and royalties paid.
+Both `distribute` and the `settle_sale`/`settle_sales` batch path update the
+per-token record, so its totals equal the sum of the settlement entries made
+in that token, including every sale in a batch. It is a read-only view and
+returns `NotFound` until the first successful settlement in that token.
+
 A `Disabled` or zero-bps configuration skips the recipient transfer and
 settles the full amount to the seller. Token failures (insufficient balance,
 missing trustline, undeployed token) surface as
@@ -83,6 +105,26 @@ and only need the royalty leg settled; a `Disabled` or zero-bps
 configuration transfers nothing and returns the full `amount`. It requires
 the collection's and the payer's authorization, and emits the same
 `SaleSettled` event as the settlement entrypoints.
+
+### Settlement tokens and split limits
+
+A collection may call `set_settlement_tokens(collection, tokens)` with its
+own authorization to restrict the SEP-41 payment tokens used for
+`distribute`, `settle_sale` and `settle_sales`. Passing an empty vector clears
+the restriction. `get_settlement_tokens` is read-only; collections without a
+stored allowlist accept any token. Settlement in a disallowed token returns
+`ForgeError::InvalidInput` before transfers or accounting changes. Quotes
+and previews describe token-independent split amounts; check the allowlist
+for token eligibility. Settlement and `touch_ttl` keep a stored list alive.
+
+`get_max_royalty_recipients()` returns the contract-wide maximum of five
+recipients per split. Longer splits return `ForgeError::InvalidInput` from
+both `validate_royalty_splits` and `set_royalty_splits`. Each nonzero share
+requires a nested token transfer and an earnings update. A split at the cap
+therefore permits up to six transfers per sale (seller plus five recipients)
+and at most 120 across a 20-sale batch, bounding instruction, ledger access,
+authorization and event costs. Use smaller batches when those costs approach
+the network resource limits.
 
 ### Price-bracket royalty tiers
 
@@ -228,7 +270,8 @@ supersedes any in-flight rotation.
 full settlement context `(collection, token, payer, seller, amount)` — the
 same parameter order as `settle_sale` — and pays the royalty share instead
 of computing it. `settle_sale`, `settle_sales`, and
-`get_settlement_summary` are additive; the generated
+`get_settlement_summary`, `get_settlement_summary_for_token`, and
+per-token settlement records are additive; the generated
 `SorobanForgeMarketplaceRoyaltiesClient` gains all entrypoints automatically,
 and `Settlement`/`SettlementSummary` are shared by both settlement
 entrypoints.
@@ -259,6 +302,8 @@ extend it, and proposing the rotation again renews it.
 
 - `RoyaltyConfigured` (topic: `collection`) — emitted on `set_royalty` / `set_royalty_splits`. Contains `recipient` and `bps` (for multi-recipient splits, the first recipient and total `bps`).
 - `RoyaltySplitsConfigured` (topic: `collection`) — emitted on `set_royalty_splits`. Contains the full ordered `recipients: Vec<RoyaltyShare>` list and `total_bps`.
+- `MaxRoyaltyCapChanged` (topic: `collection`) — emitted on `set_max_royalty_cap`. Contains `old_cap` and `new_cap` in basis points.
+- `RoyaltyTiersCleared` (topic: `collection`) — emitted on `clear_royalty_tiers` or `set_royalty_tiers` with an empty list. Contains the cleared `old_tiers` and the empty `new_tiers`.
 - `SaleSettled` (topic: `collection`) — emitted on `settle_sale` / `settle_sales` / `distribute`. Contains `token`, `payer`, `seller`, `royalty_recipient`, `gross_amount`, `seller_net`, `royalty_share`.
 - `RecipientRotationProposed` (topic: `collection`) — emitted on `propose_recipient_rotation`. Contains `current` and `new_recipient`.
 - `RecipientRotationAccepted` (topic: `collection`) — emitted on `accept_recipient_rotation`. Contains `previous` and `new_recipient`.
@@ -289,6 +334,14 @@ ordering:
    `payer` to the configured `recipient` — the recipient is paid last.
 4. Only after both transfers succeed, commit the collection's cumulative
    settlement totals and return the `Settlement`.
+
+`get_settlement_summary` keeps reporting the collection-wide aggregate across
+all tokens. `get_settlement_summary_for_token(collection, token)` reports the
+same totals for one token: number of sales, gross volume, and royalties paid.
+Both `distribute` and the `settle_sale`/`settle_sales` batch path update the
+per-token record, so its totals equal the sum of the settlement entries made
+in that token, including every sale in a batch. It is a read-only view and
+returns `NotFound` until the first successful settlement in that token.
 
 A `Disabled` or zero-bps configuration skips the recipient transfer and
 settles the full amount to the seller. Token failures (insufficient balance,
@@ -383,14 +436,15 @@ they were before the call (no sale is half-settled).
 full settlement context `(collection, token, payer, seller, amount)` — the
 same parameter order as `settle_sale` — and pays the royalty share instead
 of computing it. `settle_sale`, `settle_sales`, and
-`get_settlement_summary` are additive; the generated
+`get_settlement_summary`, `get_settlement_summary_for_token`, and
+per-token settlement records are additive; the generated
 `SorobanForgeMarketplaceRoyaltiesClient` gains all three automatically, and
 `Settlement`/`SettlementSummary` are shared by both settlement
 entrypoints.
 
 ## Storage & TTL Maintenance
 
-Persistent storage: `Royalty` configuration records (`DataKey::Royalty(Address)`), multi-recipient splits (`DataKey::Splits(Address)`), collection max-rate caps (`DataKey::MaxCap(Address)`), price-bracket royalty tiers (`DataKey::Tiers(Address)`), `SettlementSummary` records (`DataKey::Summary(Address)`), and per-recipient lifetime earnings (`DataKey::Earnings(recipient, token)`).
+Persistent storage: `Royalty` configuration records (`DataKey::Royalty(Address)`), multi-recipient splits (`DataKey::Splits(Address)`), collection max-rate caps (`DataKey::MaxCap(Address)`), price-bracket royalty tiers (`DataKey::Tiers(Address)`), `SettlementSummary` records (`DataKey::Summary(Address)`), per-token settlement records (`DataKey::SummaryByToken(collection, token)`), and per-recipient lifetime earnings (`DataKey::Earnings(recipient, token)`).
 
 `get_collection_config(collection)` returns the full configuration snapshot
 (`royalty`, `splits`, `tiers`, `max_royalty_cap`, and `pending_rotations`) in
@@ -412,6 +466,8 @@ A permissionless public keeper entrypoint `touch_ttl(collection)` allows anyone 
 The contract emits typed on-chain lifecycle events for indexers and off-chain monitoring:
 
 - `RoyaltyConfigured` (topic: `collection: Address`) — emitted when a royalty configuration is registered or updated via `set_royalty`. Contains `recipient` and `bps`.
+- `MaxRoyaltyCapChanged` (topic: `collection: Address`) — emitted when a collection's maximum royalty cap is updated via `set_max_royalty_cap`. Contains `old_cap` and `new_cap` in basis points.
+- `RoyaltyTiersCleared` (topic: `collection: Address`) — emitted when price-bracket tiers are cleared via `clear_royalty_tiers` or an empty `set_royalty_tiers`, containing `old_tiers` and the empty `new_tiers`.
 - `SaleSettled` (topic: `collection: Address`) — emitted on sale settlement via `settle_sale` or `settle_sales`. Contains `token`, `payer`, `seller`, `royalty_recipient`, `gross_amount`, `seller_net`, and `royalty_share`.
 
 ## Per-Sale Split Override

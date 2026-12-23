@@ -496,6 +496,20 @@ they remain at the escrow contract's address in the token contract, and any
 payout still requires a successful contract invocation against restored
 state. Keeper calls are permissionless.
 
+### Vesting records
+
+Vesting stores each linear and tranche schedule, plus its
+`FormerBeneficiaryClaim`, `RevokedRefund` and `PendingBeneficiary` companion
+entries, as per-id persistent records extended to a 30-day TTL on every write.
+Only `Count` and `LegacyIndexEnd` remain in instance storage. Any account may
+call `touch_ttl(schedule_id)` to extend a present schedule (and present
+companion entries) without changing state; unknown or already-archived ids
+return `NotFound`. Records from the earlier instance-only layout are read
+through an instance fallback and moved to persistent storage on their next
+write or `touch_ttl` call. If `touch_ttl` returns `NotFound` for a schedule
+that should exist, treat the entry as archived and restore its ledger entry
+with `RestoreFootprint` before retrying, as with escrow.
+
 ### Subscription records
 
 `subscription-payments` stores each `DataKey::Subscription(id)` record in
@@ -602,7 +616,20 @@ The project uses `-D warnings` (fail on warnings). Fix issues reported by clippy
 
 ## WASM Size Budget
 
-Contracts have a maximum size of 150,000 bytes. This is enforced in CI.
+Every contract is measured in CI and checked against its per-contract
+`baseline_bytes` and `budget_bytes` in
+[`reports/wasm-size-budgets.json`](../reports/wasm-size-budgets.json)
+(150,000-byte repository ceiling). The report fails on over-budget artifacts,
+regressions, missing artifacts, and unbudgeted contracts, uploads a report
+artifact, and updates a sticky table comment on same-repo PRs.
+
+```bash
+python3 scripts/wasm-size-report.py --dry-run
+python3 scripts/ci/test-wasm-size-report.py
+```
+
+See [WASM Size Budgets](WASM-SIZE-BUDGETS.md) for the budget file format and
+the reviewed process for raising a budget.
 
 ### Deployment attestation bundles
 

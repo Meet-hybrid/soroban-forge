@@ -87,4 +87,5 @@ The shared error enum [`ForgeError`](./errors.md) standardizes failure modes acr
 - [Subscription Payments Reference](./subscription-payments.md)
 - [Marketplace Royalties Reference](./marketplace-royalties.md)
 - [Marketplace Royalties Integration Guide](./marketplace-royalties-integration.md)
+- [Cross-Contract Composition Tests](../testing/composition-tests.md)
 - [Shared Error Catalog](./errors.md)
