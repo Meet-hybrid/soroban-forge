@@ -15,79 +15,79 @@ See also the [Escrow guide](../escrow.md) and the [API reference index](./README
 
 - **Args**: `escrow_id`: `u64`, `index`: `u32`
 - **Returns**: `result<void,udt:ForgeError>`
-- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `approve_release`
 
 - **Args**: `escrow_id`: `u64`
 - **Returns**: `result<void,udt:ForgeError>`
-- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `cancel`
 
 - **Args**: `escrow_id`: `u64`
 - **Returns**: `result<void,udt:ForgeError>`
-- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `cancel_basket`
 
 - **Args**: `escrow_id`: `u64`
 - **Returns**: `result<void,udt:ForgeError>`
-- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `create_basket`
 
 - **Args**: `buyer`: `address`, `seller`: `address`, `arbiter`: `address`, `assets`: `vec<udt:EscrowAsset>`, `timeout`: `u64`
 - **Returns**: `result<u64,udt:ForgeError>`
-- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `create_escrow`
 
 - **Args**: `buyer`: `address`, `seller`: `address`, `arbiter`: `address`, `token`: `address`, `amount`: `i128`, `timeout`: `u64`
 - **Returns**: `result<u64,udt:ForgeError>`
-- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `create_escrow_with_arbiter_fee`
 
 - **Args**: `buyer`: `address`, `seller`: `address`, `arbiter`: `address`, `token`: `address`, `amount`: `i128`, `timeout`: `u64`, `arbiter_fee_bps`: `u32`
 - **Returns**: `result<u64,udt:ForgeError>`
-- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `create_escrow_with_review`
 
 - **Args**: `buyer`: `address`, `seller`: `address`, `arbiter`: `address`, `token`: `address`, `amount`: `i128`, `timeout`: `u64`, `review_period`: `u64`
 - **Returns**: `result<u64,udt:ForgeError>`
-- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `create_milestone_escrow`
 
 - **Args**: `buyer`: `address`, `seller`: `address`, `arbiter`: `address`, `token`: `address`, `amounts`: `vec<i128>`, `timeout`: `u64`
 - **Returns**: `result<u64,udt:ForgeError>`
-- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `deposit`
 
 - **Args**: `escrow_id`: `u64`
 - **Returns**: `result<void,udt:ForgeError>`
-- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `deposit_basket`
 
 - **Args**: `escrow_id`: `u64`
 - **Returns**: `result<void,udt:ForgeError>`
-- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `dispute`
 
 - **Args**: `escrow_id`: `u64`, `claimant`: `address`
 - **Returns**: `result<void,udt:ForgeError>`
-- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `dispute_basket`
 
 - **Args**: `escrow_id`: `u64`, `claimant`: `address`
 - **Returns**: `result<void,udt:ForgeError>`
-- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `escrows_for_participant`
 
@@ -99,25 +99,25 @@ See also the [Escrow guide](../escrow.md) and the [API reference index](./README
 
 - **Args**: `escrow_id`: `u64`
 - **Returns**: `result<void,udt:ForgeError>`
-- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `extend_basket_deadline`
 
 - **Args**: `escrow_id`: `u64`, `new_timeout`: `u64`
 - **Returns**: `result<void,udt:ForgeError>`
-- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `extend_deadline`
 
 - **Args**: `escrow_id`: `u64`, `new_timeout`: `u64`
 - **Returns**: `result<void,udt:ForgeError>`
-- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `get_action_summary`
 
 - **Args**: `escrow_id`: `u64`, `caller`: `address`
 - **Returns**: `result<udt:EscrowActionSummary,udt:ForgeError>`
-- **Errors**: `EscrowActionSummary`, `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+- **Errors**: `EscrowActionSummary`, `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `get_arbiter_fee_bps`
 
@@ -129,25 +129,25 @@ See also the [Escrow guide](../escrow.md) and the [API reference index](./README
 
 - **Args**: `escrow_id`: `u64`
 - **Returns**: `result<udt:BasketEscrowData,udt:ForgeError>`
-- **Errors**: `BasketEscrowData`, `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+- **Errors**: `BasketEscrowData`, `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `get_basket_action_summary`
 
 - **Args**: `escrow_id`: `u64`, `caller`: `address`
 - **Returns**: `result<udt:EscrowActionSummary,udt:ForgeError>`
-- **Errors**: `EscrowActionSummary`, `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+- **Errors**: `EscrowActionSummary`, `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `get_escrow`
 
 - **Args**: `escrow_id`: `u64`
 - **Returns**: `result<udt:EscrowData,udt:ForgeError>`
-- **Errors**: `EscrowData`, `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+- **Errors**: `EscrowData`, `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `get_milestones`
 
 - **Args**: `escrow_id`: `u64`
 - **Returns**: `result<vec<udt:Milestone>,udt:ForgeError>`
-- **Errors**: `Milestone`, `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+- **Errors**: `Milestone`, `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `get_release_request`
 
@@ -159,7 +159,7 @@ See also the [Escrow guide](../escrow.md) and the [API reference index](./README
 
 - **Args**: `escrow_id`: `u64`
 - **Returns**: `result<udt:EscrowStatus,udt:ForgeError>`
-- **Errors**: `EscrowStatus`, `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+- **Errors**: `EscrowStatus`, `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `preflight_deposit`
 
@@ -171,85 +171,85 @@ See also the [Escrow guide](../escrow.md) and the [API reference index](./README
 
 - **Args**: `escrow_id`: `u64`
 - **Returns**: `result<void,udt:ForgeError>`
-- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `refund_basket`
 
 - **Args**: `escrow_id`: `u64`
 - **Returns**: `result<void,udt:ForgeError>`
-- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `refund_expired`
 
 - **Args**: `escrow_id`: `u64`
 - **Returns**: `result<void,udt:ForgeError>`
-- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `release`
 
 - **Args**: `escrow_id`: `u64`
 - **Returns**: `result<void,udt:ForgeError>`
-- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `release_basket`
 
 - **Args**: `escrow_id`: `u64`
 - **Returns**: `result<void,udt:ForgeError>`
-- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `release_partial`
 
 - **Args**: `escrow_id`: `u64`, `amount`: `i128`
 - **Returns**: `result<void,udt:ForgeError>`
-- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `release_partial_basket`
 
 - **Args**: `escrow_id`: `u64`, `token`: `address`, `amount`: `i128`
 - **Returns**: `result<void,udt:ForgeError>`
-- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `replace_arbiter`
 
 - **Args**: `escrow_id`: `u64`, `new_arbiter`: `address`
 - **Returns**: `result<void,udt:ForgeError>`
-- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `replace_basket_arbiter`
 
 - **Args**: `escrow_id`: `u64`, `new_arbiter`: `address`
 - **Returns**: `result<void,udt:ForgeError>`
-- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `request_release`
 
 - **Args**: `escrow_id`: `u64`, `amount`: `i128`
 - **Returns**: `result<u64,udt:ForgeError>`
-- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `request_release_basket`
 
 - **Args**: `escrow_id`: `u64`
 - **Returns**: `result<u64,udt:ForgeError>`
-- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `resolve`
 
 - **Args**: `escrow_id`: `u64`, `in_favor_of_seller`: `bool`
 - **Returns**: `result<void,udt:ForgeError>`
-- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `resolve_basket`
 
 - **Args**: `escrow_id`: `u64`, `in_favor_of_seller`: `bool`
 - **Returns**: `result<void,udt:ForgeError>`
-- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `resolve_split`
 
 - **Args**: `escrow_id`: `u64`, `seller_bps`: `u32`
 - **Returns**: `result<void,udt:ForgeError>`
-- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `review_period`
 
@@ -261,13 +261,13 @@ See also the [Escrow guide](../escrow.md) and the [API reference index](./README
 
 - **Args**: `escrow_id`: `u64`
 - **Returns**: `result<void,udt:ForgeError>`
-- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `ttl_info`
 
 - **Args**: `escrow_id`: `u64`
 - **Returns**: `result<u32,udt:ForgeError>`
-- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ## Error codes
 
@@ -290,3 +290,4 @@ See also the [Escrow guide](../escrow.md) and the [API reference index](./README
 | 15 | `ProposerCooldown` |
 | 16 | `ReleasePending` |
 | 17 | `InvalidState` |
+| 18 | `TrancheIndexOutOfRange` |

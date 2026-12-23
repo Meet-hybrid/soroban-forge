@@ -496,6 +496,20 @@ they remain at the escrow contract's address in the token contract, and any
 payout still requires a successful contract invocation against restored
 state. Keeper calls are permissionless.
 
+### Vesting records
+
+Vesting stores each linear and tranche schedule, plus its
+`FormerBeneficiaryClaim`, `RevokedRefund` and `PendingBeneficiary` companion
+entries, as per-id persistent records extended to a 30-day TTL on every write.
+Only `Count` and `LegacyIndexEnd` remain in instance storage. Any account may
+call `touch_ttl(schedule_id)` to extend a present schedule (and present
+companion entries) without changing state; unknown or already-archived ids
+return `NotFound`. Records from the earlier instance-only layout are read
+through an instance fallback and moved to persistent storage on their next
+write or `touch_ttl` call. If `touch_ttl` returns `NotFound` for a schedule
+that should exist, treat the entry as archived and restore its ledger entry
+with `RestoreFootprint` before retrying, as with escrow.
+
 ### Subscription records
 
 `subscription-payments` stores each `DataKey::Subscription(id)` record in

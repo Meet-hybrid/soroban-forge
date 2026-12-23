@@ -366,6 +366,8 @@ pub trait SorobanForgeSubscriptionPayments {
         quotas: Vec<MetricQuota>,
     ) -> Result<u64, ForgeError>;
     fn subscribe_to_plan(env: Env, plan_id: u64, subscriber: Address) -> Result<u64, ForgeError>;
+    /// Move a subscription to another tier of the same provider. Requires the
+    /// subscriber and the provider, as `change_plan` does.
     fn change_to_plan(env: Env, subscription_id: u64, plan_id: u64) -> Result<i128, ForgeError>;
     fn cancel_plan(env: Env, plan_id: u64) -> Result<(), ForgeError>;
     fn get_plan(env: Env, plan_id: u64) -> Result<Plan, ForgeError>;
@@ -1065,7 +1067,11 @@ impl SubscriptionPayments {
         {
             return Err(ForgeError::InvalidInput);
         }
+        // Both parties sign, as for `change_plan`: every switch credits the
+        // unused period, so a subscriber alone could switch after each charge
+        // and never pay a full bill.
         subscription.subscriber.require_auth();
+        subscription.provider.require_auth();
 
         let old_amount = subscription.amount;
         let credit = if old_amount == plan.amount {

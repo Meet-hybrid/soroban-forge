@@ -519,7 +519,8 @@ fn cancel_plan(plan_id) -> Result<(), ForgeError>
 fn cancel(subscription_id) -> Result<(), ForgeError> // end an individual subscription
 ```
 
-- `change_to_plan` requires the **subscriber** and an active subscription with
+- `change_to_plan` requires the **subscriber and the provider** (each switch
+  grants credit, so neither can switch alone) and an active subscription with
   no usage recorded for the open period. The target tier must be active and
   match the existing provider, token, and period; this keeps billing cadence
   and settlement asset stable. The tier's base amount and quotas replace the
@@ -561,7 +562,7 @@ struct Plan {
 | ------------------- | ---------------------- |
 | `create_plan`       | provider               |
 | `subscribe_to_plan` | subscriber             |
-| `change_to_plan`    | subscriber             |
+| `change_to_plan`    | subscriber and provider |
 | `cancel_plan`       | provider               |
 | `get_plan`          | none                   |
 | `plan_count`        | none                   |

@@ -203,6 +203,15 @@ export const VESTING_EVENT_SPECS = {
       duration: "u64",
     },
   },
+  TrancheClaimed: {
+    topics: 2,
+    fields: {
+      schedule_id: "u64",
+      tranche_index: "u32",
+      beneficiary: "address",
+      amount: "i128",
+    },
+  },
   TrancheRevoked: {
     topics: 2,
     fields: {
@@ -210,6 +219,15 @@ export const VESTING_EVENT_SPECS = {
       funder: "address",
       unlocked_at_revocation: "i128",
       refunded_to_funder: "i128",
+    },
+  },
+  TrancheVestingCreated: {
+    topics: 2,
+    fields: {
+      schedule_id: "u64",
+      beneficiary: "address",
+      total_amount: "i128",
+      tranche_count: "u32",
     },
   },
 } as const;
@@ -290,10 +308,39 @@ export const SUBSCRIPTION_EVENT_SPECS = {
     },
   },
   Deposited: { topics: 1, fields: SUBSCRIPTION_BALANCE },
+  PlanCancelled: {
+    topics: 2,
+    fields: { plan_id: "u64", provider: "address" },
+  },
   PlanChanged: {
     topics: 1,
     fields: {
       subscription_id: "u64",
+      old_amount: "i128",
+      new_amount: "i128",
+      credit: "i128",
+    },
+  },
+  PlanCreated: {
+    topics: 2,
+    fields: {
+      plan_id: "u64",
+      provider: "address",
+      token: "address",
+      amount: "i128",
+      period: "u64",
+      quotas: "vec<udt:MetricQuota>",
+    },
+  },
+  PlanSubscribed: {
+    topics: 2,
+    fields: { subscription_id: "u64", plan_id: "u64", amount: "i128" },
+  },
+  TierChanged: {
+    topics: 2,
+    fields: {
+      subscription_id: "u64",
+      plan_id: "u64",
       old_amount: "i128",
       new_amount: "i128",
       credit: "i128",
