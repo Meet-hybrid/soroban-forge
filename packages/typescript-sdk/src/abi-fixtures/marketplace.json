@@ -87,6 +87,22 @@
       ]
     },
     {
+      "name": "get_configured_collections",
+      "inputs": [
+        {
+          "name": "cursor",
+          "type": "u32"
+        },
+        {
+          "name": "limit",
+          "type": "u32"
+        }
+      ],
+      "outputs": [
+        "result<udt:CollectionPage,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "get_max_royalty_cap",
       "inputs": [
         {
@@ -607,6 +623,20 @@
         {
           "name": "tiers",
           "type": "vec<tuple<i128,u32>>"
+        }
+      ]
+    },
+    {
+      "kind": "struct",
+      "name": "CollectionPage",
+      "fields": [
+        {
+          "name": "collections",
+          "type": "vec<address>"
+        },
+        {
+          "name": "next_cursor",
+          "type": "option<u32>"
         }
       ]
     },

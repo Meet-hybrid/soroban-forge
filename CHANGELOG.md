@@ -37,6 +37,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Royalty cap and TTL tests.** Property tests check that tiers, splits and
   the max cap never let a royalty exceed the cap, and TTL boundary tests cover
   configurations and pending rotations across long gaps between sales.
+- **Marketplace royalties collection listing.** `get_configured_collections`
+  returns the collections with royalties configured, one bounded page at a
+  time (#861).
 - **Admin area on the example site.** `/admin` asks for a password, then lets
   a maintainer assign issues to their Drips applicants (read from the
   application comments Drips posts, with each applicant's message), approve fork

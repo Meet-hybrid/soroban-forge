@@ -5,7 +5,7 @@
 - **Contract**: `soroban-forge-marketplace-royalties`
 - **Crate**: `crates/marketplace-royalties`
 - **Spec**: `packages/typescript-sdk/src/abi-fixtures/marketplace.json` (`soroban-forge/contract-abi@1`)
-- **Entrypoints**: 24
+- **Entrypoints**: 25
 
 See also the [Marketplace Royalties guide](../marketplace-royalties.md) and the [API reference index](./README.md).
 
@@ -40,6 +40,12 @@ See also the [Marketplace Royalties guide](../marketplace-royalties.md) and the 
 - **Args**: `collection`: `address`
 - **Returns**: `result<udt:CollectionConfig,udt:ForgeError>`
 - **Errors**: `CollectionConfig`, `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
+
+### `get_configured_collections`
+
+- **Args**: `cursor`: `u32`, `limit`: `u32`
+- **Returns**: `result<udt:CollectionPage,udt:ForgeError>`
+- **Errors**: `CollectionPage`, `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17)
 
 ### `get_max_royalty_cap`
 
