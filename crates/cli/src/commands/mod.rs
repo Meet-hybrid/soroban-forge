@@ -1,5 +1,6 @@
 pub mod build;
 pub mod compare;
+pub mod dao;
 pub mod deploy;
 pub mod deploy_check;
 pub mod doctor;

@@ -27,9 +27,10 @@ use std::process;
 
 use clap::{Parser, Subcommand};
 use cli::{
-    BuildArgs, CompareArgs, DeployArgs, DeployCheckArgs, DoctorArgs, EventsArgs, InspectArgs,
-    InvokeArgs, KeysArgs, LintArgs, NewArgs, ProfileArgs, RoyaltiesArgs, ScaffoldValidateArgs,
-    SimulateArgs, StorageDiffArgs, TestArgs, TtlAuditArgs, ValidatePlanArgs, VerifyArgs,
+    BuildArgs, CompareArgs, DaoArgs, DeployArgs, DeployCheckArgs, DoctorArgs, EventsArgs,
+    InspectArgs, InvokeArgs, KeysArgs, LintArgs, NewArgs, ProfileArgs, RoyaltiesArgs,
+    ScaffoldValidateArgs, SimulateArgs, StorageDiffArgs, TestArgs, TtlAuditArgs, ValidatePlanArgs,
+    VerifyArgs,
 };
 use decode_failure::DecodeFailureArgs;
 
@@ -79,6 +80,8 @@ pub enum Commands {
     TtlAudit(TtlAuditArgs),
     /// Inspect marketplace royalty configuration and sale payouts.
     Royalties(RoyaltiesArgs),
+    /// Inspect DAO governance proposal status and readiness.
+    Dao(DaoArgs),
 }
 
 fn main() -> anyhow::Result<()> {
@@ -106,6 +109,7 @@ fn main() -> anyhow::Result<()> {
         Commands::StorageDiff(args) => commands::storage_diff::run(args)?,
         Commands::Simulate(args) => commands::simulate::run(args)?,
         Commands::Royalties(args) => commands::royalties::run(args)?,
+        Commands::Dao(args) => commands::dao::run(args)?,
         Commands::TtlAudit(args) => match commands::ttl_audit::run(args) {
             Ok(exit_code) => {
                 let code = exit_code as i32;

@@ -429,3 +429,43 @@ pub struct TtlAuditArgs {
     #[arg(long)]
     pub source: Option<String>,
 }
+
+#[derive(Args, Debug, Clone)]
+pub struct DaoArgs {
+    #[command(subcommand)]
+    pub command: DaoCommand,
+}
+
+#[derive(Subcommand, Debug, Clone)]
+pub enum DaoCommand {
+    /// Print a proposal's status, vote tally, and execution readiness.
+    Status(DaoStatusArgs),
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct DaoStatusArgs {
+    /// DAO governance contract address or alias.
+    #[arg(long)]
+    pub contract: String,
+    /// Proposal ID to inspect.
+    #[arg(long)]
+    pub id: u64,
+    /// Network name to use.
+    #[arg(long)]
+    pub network: Option<String>,
+    #[arg(long)]
+    pub network_profile: Option<String>,
+    #[arg(long)]
+    pub rpc_url: Option<String>,
+    #[arg(long)]
+    pub network_passphrase: Option<String>,
+    /// Public source account used for read-only simulation; no keys are needed.
+    #[arg(
+        long = "source-account",
+        default_value = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF"
+    )]
+    pub source_account: String,
+    /// Output as JSON instead of human-readable text.
+    #[arg(long, default_value_t = false)]
+    pub json: bool,
+}
