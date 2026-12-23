@@ -237,6 +237,7 @@ test("ledger boundaries are inclusive and field filters compose independently", 
     "5001-0",
     "6001-0",
     "7001-0",
+    "8001-0",
   ];
 
   const independent: ReadonlyArray<{
@@ -266,8 +267,8 @@ test("ledger boundaries are inclusive and field filters compose independently", 
     },
     {
       field: "fromLedger",
-      filter: { fromLedger: 7005 },
-      expected: ["7005-0", "7005-1"],
+      filter: { fromLedger: 8005 },
+      expected: ["8005-0", "8005-1", "8005-2"],
     },
     {
       field: "toLedger",
