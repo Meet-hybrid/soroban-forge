@@ -222,6 +222,12 @@ test("ledger boundaries are inclusive and field filters compose independently", 
     "7003-1",
     "7004-1",
     "7005-1",
+    "8001-0",
+    "8002-1",
+    "8003-1",
+    "8004-1",
+    "8005-1",
+    "8005-2",
   ];
   const createdIds = [
     "1001-0",
@@ -344,7 +350,7 @@ test("event type derivation recognizes lifecycle event names", () => {
   assert.equal(
     filterEvents(loadFixtureEvents("escrow"), { eventType: "escrow_created" })
       .length,
-    7,
+    8,
   );
 });
 
