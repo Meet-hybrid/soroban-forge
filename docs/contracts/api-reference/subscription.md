@@ -5,7 +5,7 @@
 - **Contract**: `soroban-forge-subscription-payments`
 - **Crate**: `crates/subscription-payments`
 - **Spec**: `packages/typescript-sdk/src/abi-fixtures/subscription.json` (`soroban-forge/contract-abi@1`)
-- **Entrypoints**: 39
+- **Entrypoints**: 45
 
 See also the [Subscription Payments guide](../subscription-payments.md) and the [API reference index](./README.md).
 
@@ -35,6 +35,12 @@ See also the [Subscription Payments guide](../subscription-payments.md) and the 
 - **Returns**: `result<void,udt:ForgeError>`
 - **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
+### `cancel_plan`
+
+- **Args**: `plan_id`: `u64`
+- **Returns**: `result<void,udt:ForgeError>`
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
+
 ### `cancel_provider_change`
 
 - **Args**: `id`: `u64`
@@ -44,6 +50,12 @@ See also the [Subscription Payments guide](../subscription-payments.md) and the 
 ### `change_plan`
 
 - **Args**: `subscription_id`: `u64`, `new_amount`: `i128`
+- **Returns**: `result<i128,udt:ForgeError>`
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
+
+### `change_to_plan`
+
+- **Args**: `subscription_id`: `u64`, `plan_id`: `u64`
 - **Returns**: `result<i128,udt:ForgeError>`
 - **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
@@ -65,6 +77,12 @@ See also the [Subscription Payments guide](../subscription-payments.md) and the 
 - **Returns**: `result<void,udt:ForgeError>`
 - **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
+### `create_plan`
+
+- **Args**: `provider`: `address`, `token`: `address`, `amount`: `i128`, `period`: `u64`, `quotas`: `vec<udt:MetricQuota>`
+- **Returns**: `result<u64,udt:ForgeError>`
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
+
 ### `deposit`
 
 - **Args**: `subscription_id`: `u64`, `amount`: `i128`
@@ -82,6 +100,12 @@ See also the [Subscription Payments guide](../subscription-payments.md) and the 
 - **Args**: `subscription_id`: `u64`
 - **Returns**: `option<udt:AutoTopup>`
 - **Errors**: None (function does not return a `Result`)
+
+### `get_plan`
+
+- **Args**: `plan_id`: `u64`
+- **Returns**: `result<udt:Plan,udt:ForgeError>`
+- **Errors**: `Plan`, `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `get_subscription`
 
@@ -130,6 +154,12 @@ See also the [Subscription Payments guide](../subscription-payments.md) and the 
 - **Args**: `id`: `u64`
 - **Returns**: `result<option<address>,udt:ForgeError>`
 - **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
+
+### `plan_count`
+
+- **Args**: None
+- **Returns**: `u64`
+- **Errors**: None (function does not return a `Result`)
 
 ### `preview_catchup`
 
@@ -212,6 +242,12 @@ See also the [Subscription Payments guide](../subscription-payments.md) and the 
 ### `subscribe_on_behalf_of`
 
 - **Args**: `provider`: `address`, `subscriber`: `address`, `token`: `address`, `amount`: `i128`, `period`: `u64`
+- **Returns**: `result<u64,udt:ForgeError>`
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
+
+### `subscribe_to_plan`
+
+- **Args**: `plan_id`: `u64`, `subscriber`: `address`
 - **Returns**: `result<u64,udt:ForgeError>`
 - **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 

@@ -712,13 +712,8 @@ fn mid_period_upgrade_prorates_and_preserves_metered_billing() {
         &PERIOD,
         &Vec::new(&env),
     );
-    let upgrade_plan = client.create_plan(
-        &accounts.validator,
-        &token,
-        &(AMOUNT * 2),
-        &PERIOD,
-        &quotas,
-    );
+    let upgrade_plan =
+        client.create_plan(&accounts.validator, &token, &(AMOUNT * 2), &PERIOD, &quotas);
     let sub_id = client.subscribe_to_plan(&base_plan, &accounts.user1);
 
     env.ledger().set_timestamp(START + PERIOD / 2);
@@ -765,7 +760,10 @@ fn mid_period_downgrade_applies_credit_without_creating_value() {
         soroban_sdk::token::Client::new(&env, &token).balance(&accounts.validator),
         before
     );
-    assert_eq!(client.get_subscription(&sub_id).last_charged, START + PERIOD);
+    assert_eq!(
+        client.get_subscription(&sub_id).last_charged,
+        START + PERIOD
+    );
     assert_eq!(client.quote_period(&sub_id), AMOUNT / 2);
 }
 

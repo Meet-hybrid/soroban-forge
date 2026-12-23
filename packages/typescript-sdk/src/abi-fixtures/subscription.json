@@ -59,6 +59,18 @@
       ]
     },
     {
+      "name": "cancel_plan",
+      "inputs": [
+        {
+          "name": "plan_id",
+          "type": "u64"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "cancel_provider_change",
       "inputs": [
         {
@@ -80,6 +92,22 @@
         {
           "name": "new_amount",
           "type": "i128"
+        }
+      ],
+      "outputs": [
+        "result<i128,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "change_to_plan",
+      "inputs": [
+        {
+          "name": "subscription_id",
+          "type": "u64"
+        },
+        {
+          "name": "plan_id",
+          "type": "u64"
         }
       ],
       "outputs": [
@@ -135,6 +163,34 @@
       ]
     },
     {
+      "name": "create_plan",
+      "inputs": [
+        {
+          "name": "provider",
+          "type": "address"
+        },
+        {
+          "name": "token",
+          "type": "address"
+        },
+        {
+          "name": "amount",
+          "type": "i128"
+        },
+        {
+          "name": "period",
+          "type": "u64"
+        },
+        {
+          "name": "quotas",
+          "type": "vec<udt:MetricQuota>"
+        }
+      ],
+      "outputs": [
+        "result<u64,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "deposit",
       "inputs": [
         {
@@ -172,6 +228,18 @@
       ],
       "outputs": [
         "option<udt:AutoTopup>"
+      ]
+    },
+    {
+      "name": "get_plan",
+      "inputs": [
+        {
+          "name": "plan_id",
+          "type": "u64"
+        }
+      ],
+      "outputs": [
+        "result<udt:Plan,udt:ForgeError>"
       ]
     },
     {
@@ -271,6 +339,13 @@
       ],
       "outputs": [
         "result<option<address>,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "plan_count",
+      "inputs": [],
+      "outputs": [
+        "u64"
       ]
     },
     {
@@ -514,6 +589,22 @@
       ]
     },
     {
+      "name": "subscribe_to_plan",
+      "inputs": [
+        {
+          "name": "plan_id",
+          "type": "u64"
+        },
+        {
+          "name": "subscriber",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<u64,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "subscribe_with_trial",
       "inputs": [
         {
@@ -724,6 +815,20 @@
       ]
     },
     {
+      "name": "PlanCancelled",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "plan_id",
+          "type": "u64"
+        },
+        {
+          "name": "provider",
+          "type": "address"
+        }
+      ]
+    },
+    {
       "name": "PlanChanged",
       "dataFormat": "scSpecEventDataFormatMap",
       "params": [
@@ -746,6 +851,54 @@
       ]
     },
     {
+      "name": "PlanCreated",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "plan_id",
+          "type": "u64"
+        },
+        {
+          "name": "provider",
+          "type": "address"
+        },
+        {
+          "name": "token",
+          "type": "address"
+        },
+        {
+          "name": "amount",
+          "type": "i128"
+        },
+        {
+          "name": "period",
+          "type": "u64"
+        },
+        {
+          "name": "quotas",
+          "type": "vec<udt:MetricQuota>"
+        }
+      ]
+    },
+    {
+      "name": "PlanSubscribed",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "subscription_id",
+          "type": "u64"
+        },
+        {
+          "name": "plan_id",
+          "type": "u64"
+        },
+        {
+          "name": "amount",
+          "type": "i128"
+        }
+      ]
+    },
+    {
       "name": "QuotasSet",
       "dataFormat": "scSpecEventDataFormatMap",
       "params": [
@@ -756,6 +909,32 @@
         {
           "name": "quotas",
           "type": "vec<udt:MetricQuota>"
+        }
+      ]
+    },
+    {
+      "name": "TierChanged",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "subscription_id",
+          "type": "u64"
+        },
+        {
+          "name": "plan_id",
+          "type": "u64"
+        },
+        {
+          "name": "old_amount",
+          "type": "i128"
+        },
+        {
+          "name": "new_amount",
+          "type": "i128"
+        },
+        {
+          "name": "credit",
+          "type": "i128"
         }
       ]
     },
@@ -952,6 +1131,40 @@
         {
           "name": "overage_price",
           "type": "i128"
+        }
+      ]
+    },
+    {
+      "kind": "struct",
+      "name": "Plan",
+      "fields": [
+        {
+          "name": "active",
+          "type": "bool"
+        },
+        {
+          "name": "amount",
+          "type": "i128"
+        },
+        {
+          "name": "period",
+          "type": "u64"
+        },
+        {
+          "name": "plan_id",
+          "type": "u64"
+        },
+        {
+          "name": "provider",
+          "type": "address"
+        },
+        {
+          "name": "quotas",
+          "type": "vec<udt:MetricQuota>"
+        },
+        {
+          "name": "token",
+          "type": "address"
         }
       ]
     },

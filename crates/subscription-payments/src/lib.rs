@@ -994,7 +994,11 @@ impl SubscriptionPayments {
         validate_quotas(&quotas)?;
         provider.require_auth();
 
-        let count: u64 = env.storage().persistent().get(&DataKey::PlanCount).unwrap_or(0);
+        let count: u64 = env
+            .storage()
+            .persistent()
+            .get(&DataKey::PlanCount)
+            .unwrap_or(0);
         let plan_id = count.checked_add(1).ok_or(ForgeError::ArithmeticOverflow)?;
         let plan = Plan {
             plan_id,

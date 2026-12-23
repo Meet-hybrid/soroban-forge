@@ -5,7 +5,7 @@
 - **Contract**: `soroban-forge-marketplace-royalties`
 - **Crate**: `crates/marketplace-royalties`
 - **Spec**: `packages/typescript-sdk/src/abi-fixtures/marketplace.json` (`soroban-forge/contract-abi@1`)
-- **Entrypoints**: 26
+- **Entrypoints**: 37
 
 See also the [Marketplace Royalties guide](../marketplace-royalties.md) and the [API reference index](./README.md).
 
@@ -14,6 +14,12 @@ See also the [Marketplace Royalties guide](../marketplace-royalties.md) and the 
 ### `accept_recipient_rotation`
 
 - **Args**: `collection`: `address`, `current`: `address`
+- **Returns**: `result<void,udt:ForgeError>`
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
+
+### `add_exempt_seller`
+
+- **Args**: `collection`: `address`, `seller`: `address`
 - **Returns**: `result<void,udt:ForgeError>`
 - **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
@@ -41,11 +47,23 @@ See also the [Marketplace Royalties guide](../marketplace-royalties.md) and the 
 - **Returns**: `result<udt:CollectionConfig,udt:ForgeError>`
 - **Errors**: `CollectionConfig`, `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
+### `get_collections_for_recipient`
+
+- **Args**: `recipient`: `address`, `offset`: `u32`, `limit`: `u32`
+- **Returns**: `result<vec<address>,udt:ForgeError>`
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
+
 ### `get_configured_collections`
 
 - **Args**: `cursor`: `u32`, `limit`: `u32`
 - **Returns**: `result<udt:CollectionPage,udt:ForgeError>`
 - **Errors**: `CollectionPage`, `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
+
+### `get_exempt_sellers`
+
+- **Args**: `collection`: `address`
+- **Returns**: `vec<address>`
+- **Errors**: None (function does not return a `Result`)
 
 ### `get_max_royalty_cap`
 
@@ -53,11 +71,29 @@ See also the [Marketplace Royalties guide](../marketplace-royalties.md) and the 
 - **Returns**: `u32`
 - **Errors**: None (function does not return a `Result`)
 
+### `get_minimum_sale`
+
+- **Args**: `collection`: `address`
+- **Returns**: `i128`
+- **Errors**: None (function does not return a `Result`)
+
+### `get_minimum_sale_amount`
+
+- **Args**: `collection`: `address`
+- **Returns**: `i128`
+- **Errors**: None (function does not return a `Result`)
+
 ### `get_pending_rotation`
 
 - **Args**: `collection`: `address`, `current`: `address`
 - **Returns**: `option<address>`
 - **Errors**: None (function does not return a `Result`)
+
+### `get_recipient_collections`
+
+- **Args**: `recipient`: `address`, `offset`: `u32`, `limit`: `u32`
+- **Returns**: `result<vec<address>,udt:ForgeError>`
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
 ### `get_recipient_earnings`
 
@@ -95,6 +131,12 @@ See also the [Marketplace Royalties guide](../marketplace-royalties.md) and the 
 - **Returns**: `result<udt:TokenSettlementSummary,udt:ForgeError>`
 - **Errors**: `TokenSettlementSummary`, `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
+### `is_exempt_seller`
+
+- **Args**: `collection`: `address`, `seller`: `address`
+- **Returns**: `bool`
+- **Errors**: None (function does not return a `Result`)
+
 ### `preview_settlement`
 
 - **Args**: `collection`: `address`, `amount`: `i128`
@@ -119,9 +161,33 @@ See also the [Marketplace Royalties guide](../marketplace-royalties.md) and the 
 - **Returns**: `result<udt:BatchQuote,udt:ForgeError>`
 - **Errors**: `BatchQuote`, `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 
+### `remove_exempt_seller`
+
+- **Args**: `collection`: `address`, `seller`: `address`
+- **Returns**: `result<void,udt:ForgeError>`
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
+
+### `set_exempt_sellers`
+
+- **Args**: `collection`: `address`, `sellers`: `vec<address>`
+- **Returns**: `result<void,udt:ForgeError>`
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
+
 ### `set_max_royalty_cap`
 
 - **Args**: `collection`: `address`, `max_bps`: `u32`
+- **Returns**: `result<void,udt:ForgeError>`
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
+
+### `set_minimum_sale`
+
+- **Args**: `collection`: `address`, `minimum`: `i128`
+- **Returns**: `result<void,udt:ForgeError>`
+- **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
+
+### `set_minimum_sale_amount`
+
+- **Args**: `collection`: `address`, `minimum`: `i128`
 - **Returns**: `result<void,udt:ForgeError>`
 - **Errors**: `ForgeError`: `Unauthorized` (1), `NotFound` (2), `InvalidInput` (3), `InsufficientFunds` (4), `AlreadyInitialized` (5), `NotInitialized` (6), `DeadlineReached` (7), `InsufficientAllowance` (8), `ArithmeticOverflow` (9), `Custom` (10), `TokenTransferFailed` (11), `ContractInvocationFailed` (12), `WithdrawalLimitExceeded` (13), `SubscriptionPastDue` (14), `ProposerCooldown` (15), `ReleasePending` (16), `InvalidState` (17), `TrancheIndexOutOfRange` (18)
 

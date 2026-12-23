@@ -19,6 +19,22 @@
       ]
     },
     {
+      "name": "add_exempt_seller",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "seller",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "cancel_recipient_rotation",
       "inputs": [
         {
@@ -87,6 +103,26 @@
       ]
     },
     {
+      "name": "get_collections_for_recipient",
+      "inputs": [
+        {
+          "name": "recipient",
+          "type": "address"
+        },
+        {
+          "name": "offset",
+          "type": "u32"
+        },
+        {
+          "name": "limit",
+          "type": "u32"
+        }
+      ],
+      "outputs": [
+        "result<vec<address>,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "get_configured_collections",
       "inputs": [
         {
@@ -103,6 +139,18 @@
       ]
     },
     {
+      "name": "get_exempt_sellers",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "vec<address>"
+      ]
+    },
+    {
       "name": "get_max_royalty_cap",
       "inputs": [
         {
@@ -112,6 +160,30 @@
       ],
       "outputs": [
         "u32"
+      ]
+    },
+    {
+      "name": "get_minimum_sale",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "i128"
+      ]
+    },
+    {
+      "name": "get_minimum_sale_amount",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "i128"
       ]
     },
     {
@@ -128,6 +200,26 @@
       ],
       "outputs": [
         "option<address>"
+      ]
+    },
+    {
+      "name": "get_recipient_collections",
+      "inputs": [
+        {
+          "name": "recipient",
+          "type": "address"
+        },
+        {
+          "name": "offset",
+          "type": "u32"
+        },
+        {
+          "name": "limit",
+          "type": "u32"
+        }
+      ],
+      "outputs": [
+        "result<vec<address>,udt:ForgeError>"
       ]
     },
     {
@@ -211,6 +303,22 @@
       ]
     },
     {
+      "name": "is_exempt_seller",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "seller",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "bool"
+      ]
+    },
+    {
       "name": "preview_settlement",
       "inputs": [
         {
@@ -279,6 +387,38 @@
       ]
     },
     {
+      "name": "remove_exempt_seller",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "seller",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "set_exempt_sellers",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "sellers",
+          "type": "vec<address>"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "set_max_royalty_cap",
       "inputs": [
         {
@@ -288,6 +428,38 @@
         {
           "name": "max_bps",
           "type": "u32"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "set_minimum_sale",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "minimum",
+          "type": "i128"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "set_minimum_sale_amount",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "minimum",
+          "type": "i128"
         }
       ],
       "outputs": [
@@ -790,6 +962,10 @@
       "fields": [
         {
           "name": "gross",
+          "type": "i128"
+        },
+        {
+          "name": "minimum_sale_amount",
           "type": "i128"
         },
         {
