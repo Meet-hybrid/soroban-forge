@@ -117,6 +117,13 @@
       ]
     },
     {
+      "name": "get_guardian",
+      "inputs": [],
+      "outputs": [
+        "option<address>"
+      ]
+    },
+    {
       "name": "get_proposal",
       "inputs": [
         {
@@ -476,6 +483,18 @@
       ]
     },
     {
+      "name": "set_guardian",
+      "inputs": [
+        {
+          "name": "guardian",
+          "type": "option<address>"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "touch_ttl",
       "inputs": [
         {
@@ -493,6 +512,18 @@
         {
           "name": "from",
           "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "veto_proposal",
+      "inputs": [
+        {
+          "name": "proposal_id",
+          "type": "u64"
         }
       ],
       "outputs": [
@@ -602,6 +633,16 @@
       ]
     },
     {
+      "name": "GuardianUpdated",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "guardian",
+          "type": "option<address>"
+        }
+      ]
+    },
+    {
       "name": "PolicyUpdated",
       "dataFormat": "scSpecEventDataFormatMap",
       "params": [
@@ -616,6 +657,20 @@
         {
           "name": "voting_period",
           "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "ProposalVetoed",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "proposal_id",
+          "type": "u64"
+        },
+        {
+          "name": "guardian",
+          "type": "address"
         }
       ]
     },
@@ -955,6 +1010,10 @@
         },
         {
           "name": "Cancelled",
+          "types": []
+        },
+        {
+          "name": "Vetoed",
           "types": []
         }
       ]

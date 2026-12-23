@@ -31,6 +31,8 @@ export interface ForgeAbiTypeMap {
   u64: bigint;
   /** `Option<u64>`: `None` is encoded as `Void` and decodes to `null`. */
   "option<u64>": bigint | null;
+  /** `Option<Address>`: `None` is encoded as `Void` and decodes to `null`. */
+  "option<address>": string | null;
   i128: bigint;
   bool: boolean;
   address: string;
@@ -433,6 +435,7 @@ export const DAO_EVENT_SPECS = {
       against_votes: "i128",
     },
   },
+  GuardianUpdated: { topics: 0, fields: { guardian: "option<address>" } },
   PolicyUpdated: {
     topics: 0,
     fields: {
@@ -444,6 +447,10 @@ export const DAO_EVENT_SPECS = {
   Proposed: {
     topics: 1,
     fields: { proposal_id: "u64", data: "udt:Proposal" },
+  },
+  ProposalVetoed: {
+    topics: 1,
+    fields: { proposal_id: "u64", guardian: "address" },
   },
   Undelegated: {
     topics: 1,
@@ -570,6 +577,7 @@ const SCVAL_KINDS: Record<ForgeAbiType, ReadonlyArray<string>> = {
   u32: ["scvU32"],
   u64: ["scvU64"],
   "option<u64>": ["scvU64", "scvVoid"],
+  "option<address>": ["scvAddress", "scvVoid"],
   i128: ["scvI128"],
   bool: ["scvBool"],
   address: ["scvAddress"],
