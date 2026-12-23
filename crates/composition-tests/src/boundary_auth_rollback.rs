@@ -828,6 +828,115 @@ fn vesting_boundary_auth_failures_and_subscription_funding_rollback() {
 }
 
 #[test]
+fn vesting_claim_rolls_back_when_subscription_deposit_exceeds_claimed_proceeds() {
+    let (env, actors) = setup_composition_env(START);
+    let (token_admin_id, token_id, token_admin, _token) = deploy_sac_token(&env);
+
+    let vesting_id = env.register(Vesting, ());
+    let vesting = SorobanForgeVestingClient::new(&env, &vesting_id);
+    let sub_addr = env.register(SubscriptionPayments, ());
+    let subscriptions = SorobanForgeSubscriptionPaymentsClient::new(&env, &sub_addr);
+    let bridge_id = env.register(AtomicVestingToSubBridge, ());
+    let bridge = AtomicVestingToSubBridgeClient::new(&env, &bridge_id);
+
+    token_admin.mint(&actors.owner2, &AMOUNT);
+    let mut ledger = ConservationLedger::new(token_id.clone(), AMOUNT);
+    actors.register_all(&mut ledger);
+    ledger.register("token_admin", token_admin_id);
+    ledger.register("token", token_id.clone());
+    ledger.register("vesting", vesting_id.clone());
+    ledger.register("subscription", sub_addr.clone());
+    ledger.register("bridge", bridge_id.clone());
+
+    let sub_id = subscriptions.subscribe(
+        &actors.beneficiary,
+        &actors.provider,
+        &token_id,
+        &200,
+        &BILLING_PERIOD,
+    );
+    let batch = soroban_sdk::vec![
+        &env,
+        CreateScheduleArgs {
+            beneficiary: actors.beneficiary.clone(),
+            token: token_id.clone(),
+            total_amount: AMOUNT,
+            cliff: 0,
+            duration: 2_000,
+        }
+    ];
+    let schedule_id = vesting
+        .create_schedules_batch(&actors.owner2, &batch)
+        .get(0)
+        .unwrap();
+    ledger.assert_conservation(&env, &[("vesting", AMOUNT)]);
+    let funded_snap = ledger.snapshot(&env);
+    assert_eq!(vesting.get_status(&schedule_id), VestingStatus::Vesting);
+
+    // Halfway through the linear schedule, 300 is claimable.
+    env.ledger().set_timestamp(START + 1_000);
+
+    // The bridge claims 300 into the beneficiary, then tries to deposit 301.
+    // The downstream deposit fails; the whole frame must roll back the claim.
+    assert!(bridge
+        .try_claim_and_deposit(
+            &actors.beneficiary,
+            &vesting_id,
+            &sub_addr,
+            &schedule_id,
+            &sub_id,
+            &301,
+        )
+        .is_err());
+    assert_eq!(vesting.get_schedule(&schedule_id).claimed, 0);
+    assert_eq!(
+        vesting.get_schedule(&schedule_id).status,
+        VestingStatus::Vesting
+    );
+    let untouched_sub = subscriptions.get_subscription(&sub_id);
+    assert_eq!(untouched_sub.prepaid_balance, None);
+    assert_eq!(untouched_sub.status, SubscriptionStatus::Active);
+    ledger.assert_unchanged(&env, &funded_snap);
+
+    // Retry with a deposit that fits inside the 300 claim proceeds.
+    assert_eq!(
+        bridge.claim_and_deposit(
+            &actors.beneficiary,
+            &vesting_id,
+            &sub_addr,
+            &schedule_id,
+            &sub_id,
+            &200,
+        ),
+        300
+    );
+    assert_eq!(vesting.get_schedule(&schedule_id).claimed, 300);
+    assert_eq!(
+        subscriptions.get_subscription(&sub_id).prepaid_balance,
+        Some(200)
+    );
+    ledger.assert_conservation(
+        &env,
+        &[
+            ("vesting", 300),
+            ("subscription", 200),
+            ("beneficiary", 100),
+        ],
+    );
+
+    // The funded subscription bills normally from the deposited balance.
+    assert_eq!(subscriptions.charge(&sub_id), 200);
+    assert_eq!(
+        subscriptions.get_subscription(&sub_id).prepaid_balance,
+        Some(0)
+    );
+    ledger.assert_conservation(
+        &env,
+        &[("vesting", 300), ("beneficiary", 100), ("provider", 200)],
+    );
+}
+
+#[test]
 fn subscription_boundary_auth_failures_and_escrow_settlement_rollback() {
     let (env, actors) = setup_composition_env(START);
     let (token_admin_id, token_id, token_admin, _token) = deploy_sac_token(&env);

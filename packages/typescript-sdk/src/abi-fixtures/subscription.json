@@ -338,6 +338,30 @@
       ]
     },
     {
+      "name": "recover_surplus",
+      "inputs": [
+        {
+          "name": "subscription_id",
+          "type": "u64"
+        }
+      ],
+      "outputs": [
+        "result<i128,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "recoverable_surplus",
+      "inputs": [
+        {
+          "name": "subscription_id",
+          "type": "u64"
+        }
+      ],
+      "outputs": [
+        "result<i128,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "resume",
       "inputs": [
         {
@@ -898,6 +922,10 @@
         {
           "name": "InvalidState",
           "value": 17
+        },
+        {
+          "name": "TrancheIndexOutOfRange",
+          "value": 18
         }
       ]
     },
@@ -1098,6 +1126,10 @@
     {
       "name": "InvalidState",
       "code": 17
+    },
+    {
+      "name": "TrancheIndexOutOfRange",
+      "code": 18
     }
   ]
 }

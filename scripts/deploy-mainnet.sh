@@ -206,7 +206,7 @@ round_release() {
   echo "  escrow #$id created"
   invoke "$ESCROW_ID" sf-main-buyer deposit --escrow_id "$id" >/dev/null
   echo "  deposited $AMOUNT (buyer -> contract)"
-  invoke "$ESCROW_ID" sf-main-seller release --escrow_id "$id" >/dev/null
+  invoke "$ESCROW_ID" sf-main-buyer release --escrow_id "$id" >/dev/null
   echo "  released (contract -> seller)"
 }
 

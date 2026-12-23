@@ -81,3 +81,7 @@ const filtered = indexer.filter({ fromLedger: 1000, toLedger: 1005 });
 ```
 
 The output of fixture mode is intentionally stable so any event-schema drift fails loudly during CI and local checks.
+
+## Live ingestion
+
+See [ingestion.md](ingestion.md) for continuous RPC ingestion, restart resume, reorg handling, deployment and monitoring.

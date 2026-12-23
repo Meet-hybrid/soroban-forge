@@ -8,6 +8,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Shared error mapping for clients.** `soroban-forge-shared-utils` adds
+  `ForgeError::ALL`, `code`/`from_code`/`TryFrom<u32>`, `name`, `category`
+  and `is_retryable`, and a typed `SdkError` (contract, unknown code, abort,
+  decode, RPC and timeout failures) with `from_try_call` for generated clients'
+  `try_*` results and helpers for RPC and timeout errors. Tests cover the
+  round-trips and check the names against the TypeScript `FORGE_ERRORS`
+  registry. Docs: `docs/contracts/errors.md` (#1011).
+- **Real-time indexer ingestion with reorg handling.** `createIngestor` streams
+  the six contracts' events from RPC with cursor pagination, persists its cursor
+  and recent ledger hashes (`FileIngestionStore` writes atomically), resumes after
+  a restart, and rolls back and replays ledgers when a stored ledger hash changes.
+  It exposes metrics (with a Prometheus renderer) and alert hooks. Docs:
+  `indexer/docs/ingestion.md` (#1004).
 - **DAO voter proposal history.** `proposals_for_voter` returns bounded,
   oldest-first pages of first votes recorded by the per-voter index (#848).
 - **Marketplace settlement token allowlist.** Collections can restrict or
@@ -32,6 +45,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Royalty cap and TTL tests.** Property tests check that tiers, splits and
   the max cap never let a royalty exceed the cap, and TTL boundary tests cover
   configurations and pending rotations across long gaps between sales.
+- **Marketplace royalties collection listing.** `get_configured_collections`
+  returns the collections with royalties configured, one bounded page at a
+  time (#861).
 - **Admin area on the example site.** `/admin` asks for a password, then lets
   a maintainer assign issues to their Drips applicants (read from the
   application comments Drips posts, with each applicant's message), approve fork
@@ -56,6 +72,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and match the release assets byte for byte.
 
 ### Security
+- RUSTSEC-2026-0576 (`heapless` `IndexMap::truncate` could corrupt the map
+  before 0.9.4) is resolved by the soroban-sdk 30 upgrade, which resolves
+  `heapless` 0.9.4 through `stellar-strkey` 1.0.0. `deny.toml` now bans
+  `heapless` versions below 0.9.4 so a future downgrade cannot reintroduce
+  the unsound implementation (#883).
 - RUSTSEC-2024-0436 (`paste` is unmaintained) is resolved by patching the
   transitive `paste` dependency to a local compatibility shim
   (`crates/paste-compat`) that re-exports the maintained `pastey` fork.

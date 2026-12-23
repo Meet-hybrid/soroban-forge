@@ -109,6 +109,8 @@ funder sign and pulls the schedule's total into custody before recording it.
 | --- | --- | --- | --- |
 | `create_schedule` | beneficiary and funder | `InvalidInput` (non-positive amount, zero duration, cliff after duration, funder equals beneficiary); `ArithmeticOverflow` (id counter); `TokenTransferFailed` | funder → contract, `total_amount` before the schedule is recorded |
 | `create_tranche_schedule` | beneficiary and funder | `InvalidInput` (empty table, more than 32 tranches, non-positive amount, non-increasing offsets); `ArithmeticOverflow`; `TokenTransferFailed` | funder → contract, the table's total before the schedule is recorded |
+| `create_tranche_vesting_schedule` | beneficiary and funder | `InvalidInput` (empty/oversized table, non-positive amount, zero/oversized duration, cliff after duration, funder equals beneficiary); `ArithmeticOverflow`; `TokenTransferFailed` | funder → contract, the table's total before the schedule is recorded |
+| `claim_tranche` | current beneficiary | `NotFound` (not a cliffed-tranche id); `TrancheIndexOutOfRange`; `TokenTransferFailed`; `ArithmeticOverflow` | contract → current beneficiary, selected tranche's vested remainder |
 | `create_schedules_batch` | funder | `InvalidInput` (empty or more than 10 entries, mixed tokens, invalid entry); `ArithmeticOverflow` (aggregate); `TokenTransferFailed` | funder → contract, aggregate transfer before any record is written |
 | `revoke` | funder recorded on the linear schedule | `NotFound` (unknown or tranche id); `InvalidInput` (already `Completed` or `Revoked`); authorization failure for a non-funder | none; freezes the vested amount only |
 | `refund_revoked` | funder recorded on the linear schedule | `NotFound`; `InvalidInput` (not `Revoked`); `ArithmeticOverflow`; `TokenTransferFailed` | contract → funder, unvested remainder |
@@ -119,6 +121,7 @@ funder sign and pulls the schedule's total into custody before recording it.
 | `cancel_reassignment` | funder recorded on the linear schedule | `NotFound`; `InvalidInput` (no pending proposal); authorization failure for a non-funder | none; clears the pending proposal |
 | `claim` | current beneficiary | `NotFound`; `TokenTransferFailed`; `ArithmeticOverflow`; a zero claim returns before any transfer | contract → current beneficiary |
 | `claim_for` | explicitly named beneficiary, including a former beneficiary | `NotFound`; `TokenTransferFailed`; `ArithmeticOverflow` | contract → named beneficiary |
+| `touch_ttl` | none (permissionless keeper) | `NotFound` (unknown or archived schedule id) | none; extends persistent schedule and companion entry TTLs only |
 
 ### Read-only queries
 
@@ -135,6 +138,8 @@ funder sign and pulls the schedule's total into custody before recording it.
 | `pending_beneficiary` | none | Proposed beneficiary, if any; `NotFound` for an unknown id |
 | `preview_claimable` | none | Claimable amount, evaluation timestamp and next unlock boundary at the current ledger time; `NotFound` for an unknown id |
 | `preview_tranche` | none | Alias of `preview_claimable` |
+| `claimable_tranche` | none | Claimable amount of one tranche of a cliffed-tranche schedule; `NotFound` for any other id; `TrancheIndexOutOfRange` |
+| `get_tranche_vesting_schedule` | none | `NotFound` for an unknown id or an id of another schedule kind |
 
 ## Multi-Sig Wallet
 
@@ -236,6 +241,7 @@ The proposal bond is the only token custody in this contract.
 | `get_proposal_status` | none | `NotFound`; `DeadlineReached` on lazy status evaluation |
 | `get_proposal_count` | none | No errors |
 | `get_proposals` | none | `InvalidInput` for zero limit; `ArithmeticOverflow`; `NotFound` |
+| `get_proposal_ids_by_status` | none | `InvalidInput` for zero limit |
 | `get_proposals_batch` | none | Ordered list of `ProposalLookupResult` (`Found` / `Missing`) for up to 50 proposal IDs; `InvalidInput` if exceeded |
 | `has_voted` | none | `NotFound`; `NotInitialized` |
 | `get_vote_receipt` | none | `NotFound` for an unknown proposal; no-vote receipt otherwise |
@@ -249,6 +255,7 @@ The proposal bond is the only token custody in this contract.
 | `get_delegate` | none | Address the account delegated to, or `None` |
 | `get_voting_power` | none | Own balance plus weight delegated in transitively; `0` for an account that has delegated away or before initialization |
 | `get_active_proposal_count` | none | No errors |
+| `proposals_for_voter` | none | Ids in first-vote order, at most 100 per page; empty for a voter with no votes |
 
 ## Subscription Payments
 
@@ -276,6 +283,7 @@ opt-in.
 | `charge` | provider | `NotFound`; `InvalidInput` (not due, paused, cancelled, or past due); `ArithmeticOverflow`; `TokenTransferFailed` | pull mode: subscriber → provider by `transfer_from` under the subscriber's allowance (no subscriber signature); prepaid mode: contract → provider |
 | `deposit` | subscriber | `NotFound`; `InvalidInput` (cancelled or non-positive amount); `ArithmeticOverflow`; `TokenTransferFailed` | subscriber → contract, credited as prepaid balance |
 | `withdraw_balance` | subscriber | `NotFound`; `InsufficientFunds`; `InvalidInput` (non-positive amount); `TokenTransferFailed` | contract → subscriber |
+| `recover_surplus` | subscriber | `NotFound`; `InsufficientFunds` (nothing recoverable); `ArithmeticOverflow` (period derivation); `TokenTransferFailed` | contract → subscriber, prepaid balance above the open period's amount while `Active`/`Paused`, or the whole remainder once `PastDue`/`Cancelled` |
 | `configure_auto_topup` | subscriber | `NotFound`; `Unauthorized`; `InvalidInput` (non-positive topup, negative threshold, cancelled) | none now; authorizes a subscriber → contract pull during a later charge, spending the subscriber's allowance |
 | `disable_auto_topup` | subscriber | `NotFound`; `Unauthorized`; idempotent | none |
 | `charge_catchup` | provider | `NotFound`; `InvalidInput` (past due, bad period count, cancelled, paused); `ArithmeticOverflow`; `TokenTransferFailed` | pull mode: subscriber → provider by `transfer_from` under the subscriber's allowance (no subscriber signature) |
@@ -299,6 +307,7 @@ opt-in.
 | `get_auto_topup` | none | Returns `None` when auto-topup is not configured |
 | `get_usage` | none | `NotFound`; an unused metric reads as a zeroed record |
 | `quote_period` | none | `NotFound`; uses the same derivation as `charge` |
+| `recoverable_surplus` | none | `NotFound`; `ArithmeticOverflow` (period derivation); returns `0` when nothing is recoverable |
 | `get_subscription` | none | `NotFound` for an unknown subscription |
 | `get_trial_end` | none | Trial end timestamp, or `None` when the subscription has no trial |
 | `get_subscription_count` | none | No errors |
@@ -328,6 +337,7 @@ settlement. One payer signature covers every nested token transfer in a batch.
 | `settle_sale` | collection and payer | `NotFound`; `InvalidInput` (non-positive amount); `ArithmeticOverflow`; `TokenTransferFailed` | payer → seller, then payer → each royalty recipient |
 | `settle_sales` | collection and payer (one authorization covers the batch) | `NotFound`; `InvalidInput` (empty or oversized batch, non-positive amount); `ArithmeticOverflow`; `TokenTransferFailed` | payer → every seller, then payer → each royalty recipient; all-or-nothing |
 | `touch_ttl` | none (keeper) | `NotFound` (no royalty config for the collection) | none; extends persistent entry TTLs only |
+| `set_settlement_tokens` | collection | host authorization failure only; returns no `ForgeError` (an empty list is not `InvalidInput`; it clears the allowlist) | none |
 
 ### Read-only queries
 
@@ -339,12 +349,15 @@ settlement. One payer signature covers every nested token transfer in a batch.
 | `get_recipient_earnings` | none | Lifetime royalties paid to the recipient in the given token; zero before any payout |
 | `get_royalty` | none | `NotFound` for an unknown collection; legacy view of a split |
 | `get_royalty_splits` | none | `NotFound` for an unknown collection |
+| `get_configured_collections` | none | `InvalidInput` (`limit` zero or above 20) |
 | `get_royalty_tiers` | none | Configured price-bracket tiers; empty when none are set |
 | `get_pending_rotation` | none | Proposed new recipient, or `None` when no rotation is pending |
 | `get_settlement_summary` | none | `NotFound` until the first successful settlement |
 | `quote_sale` | none | `NotFound`; `InvalidInput` (non-positive amount); `ArithmeticOverflow` |
 | `quote_sales` | none | `NotFound`; `InvalidInput` (empty or oversized batch, non-positive amount); `ArithmeticOverflow` — the same errors as `settle_sales`, without moving tokens or writing storage |
 | `preview_settlement` | none | `NotFound`; `InvalidInput` (non-positive amount) |
+| `get_settlement_tokens` | none | Returns an empty list when any token is allowed |
+| `get_max_royalty_recipients` | none | Constant cap on recipients per split (`5`) |
 
 ## Token transfer authority summary
 

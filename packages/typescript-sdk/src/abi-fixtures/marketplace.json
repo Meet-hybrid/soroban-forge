@@ -87,6 +87,22 @@
       ]
     },
     {
+      "name": "get_configured_collections",
+      "inputs": [
+        {
+          "name": "cursor",
+          "type": "u32"
+        },
+        {
+          "name": "limit",
+          "type": "u32"
+        }
+      ],
+      "outputs": [
+        "result<udt:CollectionPage,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "get_max_royalty_cap",
       "inputs": [
         {
@@ -432,6 +448,24 @@
   ],
   "events": [
     {
+      "name": "MaxRoyaltyCapChanged",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "old_cap",
+          "type": "u32"
+        },
+        {
+          "name": "new_cap",
+          "type": "u32"
+        }
+      ]
+    },
+    {
       "name": "RecipientRotationAccepted",
       "dataFormat": "scSpecEventDataFormatMap",
       "params": [
@@ -500,6 +534,42 @@
         {
           "name": "bps",
           "type": "u32"
+        }
+      ]
+    },
+    {
+      "name": "RoyaltySplitsConfigured",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "recipients",
+          "type": "vec<udt:RoyaltyShare>"
+        },
+        {
+          "name": "total_bps",
+          "type": "u32"
+        }
+      ]
+    },
+    {
+      "name": "RoyaltyTiersCleared",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "old_tiers",
+          "type": "vec<tuple<i128,u32>>"
+        },
+        {
+          "name": "new_tiers",
+          "type": "vec<tuple<i128,u32>>"
         }
       ]
     },
@@ -592,6 +662,20 @@
       ]
     },
     {
+      "kind": "struct",
+      "name": "CollectionPage",
+      "fields": [
+        {
+          "name": "collections",
+          "type": "vec<address>"
+        },
+        {
+          "name": "next_cursor",
+          "type": "option<u32>"
+        }
+      ]
+    },
+    {
       "kind": "error-enum",
       "name": "ForgeError",
       "variants": [
@@ -662,6 +746,10 @@
         {
           "name": "InvalidState",
           "value": 17
+        },
+        {
+          "name": "TrancheIndexOutOfRange",
+          "value": 18
         }
       ]
     },
@@ -864,6 +952,10 @@
     {
       "name": "InvalidState",
       "code": 17
+    },
+    {
+      "name": "TrancheIndexOutOfRange",
+      "code": 18
     }
   ]
 }
