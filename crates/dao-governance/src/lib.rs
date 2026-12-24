@@ -452,6 +452,9 @@ pub trait SorobanForgeDaoGovernance {
         env: Env,
     ) -> Result<GovernancePolicy, soroban_forge_shared_utils::ForgeError>;
 
+    /// Return a read-only summary of token, governance address, policy, and bond config.
+    fn get_config_summary(env: Env) -> GovernanceConfigSummary;
+
     /// Read the snapshotted governance policy for a proposal.
     fn get_proposal_policy(
         env: Env,
@@ -613,6 +616,26 @@ pub struct BondConfig {
     /// Receives bonds forfeited by defeated proposals. Never receives
     /// refunds and holds no other authority.
     pub treasury: Address,
+}
+
+/// Read-only snapshot of DAO voting token, governance authority, policy, and bond config.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GovernanceConfigSummary {
+    /// Configured governance token address, if initialized.
+    pub governance_token: Option<Address>,
+    /// Configured governance address, if set.
+    pub governance: Option<Address>,
+    /// Active governance policy (defaults to zeroed fields when unset).
+    pub policy: GovernancePolicy,
+    /// Whether proposal bond configuration has been set.
+    pub bond_configured: bool,
+    /// Configured bond token address, if configured.
+    pub bond_token: Option<Address>,
+    /// Configured bond amount (0 when unconfigured).
+    pub bond_amount: i128,
+    /// Configured bond treasury address, if configured.
+    pub bond_treasury: Option<Address>,
 }
 
 /// A single governance proposal.
@@ -2155,6 +2178,38 @@ impl DaoGovernance {
             .instance()
             .set(&DataKey::Governance, &governance);
         Ok(())
+    }
+
+    /// Return a read-only summary of token, governance address, policy, and bond config.
+    ///
+    /// Does not extend storage TTL or mutate contract state.
+    pub fn get_config_summary(env: Env) -> GovernanceConfigSummary {
+        let instance = env.storage().instance();
+        let governance_token: Option<Address> = instance.get(&DataKey::GovernanceToken);
+        let governance: Option<Address> = instance.get(&DataKey::Governance);
+        let policy: GovernancePolicy =
+            instance
+                .get(&DataKey::GovernancePolicy)
+                .unwrap_or(GovernancePolicy {
+                    quorum_bps: 0,
+                    min_participation: 0,
+                    voting_period: 0,
+                });
+        let (bond_configured, bond_token, bond_amount, bond_treasury) =
+            match Self::bond_config_impl(&env) {
+                Ok(cfg) => (true, Some(cfg.token), cfg.amount, Some(cfg.treasury)),
+                Err(_) => (false, None, 0, None),
+            };
+
+        GovernanceConfigSummary {
+            governance_token,
+            governance,
+            policy,
+            bond_configured,
+            bond_token,
+            bond_amount,
+            bond_treasury,
+        }
     }
 }
 
@@ -4850,6 +4905,51 @@ mod tests {
         assert_eq!(config.token, token);
         assert_eq!(config.amount, BOND);
         assert_eq!(config.treasury, accounts.deployer);
+    }
+
+    #[test]
+    fn get_config_summary_matches_getters_and_does_not_extend_ttl() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let contract_id = env.register(DaoGovernance, ());
+        let client = SorobanForgeDaoGovernanceClient::new(&env, &contract_id);
+        let token = Address::generate(&env);
+        let treasury = Address::generate(&env);
+        let gov = Address::generate(&env);
+
+        client.initialize(&token);
+
+        let initial = client.get_config_summary();
+        assert_eq!(initial.governance_token, Some(token.clone()));
+        assert_eq!(initial.governance, None);
+        assert_eq!(initial.policy, client.get_governance_policy());
+        assert!(!initial.bond_configured);
+        assert_eq!(initial.bond_token, None);
+        assert_eq!(initial.bond_amount, 0);
+        assert_eq!(initial.bond_treasury, None);
+        assert!(client.try_get_bond_config().is_err());
+
+        client.configure_bond(&token, &250, &treasury);
+        client.set_governance_address(&gov);
+        client.set_governance_policy(&6_000, &100, &3_600);
+
+        // Advance ledger sequence so any implicit TTL bump would be observable.
+        let before_summary = client.get_config_summary();
+        let bond = client.get_bond_config();
+        assert_eq!(before_summary.governance_token, Some(token.clone()));
+        assert_eq!(before_summary.governance, Some(gov.clone()));
+        assert_eq!(before_summary.policy, client.get_governance_policy());
+        assert!(before_summary.bond_configured);
+        assert_eq!(before_summary.bond_token, Some(bond.token));
+        assert_eq!(before_summary.bond_amount, bond.amount);
+        assert_eq!(before_summary.bond_treasury, Some(bond.treasury));
+
+        env.ledger().with_mut(|l| l.sequence_number += 50_000);
+        let ttl_before = env.as_contract(&contract_id, || env.storage().instance().get_ttl());
+        let _ = client.get_config_summary();
+        let ttl_after = env.as_contract(&contract_id, || env.storage().instance().get_ttl());
+        assert_eq!(ttl_before, ttl_after);
     }
 
     #[test]
