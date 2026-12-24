@@ -53,7 +53,9 @@
 //! a failure prints its case seed for replay. Override the case count with
 //! `PROPTEST_CASES=n cargo test -p soroban-forge-dao-governance props`.
 
-use crate::{DaoGovernance, ProposalState, SorobanForgeDaoGovernanceClient};
+use crate::{
+    BondState, DaoGovernance, DaoGovernanceClient, ProposalState, SorobanForgeDaoGovernanceClient,
+};
 use proptest::prelude::*;
 use soroban_forge_shared_utils::ForgeError;
 use soroban_forge_test_utils::{MockTarget, TestAccounts};
@@ -681,5 +683,92 @@ proptest! {
             model.for_votes(),
             model.against_votes()
         );
+    }
+}
+
+proptest! {
+    /// P6: Across randomized bond amounts and all terminal proposal outcomes
+    /// (Executed -> Refunded, Cancelled -> Refunded, Defeated -> Forfeited),
+    /// total token supply is conserved and bond custody returns to zero.
+    #[test]
+    fn p6_terminal_bond_conservation_and_outcomes(
+        bond in 1_i128..=1_000_000_i128,
+        funds_multiplier in 2_i128..=10_i128,
+    ) {
+        let funds = bond.saturating_mul(funds_multiplier);
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let admin = Address::generate(&env);
+        let treasury = Address::generate(&env);
+        let target = env.register(MockTarget, ());
+        let proposer_exec = Address::generate(&env);
+        let proposer_cancel = Address::generate(&env);
+        let proposer_defeat = Address::generate(&env);
+        let voter = Address::generate(&env);
+
+        let token_contract = env.register_stellar_asset_contract_v2(admin.clone());
+        let token_id = token_contract.address();
+        let token_admin = soroban_sdk::token::StellarAssetClient::new(&env, &token_id);
+        let token_client = soroban_sdk::token::Client::new(&env, &token_id);
+
+        let contract_id = env.register(DaoGovernance, ());
+        let client = DaoGovernanceClient::new(&env, &contract_id);
+
+        let voting_period = DURATION;
+        client.initialize(&token_id);
+        client.configure_bond(&token_id, &bond, &treasury);
+
+        let accounts = [&proposer_exec, &proposer_cancel, &proposer_defeat, &voter];
+        for acc in accounts {
+            token_admin.mint(acc, &funds);
+        }
+        let initial_total = funds * (accounts.len() as i128);
+
+        let payload = soroban_sdk::Bytes::from_slice(&env, b"noop");
+        let empty_deps = soroban_sdk::Vec::new(&env);
+
+        let p_exec = client.propose(&proposer_exec, &target, &payload, &voting_period, &empty_deps, &None);
+        let p_cancel = client.propose(&proposer_cancel, &target, &payload, &voting_period, &empty_deps, &None);
+        let p_defeat = client.propose(&proposer_defeat, &target, &payload, &voting_period, &empty_deps, &None);
+
+        // Cancel before voting -> Refunded.
+        client.cancel_proposal(&p_cancel, &proposer_cancel);
+        prop_assert_eq!(client.get_proposal(&p_cancel).state, ProposalState::Cancelled);
+        prop_assert_eq!(client.get_proposal(&p_cancel).bond_state, BondState::Refunded);
+
+        // Vote for p_exec, against p_defeat.
+        client.vote(&p_exec, &voter, &true);
+        client.vote(&p_defeat, &voter, &false);
+
+        // Advance past voting window and finalize.
+        env.ledger().set_timestamp(START);
+        let now = env.ledger().timestamp();
+        env.ledger().set_timestamp(now + voting_period + 1);
+
+        client.execute(&p_exec); // Active -> Succeeded
+        client.execute(&p_exec); // Succeeded -> Executed (Refunded)
+        client.execute(&p_defeat); // Active -> Defeated (Forfeited)
+
+        prop_assert_eq!(client.get_proposal(&p_exec).state, ProposalState::Executed);
+        prop_assert_eq!(client.get_proposal(&p_exec).bond_state, BondState::Refunded);
+        prop_assert_eq!(client.get_proposal(&p_defeat).state, ProposalState::Defeated);
+        prop_assert_eq!(client.get_proposal(&p_defeat).bond_state, BondState::Forfeited);
+
+        // Per-account bond outcomes.
+        prop_assert_eq!(token_client.balance(&proposer_exec), funds);
+        prop_assert_eq!(token_client.balance(&proposer_cancel), funds);
+        prop_assert_eq!(token_client.balance(&proposer_defeat), funds - bond);
+        prop_assert_eq!(token_client.balance(&treasury), bond);
+        prop_assert_eq!(token_client.balance(&contract_id), 0);
+
+        // Global conservation invariant.
+        let total_after = token_client.balance(&proposer_exec)
+            + token_client.balance(&proposer_cancel)
+            + token_client.balance(&proposer_defeat)
+            + token_client.balance(&voter)
+            + token_client.balance(&treasury)
+            + token_client.balance(&contract_id);
+        prop_assert_eq!(total_after, initial_total);
     }
 }
