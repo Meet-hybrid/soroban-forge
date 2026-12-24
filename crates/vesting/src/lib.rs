@@ -256,8 +256,25 @@ pub const MAX_SCHEDULE_DURATION: u64 = MAX_VESTING_DURATION;
 /// Declared as a `contractclient` trait so SDK consumers (and the TypeScript
 /// SDK generator) get a strongly-typed client without coupling to the
 /// implementation crate.
+mod migrations;
+
 #[contractclient(name = "SorobanForgeVestingClient")]
 pub trait SorobanForgeVesting {
+    /// Set the upgrade administrator during deployment setup.
+    fn initialize_upgrade_admin(
+        env: Env,
+        admin: Address,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+    /// Migrate storage and replace this contract's WASM atomically.
+    fn upgrade(
+        env: Env,
+        admin: Address,
+        wasm_hash: soroban_sdk::BytesN<32>,
+        target_version: u32,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+    /// Return the current storage schema version (zero before setup).
+    fn storage_version(env: Env) -> u32;
+
     /// Create a new vesting schedule for `beneficiary`.
     ///
     /// `cliff` and `duration` are seconds measured from creation
@@ -884,6 +901,29 @@ pub struct Vesting;
 
 #[contractimpl]
 impl Vesting {
+    pub fn initialize_upgrade_admin(env: Env, admin: Address) -> Result<(), ForgeError> {
+        soroban_forge_shared_utils::initialize_upgrade_admin(&env, &admin)
+    }
+
+    pub fn upgrade(
+        env: Env,
+        admin: Address,
+        wasm_hash: soroban_sdk::BytesN<32>,
+        target_version: u32,
+    ) -> Result<(), ForgeError> {
+        soroban_forge_shared_utils::upgrade_contract(
+            &env,
+            &admin,
+            &wasm_hash,
+            target_version,
+            migrations::migrate,
+        )
+    }
+
+    pub fn storage_version(env: Env) -> u32 {
+        soroban_forge_shared_utils::storage_version(&env)
+    }
+
     /// Create a new vesting schedule and return its stable id.
     ///
     /// Requires `total_amount > 0`, `duration > 0`, `cliff <= duration`, and

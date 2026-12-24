@@ -142,8 +142,25 @@ pub struct RoyaltyShare {
 }
 
 /// Public interface for the Soroban Forge marketplace royalties contract.
+mod migrations;
+
 #[contractclient(name = "SorobanForgeMarketplaceRoyaltiesClient")]
 pub trait SorobanForgeMarketplaceRoyalties {
+    /// Set the upgrade administrator during deployment setup.
+    fn initialize_upgrade_admin(
+        env: Env,
+        admin: Address,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+    /// Migrate storage and replace this contract's WASM atomically.
+    fn upgrade(
+        env: Env,
+        admin: Address,
+        wasm_hash: soroban_sdk::BytesN<32>,
+        target_version: u32,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+    /// Return the current storage schema version (zero before setup).
+    fn storage_version(env: Env) -> u32;
+
     /// Register or update the royalty recipient and basis-point rate for
     /// `collection`, replacing any multi-recipient split with one recipient.
     fn set_royalty(
@@ -790,6 +807,29 @@ pub struct MarketplaceRoyalties;
 
 #[contractimpl]
 impl MarketplaceRoyalties {
+    pub fn initialize_upgrade_admin(env: Env, admin: Address) -> Result<(), ForgeError> {
+        soroban_forge_shared_utils::initialize_upgrade_admin(&env, &admin)
+    }
+
+    pub fn upgrade(
+        env: Env,
+        admin: Address,
+        wasm_hash: soroban_sdk::BytesN<32>,
+        target_version: u32,
+    ) -> Result<(), ForgeError> {
+        soroban_forge_shared_utils::upgrade_contract(
+            &env,
+            &admin,
+            &wasm_hash,
+            target_version,
+            migrations::migrate,
+        )
+    }
+
+    pub fn storage_version(env: Env) -> u32 {
+        soroban_forge_shared_utils::storage_version(&env)
+    }
+
     /// Register or update a royalty configuration for `collection`.
     ///
     /// Requires the collection's authorization and `bps <= 10_000`

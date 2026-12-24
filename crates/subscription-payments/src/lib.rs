@@ -270,8 +270,25 @@ pub const TRIAL_MAX_SECONDS: u64 = 90 * 86_400;
 const MAX_QUOTAS: u32 = 16;
 
 /// Public interface for the Soroban Forge subscription payments contract.
+mod migrations;
+
 #[contractclient(name = "SorobanForgeSubscriptionPaymentsClient")]
 pub trait SorobanForgeSubscriptionPayments {
+    /// Set the upgrade administrator during deployment setup.
+    fn initialize_upgrade_admin(
+        env: Env,
+        admin: Address,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+    /// Migrate storage and replace this contract's WASM atomically.
+    fn upgrade(
+        env: Env,
+        admin: Address,
+        wasm_hash: soroban_sdk::BytesN<32>,
+        target_version: u32,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+    /// Return the current storage schema version (zero before setup).
+    fn storage_version(env: Env) -> u32;
+
     /// Configure subscriber-approved grace, capped at MAX_GRACE_SECONDS.
     fn set_grace_period(env: Env, id: u64, seconds: u64) -> Result<(), ForgeError>;
     fn grace_deadline(env: Env, id: u64) -> Result<Option<u64>, ForgeError>;
@@ -872,6 +889,29 @@ pub struct SubscriptionPayments;
 
 #[contractimpl]
 impl SubscriptionPayments {
+    pub fn initialize_upgrade_admin(env: Env, admin: Address) -> Result<(), ForgeError> {
+        soroban_forge_shared_utils::initialize_upgrade_admin(&env, &admin)
+    }
+
+    pub fn upgrade(
+        env: Env,
+        admin: Address,
+        wasm_hash: soroban_sdk::BytesN<32>,
+        target_version: u32,
+    ) -> Result<(), ForgeError> {
+        soroban_forge_shared_utils::upgrade_contract(
+            &env,
+            &admin,
+            &wasm_hash,
+            target_version,
+            migrations::migrate,
+        )
+    }
+
+    pub fn storage_version(env: Env) -> u32 {
+        soroban_forge_shared_utils::storage_version(&env)
+    }
+
     /// Create a new subscription and return its stable id.
     ///
     /// Requires `amount > 0` and `period > 0`. The subscriber is authorized at

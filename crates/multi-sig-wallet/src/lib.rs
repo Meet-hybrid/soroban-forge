@@ -314,8 +314,25 @@ pub const MAX_CONFIRM_BATCH: u32 = 16;
 pub const MIN_RECOVERY_DELAY_SECONDS: u64 = 48 * 60 * 60;
 
 /// Public interface for the Soroban Forge multi-signature wallet contract.
+mod migrations;
+
 #[contractclient(name = "SorobanForgeMultiSigWalletClient")]
 pub trait SorobanForgeMultiSigWallet {
+    /// Set the upgrade administrator during deployment setup.
+    fn initialize_upgrade_admin(
+        env: Env,
+        admin: Address,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+    /// Migrate storage and replace this contract's WASM atomically.
+    fn upgrade(
+        env: Env,
+        admin: Address,
+        wasm_hash: soroban_sdk::BytesN<32>,
+        target_version: u32,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+    /// Return the current storage schema version (zero before setup).
+    fn storage_version(env: Env) -> u32;
+
     /// Configure the wallet with the given set of `owners` and an approval
     /// `threshold`. May only be called once.
     fn initialize(
@@ -1159,6 +1176,29 @@ pub struct MultiSigWallet;
 
 #[contractimpl]
 impl MultiSigWallet {
+    pub fn initialize_upgrade_admin(env: Env, admin: Address) -> Result<(), ForgeError> {
+        soroban_forge_shared_utils::initialize_upgrade_admin(&env, &admin)
+    }
+
+    pub fn upgrade(
+        env: Env,
+        admin: Address,
+        wasm_hash: soroban_sdk::BytesN<32>,
+        target_version: u32,
+    ) -> Result<(), ForgeError> {
+        soroban_forge_shared_utils::upgrade_contract(
+            &env,
+            &admin,
+            &wasm_hash,
+            target_version,
+            migrations::migrate,
+        )
+    }
+
+    pub fn storage_version(env: Env) -> u32 {
+        soroban_forge_shared_utils::storage_version(&env)
+    }
+
     /// Configure the wallet for the first and only time.
     ///
     /// Requires a non-empty owner set with no duplicates and

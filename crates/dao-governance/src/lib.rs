@@ -131,8 +131,25 @@ use soroban_sdk::{
 };
 
 /// Public interface for the Soroban Forge DAO governance contract.
+mod migrations;
+
 #[contractclient(name = "SorobanForgeDaoGovernanceClient")]
 pub trait SorobanForgeDaoGovernance {
+    /// Set the upgrade administrator during deployment setup.
+    fn initialize_upgrade_admin(
+        env: Env,
+        admin: Address,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+    /// Migrate storage and replace this contract's WASM atomically.
+    fn upgrade(
+        env: Env,
+        admin: Address,
+        wasm_hash: soroban_sdk::BytesN<32>,
+        target_version: u32,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+    /// Return the current storage schema version (zero before setup).
+    fn storage_version(env: Env) -> u32;
+
     /// Configure the SEP-41 governance token for weighted voting.
     ///
     /// Permissionless and one-time; the first caller fixes the token.
@@ -972,6 +989,29 @@ pub struct DaoGovernance;
 
 #[contractimpl]
 impl DaoGovernance {
+    pub fn initialize_upgrade_admin(env: Env, admin: Address) -> Result<(), ForgeError> {
+        soroban_forge_shared_utils::initialize_upgrade_admin(&env, &admin)
+    }
+
+    pub fn upgrade(
+        env: Env,
+        admin: Address,
+        wasm_hash: soroban_sdk::BytesN<32>,
+        target_version: u32,
+    ) -> Result<(), ForgeError> {
+        soroban_forge_shared_utils::upgrade_contract(
+            &env,
+            &admin,
+            &wasm_hash,
+            target_version,
+            migrations::migrate,
+        )
+    }
+
+    pub fn storage_version(env: Env) -> u32 {
+        soroban_forge_shared_utils::storage_version(&env)
+    }
+
     /// Configure the governance token exactly once.
     pub fn initialize(env: Env, governance_token: Address) -> Result<(), ForgeError> {
         let storage = env.storage().instance();
