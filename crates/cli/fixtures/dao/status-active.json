@@ -1,0 +1,9 @@
+{
+  "proposal_id": 2,
+  "state": "Active",
+  "for_votes": 2500000,
+  "against_votes": 500000,
+  "is_executable": false,
+  "is_retryable": false,
+  "voting_ends": 1736000000
+}

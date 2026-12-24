@@ -27,10 +27,10 @@ use std::process;
 
 use clap::{Parser, Subcommand};
 use cli::{
-    BuildArgs, CompareArgs, DeployArgs, DeployCheckArgs, DoctorArgs, EventsArgs, InspectArgs,
-    InvokeArgs, KeysArgs, LintArgs, NewArgs, ProfileArgs, RoyaltiesArgs, ScaffoldValidateArgs,
-    SimulateArgs, StorageDiffArgs, TestArgs, TtlAuditArgs, ValidatePlanArgs, VerifyArgs,
-    VestingArgs, WalletArgs,
+    BuildArgs, CompareArgs, DaoArgs, DeployArgs, DeployCheckArgs, DoctorArgs, EventsArgs,
+    InspectArgs, InvokeArgs, KeysArgs, LintArgs, NewArgs, ProfileArgs, RoyaltiesArgs,
+    ScaffoldValidateArgs, SimulateArgs, StorageDiffArgs, TestArgs, TtlAuditArgs, ValidatePlanArgs,
+    VerifyArgs, VestingArgs, WalletArgs,
 };
 use decode_failure::DecodeFailureArgs;
 
@@ -81,6 +81,8 @@ pub enum Commands {
     /// Inspect marketplace royalty configuration and sale payouts.
     Royalties(RoyaltiesArgs),
     /// Inspect multi-sig wallet owners, threshold, balance, and transactions.
+    /// Inspect DAO governance proposal status and readiness.
+    Dao(DaoArgs),
     Wallet(WalletArgs),
     /// Inspect linear and tranche vesting schedules.
     Vesting(VestingArgs),
@@ -111,6 +113,7 @@ fn main() -> anyhow::Result<()> {
         Commands::StorageDiff(args) => commands::storage_diff::run(args)?,
         Commands::Simulate(args) => commands::simulate::run(args)?,
         Commands::Royalties(args) => commands::royalties::run(args)?,
+        Commands::Dao(args) => commands::dao::run(args)?,
         Commands::Wallet(args) => commands::wallet::run(args)?,
         Commands::Vesting(args) => commands::vesting::run(args)?,
         Commands::TtlAudit(args) => match commands::ttl_audit::run(args) {
