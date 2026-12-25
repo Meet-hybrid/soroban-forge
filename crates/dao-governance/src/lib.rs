@@ -943,6 +943,8 @@ enum DataKey {
     ProposerProposal(Address, u64),
     /// Governance address awaiting acceptance by the proposed address.
     PendingGovernance,
+    /// Token balance snapshotted for `(proposal_id, account)` at proposal creation (or first vote).
+    SnapshotBalance(u64, Address),
 }
 
 /// Maximum number of ids returned by `proposals_for_voter` in one call.
@@ -1095,7 +1097,7 @@ impl DaoGovernance {
                 .instance()
                 .get(&DataKey::GovernanceToken)
                 .ok_or(ForgeError::NotInitialized)?;
-            let proposer_power = Self::voting_power_impl(&env, &governance_token, &proposer);
+            let proposer_power = Self::voting_power_impl(&env, &governance_token, &proposer, None);
             if proposer_power < minimum {
                 return Err(ForgeError::InsufficientProposerPower);
             }
@@ -1202,6 +1204,17 @@ impl DaoGovernance {
                 snapshot_timestamp: env.ledger().timestamp(),
             },
         );
+        if let Some(governance_token) = env
+            .storage()
+            .instance()
+            .get::<DataKey, Address>(&DataKey::GovernanceToken)
+        {
+            let proposer_balance =
+                token::TokenClient::new(&env, &governance_token).balance(&proposer);
+            let snap_key = DataKey::SnapshotBalance(proposal_id, proposer.clone());
+            env.storage().persistent().set(&snap_key, &proposer_balance);
+            bump_entry(&env, &snap_key);
+        }
         env.storage().instance().set(&DataKey::BondHeld, &next_held);
         let proposer_proposal_key = DataKey::ProposerProposal(proposer.clone(), proposer_index);
         env.storage()
@@ -1216,6 +1229,58 @@ impl DaoGovernance {
         events::proposed(&env, &proposal);
         events::bond_posted(&env, proposal_id, &bond.token, bond.amount);
         Ok(proposal_id)
+    }
+
+    /// Create a proposal and snapshot the token balances of `snapshot_voters` at creation time.
+    pub fn propose_with_snapshot(
+        env: Env,
+        proposer: Address,
+        target: Address,
+        action: Bytes,
+        delay: u64,
+        duration: u64,
+        requires: soroban_sdk::Vec<u64>,
+        conflicts_with: Option<u64>,
+        snapshot_voters: soroban_sdk::Vec<Address>,
+    ) -> Result<u64, ForgeError> {
+        let proposal_id = Self::propose_with_delay(
+            env.clone(),
+            proposer,
+            target,
+            action,
+            delay,
+            duration,
+            requires,
+            conflicts_with,
+        )?;
+        let governance_token: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::GovernanceToken)
+            .ok_or(ForgeError::NotInitialized)?;
+        let token = token::TokenClient::new(&env, &governance_token);
+        for voter in snapshot_voters.iter() {
+            let snap_key = DataKey::SnapshotBalance(proposal_id, voter.clone());
+            if !env.storage().persistent().has(&snap_key) {
+                let bal = token.balance(&voter);
+                env.storage().persistent().set(&snap_key, &bal);
+                bump_entry(&env, &snap_key);
+            }
+        }
+        Ok(proposal_id)
+    }
+
+    /// Read the snapshotted token balance for `account` on `proposal_id`.
+    pub fn get_snapshot_balance(
+        env: Env,
+        proposal_id: u64,
+        account: Address,
+    ) -> Result<i128, ForgeError> {
+        Self::get_proposal_impl(&env, proposal_id)?;
+        env.storage()
+            .persistent()
+            .get(&DataKey::SnapshotBalance(proposal_id, account))
+            .ok_or(ForgeError::NotFound)
     }
 
     fn validate_dependencies(
@@ -1326,8 +1391,8 @@ impl DaoGovernance {
         }
 
         // Effective weight: voter's own balance plus all weight transitively
-        // delegated to them, snapshotted at vote time.
-        let weight = Self::voting_power_impl(&env, &governance_token, &voter);
+        // delegated to them, using snapshotted balances.
+        let weight = Self::voting_power_impl(&env, &governance_token, &voter, Some(proposal_id));
         if weight == 0 {
             return Err(ForgeError::InvalidInput);
         }
@@ -1400,7 +1465,7 @@ impl DaoGovernance {
         {
             return Err(ForgeError::InvalidInput);
         }
-        let weight = Self::voting_power_impl(&env, &governance_token, &voter);
+        let weight = Self::voting_power_impl(&env, &governance_token, &voter, Some(proposal_id));
         if weight == 0 {
             return Err(ForgeError::InvalidInput);
         }
@@ -2537,14 +2602,35 @@ impl DaoGovernance {
                 Some(t) => t,
                 None => return 0,
             };
-        Self::voting_power_impl(&env, &governance_token, &account)
+        Self::voting_power_impl(&env, &governance_token, &account, None)
     }
 
     /// Internal: compute effective voting power for `account`.
     ///
+    fn get_or_snapshot_balance(
+        env: &Env,
+        proposal_id: u64,
+        governance_token: &Address,
+        account: &Address,
+    ) -> i128 {
+        let snap_key = DataKey::SnapshotBalance(proposal_id, account.clone());
+        if let Some(bal) = env.storage().persistent().get::<DataKey, i128>(&snap_key) {
+            return bal;
+        }
+        let bal = token::TokenClient::new(env, governance_token).balance(account);
+        env.storage().persistent().set(&snap_key, &bal);
+        bump_entry(env, &snap_key);
+        bal
+    }
+
     /// An account that has delegated away its own weight returns 0.
     /// Otherwise: own balance + BFS sum over the Delegators tree.
-    fn voting_power_impl(env: &Env, governance_token: &Address, account: &Address) -> i128 {
+    fn voting_power_impl(
+        env: &Env,
+        governance_token: &Address,
+        account: &Address,
+        proposal_id: Option<u64>,
+    ) -> i128 {
         let token = token::TokenClient::new(env, governance_token);
 
         // If `account` itself has delegated, it contributes zero (its balance
@@ -2569,7 +2655,10 @@ impl DaoGovernance {
         // The effective weight is the sum of their own balances (excluding
         // those that have themselves further delegated — which cannot happen
         // in a tree, but guard anyway).
-        let mut total: i128 = token.balance(account);
+        let mut total: i128 = match proposal_id {
+            Some(id) => Self::get_or_snapshot_balance(env, id, governance_token, account),
+            None => token.balance(account),
+        };
 
         // Queue starts with `account`'s direct delegators.
         let delegators: soroban_sdk::Vec<Address> = env
@@ -2600,7 +2689,11 @@ impl DaoGovernance {
                 // No delegation entry at all — skip (defensive).
                 None => continue,
             }
-            total = total.saturating_add(token.balance(&delegator));
+            let delegator_bal = match proposal_id {
+                Some(id) => Self::get_or_snapshot_balance(env, id, governance_token, &delegator),
+                None => token.balance(&delegator),
+            };
+            total = total.saturating_add(delegator_bal);
             // Recurse into this delegator's own delegators (sub-tree).
             let sub: soroban_sdk::Vec<Address> = env
                 .storage()
@@ -7883,6 +7976,122 @@ mod tests {
             .set_timestamp(env.ledger().timestamp() + DURATION + 1);
         client.execute(&p_below);
         assert_eq!(client.get_proposal(&p_below).state, ProposalState::Defeated);
+    }
+
+    #[test]
+    fn snapshot_voting_uses_balance_at_proposal_creation() {
+        let (env, client, _gov, token_id, accounts) = setup();
+        let tc = token::Client::new(&env, &token_id);
+        let sac = token::StellarAssetClient::new(&env, &token_id);
+        sac.mint(&accounts.user2, &2_000);
+
+        let initial_u1 = tc.balance(&accounts.user1);
+        let initial_u2 = tc.balance(&accounts.user2);
+
+        let mut voters = soroban_sdk::Vec::new(&env);
+        voters.push_back(accounts.user1.clone());
+        voters.push_back(accounts.user2.clone());
+
+        let proposal_id = client.propose_with_snapshot(
+            &accounts.user1,
+            &accounts.target,
+            &Bytes::from_slice(&env, b"snap"),
+            &0,
+            &DURATION,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+            &voters,
+        );
+
+        assert_eq!(
+            client.get_snapshot_balance(&proposal_id, &accounts.user1),
+            initial_u1
+        );
+        assert_eq!(
+            client.get_snapshot_balance(&proposal_id, &accounts.user2),
+            initial_u2
+        );
+
+        // Move tokens after proposal creation; snapshot weights must not change.
+        tc.transfer(&accounts.user1, &accounts.user2, &1_500);
+
+        client.vote(&proposal_id, &accounts.user1, &true);
+        client.vote(&proposal_id, &accounts.user2, &false);
+
+        let receipt_u1 = client.get_vote_receipt(&proposal_id, &accounts.user1);
+        let receipt_u2 = client.get_vote_receipt(&proposal_id, &accounts.user2);
+        assert_eq!(receipt_u1.weight, initial_u1);
+        assert_eq!(receipt_u2.weight, initial_u2);
+    }
+
+    #[test]
+    fn snapshot_voting_proposer_balance_recorded_on_propose() {
+        let (env, client, _gov, token_id, accounts) = setup();
+        let tc = token::Client::new(&env, &token_id);
+        let initial_u1 = tc.balance(&accounts.user1);
+
+        let proposal_id = client.propose(
+            &accounts.user1,
+            &accounts.target,
+            &Bytes::from_slice(&env, b"proposer-snap"),
+            &DURATION,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+        );
+        // Bond was pulled during propose, so snapshot reflects post-bond balance at creation.
+        let expected_snap = initial_u1 - BOND;
+        assert_eq!(
+            client.get_snapshot_balance(&proposal_id, &accounts.user1),
+            expected_snap
+        );
+
+        // Moving tokens after proposal creation does not change proposer's vote weight.
+        tc.transfer(&accounts.user1, &accounts.user2, &1_000);
+        client.vote(&proposal_id, &accounts.user1, &true);
+        let receipt = client.get_vote_receipt(&proposal_id, &accounts.user1);
+        assert_eq!(receipt.weight, expected_snap);
+    }
+
+    #[test]
+    fn snapshot_voting_zero_snapshot_balance_rejected() {
+        let (env, client, _gov, token_id, accounts) = setup();
+        let tc = token::Client::new(&env, &token_id);
+
+        let mut voters = soroban_sdk::Vec::new(&env);
+        voters.push_back(accounts.user2.clone());
+
+        let proposal_id = client.propose_with_snapshot(
+            &accounts.user1,
+            &accounts.target,
+            &Bytes::from_slice(&env, b"zero-snap"),
+            &0,
+            &DURATION,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+            &voters,
+        );
+        assert_eq!(
+            client.get_snapshot_balance(&proposal_id, &accounts.user2),
+            0
+        );
+
+        // Transferring tokens to user2 after proposal creation does not grant voting power.
+        tc.transfer(&accounts.user1, &accounts.user2, &1_000);
+        let err = client
+            .try_vote(&proposal_id, &accounts.user2, &true)
+            .unwrap_err()
+            .unwrap();
+        assert_eq!(err, ForgeError::InvalidInput);
+    }
+
+    #[test]
+    fn get_snapshot_balance_unknown_proposal_returns_not_found() {
+        let (_env, client, _gov, _token_id, accounts) = setup();
+        let err = client
+            .try_get_snapshot_balance(&999, &accounts.user1)
+            .unwrap_err()
+            .unwrap();
+        assert_eq!(err, ForgeError::NotFound);
     }
 }
 
