@@ -59,9 +59,10 @@ machine.
 | Revocation                    | ✅ Implemented     | Funder-only; freezes vesting at the revoke timestamp; reassignment is rejected after revocation, and prior frozen balances remain claimable if revocation follows reassignment |
 | Events                        | ✅ Implemented     | `BeneficiaryReassignedFrom` and `BeneficiaryReassignedTo` identify both parties and include vested-unclaimed amount and reassignment count |
 | Reassignment count            | ✅ Implemented     | Exposed in `VestingSchedule.reassignment_count` through `get_schedule` |
-| Storage                       | ✅ Instance-only   | Schedule-scoped former-beneficiary balances; linear schema additions are storage-breaking; no migration to persistent storage |
+| Storage                       | ✅ Persistent + TTL | Schedule, tranche, former-beneficiary, refund and pending entries are per-id persistent records with lazy legacy-instance fallback; `Count`/`LegacyIndexEnd` remain instance-only; permissionless `touch_ttl` keeper extends TTL without state change |
 | Tests                         | ✅ Implemented     | Exact same-ledger split, token settlement, schedule isolation, timeline invariants, auth rejection, event count, and revoke interaction |
 | `VestingSchedule.token` field | ✅ Wired           | Read by `claim` for the SEP-41 payout                                                                                                                                                                                                |
+| Cliffed tranches              | ? Implemented     | `create_tranche_vesting_schedule` stores per-tranche `VestingTranche { amount, cliff, duration }`; each tranche vests independently, `claim_tranche`/`claimable_tranche` address one index (`TrancheIndexOutOfRange`), aggregate `claim`/`claimable` reconcile per-tranche counters, and `TrancheVestingCreated`/`TrancheClaimed` events are emitted |
 
 ## Multi-Sig Wallet (`crates/multi-sig-wallet`)
 
@@ -78,6 +79,7 @@ machine.
 | `set_withdrawal_limit` / `remove_withdrawal_limit` | ✅ Implemented | `TxKind::LimitChange` txs on the same threshold+confirmation machinery; no effect below threshold                                                                                                                       |
 | `get_withdrawal_limit` / `get_withdrawal_window` / `get_window_usage` / `check_withdrawal` | ✅ Implemented | Read-only; missing limit/window reads as `None`/empty; simulation reports initialization, amount, limit, and custody-balance outcomes; no storage mutation |
 | `add_owner` / `remove_owner` / `set_threshold`     | ✅ Implemented | Owner-set and threshold governance via typed-tx machinery: `TxKind::AddOwner` / `RemoveOwner` / `SetThreshold`; must cross threshold before `execute` applies them                                                      |
+| `set_guardians` / `propose_recovery` / `approve_recovery` / `cancel_recovery` / `execute_recovery` | ✅ Implemented | Guardian-based time-locked owner recovery: guardians propose/approve replacing a lost owner after a delay current owners can veto; approvals re-checked against the guardian set in force at execution; see `multi-sig-wallet-recovery.md` |
 | `get_owners` / `is_owner` / `get_confirmations` / `get_rejections` / `get_tx_count` / `get_transactions` / `get_transactions_by_status` | ✅ Implemented | Read-only views; `get_transactions_by_status` includes `TxStatus::Expired`                                                                                                             |
 | Storage                                            | ✅ Persistent + TTL | `DataKey::Tx` records in persistent storage (migrated from instance) with 30-day TTL maintenance; owners, threshold, and limits remain instance storage                                                                |
 | Tests                                              | ✅ 155         | Full lifecycle, threshold/quorum, withdrawal + limit-change paths, per-tx expiry with lazily evaluated Expired state and boundary-pinned confirmations, keeper TTL tests, negative-auth suite (`authz.rs`), proptest suite (`props.rs`) |
@@ -131,6 +133,7 @@ machine.
 | `get_royalty` | ✅ Implemented | Read-only |
 | `get_settlement_summary` | ✅ Implemented | Read-only; cumulative sales, volume, and royalties per collection |
 | `quote_sale` | ✅ Implemented | Read-only per-sale quote (issue #126): the exact split a settlement would apply (`gross`, effective `royalty_bps`, `royalty_amount`, `seller_net`) via the same `effective_bps` + `split` resolution the settlement entrypoints run; settle-parity including floor rounding, `royalty_amount + seller_net == gross`; disabled collections quote at 0 bps like `settle_sale` settles in full; `NotFound` when unregistered, `InvalidInput` for `amount <= 0`; no auth, no storage mutation, no events |
+| `quote_sales` | ✅ Implemented | Read-only batch quote for up to 20 sales, taking the same `sales` argument as `settle_sales`: one `SaleQuote` per sale plus `gross_total`, `royalty_total` and `seller_total`; reuses the `settle_sales` validation and split code, so it fails with the same errors and matches what settlement pays; moves no tokens and writes no storage. Included in the generated TypeScript clients and ABI fixtures |
 | `touch_ttl` | ✅ Implemented | Permissionless keeper: extends the persistent TTL of a collection's royalty + summary records; `NotFound` when unregistered |
 | Storage | ✅ Persistent + TTL | `Royalty` and `SettlementSummary` records in persistent storage with 30-day TTL maintenance |
 | Multi-recipient splits | ✅ Implemented | Multi-recipient royalty splits via `set_royalty_splits` and `get_royalty_splits`; batch settlement via `settle_sales` with per-sale recipient ordering; split settlement verified against tests |
@@ -144,7 +147,7 @@ machine.
 | Checked arithmetic | ✅ Workspace-wide | Overflow-safe; vesting guards documented |
 | `require_auth` on every state change | ✅ Workspace-wide | Escrow, vesting, DAO governance, and marketplace royalties have dedicated negative-auth suites; the remaining contracts are covered at call-graph level (see [Known Limitations](KNOWN-LIMITATIONS.md)) |
 | Events | ✅ Implemented | Escrow, multi-sig, DAO, marketplace, subscription, and vesting lifecycle events are covered |
-| Persistent storage + TTL | ✅ Most records | Escrow, royalties, multi-sig, DAO, and subscriptions use persistent records with keeper entrypoints; vesting schedules remain instance-backed |
+| Persistent storage + TTL | ✅ Most records | Escrow, royalties, multi-sig, DAO, subscriptions and vesting schedules use persistent records with keeper entrypoints |
 | SEP-41 token settlement | ✅ All six contracts | Transfers use transfer-before-state ordering; prepaid subscriptions custody deposits and issue exact debits/refunds |
 | Testnet deployment | ✅ Escrow deployed | Contract ID, WASM hash, and receipt rounds are in the README proof table; the other five contracts are not deployed |
 | Mainnet deployment | ⚠️ Not deployed | Mainnet smoke SAC is live; escrow deployment remains deferred pending funding; no production contract is claimed |

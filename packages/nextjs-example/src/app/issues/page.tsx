@@ -191,7 +191,7 @@ export default function IssuesPage() {
       <section className={`issue-board ${filter === "people" ? "people" : filter === "closed" ? "single" : filter === "all" ? "four" : ""}`}>
         {issues.length === 0 ? <div className="issue-loading">Loading issues from GitHub…</div> : lanes.map((lane) => <section className="issue-lane" key={lane.name}><div className="issue-lane-head"><div><strong>{lane.name}</strong><small>{lane.subtitle}</small></div><b>{lane.items.length}</b></div><div className="issue-cards">{lane.items.length ? lane.items.map((issue) => <IssueCard key={issue.number} issue={issue} />) : <div className="issue-empty">No issues in this view</div>}</div></section>)}
       </section>
-      <p className="issue-footnote">This board reads public GitHub issues, assignees, and labels. The Stellar Wave label does not confirm Drips approval or issue availability. Data is cached for up to five minutes. <a href="https://github.com/Meet-hybrid/soroban-forge/issues" target="_blank" rel="noreferrer">Open all issues on GitHub</a></p>
+      <p className="issue-footnote">This board reads public GitHub issues, assignees, and labels. The Stellar Wave label does not confirm Drips approval or issue availability. Data is cached, so a change on GitHub can take up to half an hour to show here. <a href="https://github.com/Meet-hybrid/soroban-forge/issues" target="_blank" rel="noreferrer">Open all issues on GitHub</a></p>
     </main>
   );
 }

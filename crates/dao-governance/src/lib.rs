@@ -127,7 +127,7 @@ extern crate std;
 use soroban_forge_shared_utils::{bump_entry as shared_bump_entry, ForgeError};
 use soroban_sdk::{
     contract, contractclient, contractevent, contractimpl, contracttype, token, Address, Bytes,
-    Env, IntoVal, Map, Symbol, Val,
+    BytesN, Env, IntoVal, Map, Symbol, Val,
 };
 
 /// Public interface for the Soroban Forge DAO governance contract.
@@ -325,6 +325,31 @@ pub trait SorobanForgeDaoGovernance {
         limit: u32,
     ) -> Result<soroban_sdk::Vec<Proposal>, soroban_forge_shared_utils::ForgeError>;
 
+    /// Read the ids of proposals whose current status matches `state` (read-only view).
+    ///
+    /// Examines at most `limit` consecutive proposal ids after `offset` and
+    /// returns those whose [`ProposalStatus::state`], as reported by
+    /// `get_proposal_status`, equals `state`.
+    fn get_proposal_ids_by_status(
+        env: Env,
+        state: ProposalState,
+        offset: u32,
+        limit: u32,
+    ) -> Result<soroban_sdk::Vec<u64>, soroban_forge_shared_utils::ForgeError>;
+    /// Read a bounded page of proposal ids in first-vote order (oldest first).
+    fn proposals_for_voter(env: Env, voter: Address, cursor: u32, limit: u32)
+        -> VoterProposalsPage;
+
+    /// Read a page of proposal IDs created by `proposer`.
+    ///
+    /// `cursor` is a zero-based offset into the proposer's proposal history.
+    fn get_proposals_by_proposer(
+        env: Env,
+        proposer: Address,
+        cursor: u64,
+        limit: u32,
+    ) -> Result<ProposalIdsPage, soroban_forge_shared_utils::ForgeError>;
+
     /// Check whether a voter has already cast a vote on a proposal (read-only view).
     fn has_voted(
         env: Env,
@@ -364,6 +389,22 @@ pub trait SorobanForgeDaoGovernance {
         env: Env,
         proposal_id: u64,
     ) -> Result<ProposalSnapshot, soroban_forge_shared_utils::ForgeError>;
+
+    /// Set or clear the optional guardian address. Requires governance authorization.
+    fn set_guardian(
+        env: Env,
+        guardian: Option<Address>,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// Return the currently configured guardian address, if any.
+    fn get_guardian(env: Env) -> Option<Address>;
+
+    /// Veto a succeeded, unexecuted proposal. Requires guardian authorization and
+    /// forfeits any posted bond to the configured treasury.
+    fn veto_proposal(
+        env: Env,
+        proposal_id: u64,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
 
     /// Read the vote-power snapshot for `voter` on `proposal_id`, including
     /// the snapshot ledger sequence, timestamp, and recorded voter weight.
@@ -446,11 +487,26 @@ pub trait SorobanForgeDaoGovernance {
         proposal_id: u64,
     ) -> Result<GovernancePolicy, soroban_forge_shared_utils::ForgeError>;
 
-    /// Configure a custom governance address authorized to update policies.
+    /// Propose a governance address change. The new address must accept it
+    /// before it can update governance policies.
     fn set_governance_address(
         env: Env,
         governance: Address,
     ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// Accept a proposed governance address change.
+    fn accept_governance_address(
+        env: Env,
+        governance: Address,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// Cancel a pending governance address change using current governance authorization.
+    fn cancel_governance_address_change(
+        env: Env,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// Read the currently proposed governance address, if any.
+    fn get_pending_governance_address(env: Env) -> Option<Address>;
 
     /// Create a proposal with a delayed voting start.
     fn propose_with_delay(
@@ -469,6 +525,97 @@ pub trait SorobanForgeDaoGovernance {
         env: Env,
         proposal_id: u64,
     ) -> Result<u64, soroban_forge_shared_utils::ForgeError>;
+
+    /// Configure or clear an optional supermajority approval threshold in basis points (5000..=10000).
+    ///
+    /// Requires governance authorization. `None` restores simple majority approval.
+    fn set_supermajority_threshold(
+        env: Env,
+        threshold_bps: Option<u32>,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// Read the currently configured supermajority threshold in basis points, if set.
+    fn get_supermajority_threshold(
+        env: Env,
+    ) -> Result<Option<u32>, soroban_forge_shared_utils::ForgeError>;
+
+    /// Cast an abstain vote that contributes to participation without affecting
+    /// the for/against outcome.
+    fn vote_abstain(
+        env: Env,
+        proposal_id: u64,
+        voter: Address,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    fn abstain_vote(
+        env: Env,
+        proposal_id: u64,
+        voter: Address,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// Change an abstain vote to a for or against vote.
+    fn revise_vote_abstain(
+        env: Env,
+        proposal_id: u64,
+        voter: Address,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    fn revise_vote_to_abstain(
+        env: Env,
+        proposal_id: u64,
+        voter: Address,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// Read the total abstain weight for a proposal.
+    fn get_abstain_votes(
+        env: Env,
+        proposal_id: u64,
+    ) -> Result<i128, soroban_forge_shared_utils::ForgeError>;
+
+    /// Set the minimum effective voting power required to create proposals.
+    fn set_min_proposer_voting_power(
+        env: Env,
+        minimum: i128,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// Read the minimum effective voting power required to create proposals.
+    fn get_min_proposer_voting_power(env: Env) -> i128;
+
+    /// Store or replace a 32-byte rationale hash for a cast vote.
+    fn set_vote_reason(
+        env: Env,
+        proposal_id: u64,
+        voter: Address,
+        reason_hash: BytesN<32>,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// Read the optional rationale hash for a cast vote.
+    fn get_vote_reason(env: Env, proposal_id: u64, voter: Address) -> Option<BytesN<32>>;
+
+    /// Set the execution grace period in seconds. Zero means unlimited.
+    fn set_execution_grace_period(
+        env: Env,
+        grace_seconds: u64,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// Read the active execution grace period in seconds.
+    fn get_execution_grace_period(env: Env) -> u64;
+
+    /// Settle a succeeded proposal whose execution grace period has passed.
+    ///
+    /// Permissionless: marks it `Expired` and forfeits its bond to the
+    /// treasury. `execute` only rejects an expired proposal, because an error
+    /// cannot commit state.
+    ///
+    /// # Errors
+    ///
+    /// * [`ForgeError::NotFound`] — no proposal with this id.
+    /// * [`ForgeError::InvalidInput`] — the proposal is not `Succeeded`, or
+    ///   its grace period is unlimited or has not passed.
+    fn expire_proposal(
+        env: Env,
+        proposal_id: u64,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
 }
 
 /// Authenticated governance policy controlling proposal lifecycle rules.
@@ -569,6 +716,10 @@ pub enum ProposalState {
     Queued,
     /// Withdrawn by the proposer before execution; terminal and immutable.
     Cancelled,
+    /// Vetoed by the guardian after succeeding and before execution; terminal.
+    Vetoed,
+    /// A succeeded proposal was not executed within its grace period.
+    Expired,
 }
 
 /// Lifecycle state of the bond posted for a proposal.
@@ -638,6 +789,16 @@ pub struct Proposal {
     pub conflicts_with: Option<u64>,
 }
 
+/// A bounded page of proposal IDs created by one proposer.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProposalIdsPage {
+    /// Proposal IDs in creation order.
+    pub proposal_ids: soroban_sdk::Vec<u64>,
+    /// Offset to pass as the next cursor, or `None` when the page is final.
+    pub next_cursor: Option<u64>,
+}
+
 /// Dependency edges exposed to indexers independently of the full proposal.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -674,6 +835,20 @@ pub struct ProposalStatus {
     pub voting_ends: u64,
 }
 
+/// Append `proposal_id` to the voter's history. Called once per proposal, on
+/// the first vote of any kind; revisions keep the original position.
+fn index_voter_proposal(env: &Env, voter: &Address, proposal_id: u64) {
+    let key = DataKey::VoterProposals(voter.clone());
+    let mut history: soroban_sdk::Vec<u64> = env
+        .storage()
+        .persistent()
+        .get(&key)
+        .unwrap_or_else(|| soroban_sdk::Vec::new(env));
+    history.push_back(proposal_id);
+    env.storage().persistent().set(&key, &history);
+    bump_entry(env, &key);
+}
+
 /// Bump a persistent entry's TTL to the workspace policy's 30-day horizon
 /// when it falls inside its one-day threshold — see
 /// `soroban_forge_shared_utils::ttl`.
@@ -682,6 +857,17 @@ pub struct ProposalStatus {
 /// canonical helper (issue #127); the policy lives there.
 fn bump_entry(env: &Env, key: &DataKey) {
     shared_bump_entry(env, key);
+}
+
+/// Extend the contract instance's TTL to the same 30-day horizon as the
+/// proposal entries. Vote receipts, vote snapshots, proposal snapshots and the
+/// id counter live in instance storage, so without this they could expire
+/// during a long voting period even though the proposal itself is bumped.
+fn bump_instance(env: &Env) {
+    env.storage().instance().extend_ttl(
+        soroban_forge_shared_utils::BUMP_THRESHOLD,
+        soroban_forge_shared_utils::BUMP_AMOUNT,
+    );
 }
 
 /// Instance and persistent storage keys.
@@ -727,14 +913,58 @@ enum DataKey {
     VotingDelay(u64),
     /// Number of times `voter` revised their vote on proposal `u64` via `revise_vote`.
     VoteRevisions(u64, Address),
+    /// Total weight of abstain votes for proposal `u64`.
+    AbstainVotes(u64),
+    /// Optional 32-byte rationale hash for a cast vote.
+    VoteReason(u64, Address),
+    /// Minimum effective voting power required to create a proposal.
+    MinProposerVotingPower,
+    /// Execution grace period in seconds. Zero means unlimited.
+    ExecutionGracePeriod,
+    /// Ledger timestamp at which proposal `u64` became Succeeded.
+    SucceededAt(u64),
+    /// Execution grace period snapshotted for proposal `u64`.
+    ProposalExecutionGrace(u64),
     /// Ledger sequence and timestamp recorded when `proposal_id` was created.
     ProposalSnapshot(u64),
     /// Ledger sequence and timestamp recorded when `voter` cast a vote on `proposal_id`.
     VoteSnapshot(u64, Address),
+    /// Optional guardian address authorized to veto succeeded, unexecuted proposals.
+    Guardian,
+    /// Append-only per-voter history (persistent storage).
+    VoterProposals(Address),
+    /// Optional supermajority approval threshold in basis points (5000..=10000).
+    SupermajorityBps,
+    /// Snapshotted supermajority approval threshold in basis points for proposal `u64`.
+    ProposalSupermajorityBps(u64),
+    /// Number of proposals created by an address.
+    ProposerProposalCount(Address),
+    /// Proposal ID at a zero-based position in one address's proposal index.
+    ProposerProposal(Address, u64),
+    /// Governance address awaiting acceptance by the proposed address.
+    PendingGovernance,
+}
+
+/// Maximum number of ids returned by `proposals_for_voter` in one call.
+pub const MAX_VOTER_PAGE_SIZE: u32 = 100;
+
+/// A page of proposals on which a voter has cast a vote.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VoterProposalsPage {
+    /// Proposal ids in first-vote order (oldest first).
+    pub ids: soroban_sdk::Vec<u64>,
+    /// Total indexed proposals for this voter.
+    pub total: u32,
+    /// Offset for the next page, or `None` at the end of the history.
+    pub next_cursor: Option<u32>,
 }
 
 /// Maximum number of concurrent active proposals a single proposer may have by default.
 pub const DEFAULT_MAX_ACTIVE_PROPOSALS: u32 = 5;
+
+/// Maximum proposal IDs returned by one proposer-index query.
+pub const MAX_PROPOSALS_BY_PROPOSER_PAGE_SIZE: u32 = 50;
 
 /// The deployable DAO governance contract.
 #[contract]
@@ -854,6 +1084,22 @@ impl DaoGovernance {
             return Err(ForgeError::InvalidInput);
         }
         proposer.require_auth();
+        let minimum: i128 = env
+            .storage()
+            .instance()
+            .get(&DataKey::MinProposerVotingPower)
+            .unwrap_or(0);
+        if minimum > 0 {
+            let governance_token: Address = env
+                .storage()
+                .instance()
+                .get(&DataKey::GovernanceToken)
+                .ok_or(ForgeError::NotInitialized)?;
+            let proposer_power = Self::voting_power_impl(&env, &governance_token, &proposer);
+            if proposer_power < minimum {
+                return Err(ForgeError::InsufficientProposerPower);
+            }
+        }
         let active_count = Self::active_proposal_count(&env, &proposer);
         if active_count >= DEFAULT_MAX_ACTIVE_PROPOSALS {
             return Err(ForgeError::ProposerCooldown);
@@ -878,6 +1124,15 @@ impl DaoGovernance {
         let held = Self::bond_held(&env);
         let next_held = held
             .checked_add(bond.amount)
+            .ok_or(ForgeError::ArithmeticOverflow)?;
+        let proposer_count_key = DataKey::ProposerProposalCount(proposer.clone());
+        let proposer_index: u64 = env
+            .storage()
+            .persistent()
+            .get(&proposer_count_key)
+            .unwrap_or(0);
+        let next_proposer_index = proposer_index
+            .checked_add(1)
             .ok_or(ForgeError::ArithmeticOverflow)?;
 
         // Pull the bond before writing any state. If the proposer lacks
@@ -920,6 +1175,24 @@ impl DaoGovernance {
         let delay_key = DataKey::VotingDelay(proposal_id);
         env.storage().persistent().set(&delay_key, &delay);
         bump_entry(&env, &delay_key);
+        bump_instance(&env);
+        if let Some(supermajority_bps) = env
+            .storage()
+            .instance()
+            .get::<DataKey, u32>(&DataKey::SupermajorityBps)
+        {
+            let sm_key = DataKey::ProposalSupermajorityBps(proposal_id);
+            env.storage().persistent().set(&sm_key, &supermajority_bps);
+            bump_entry(&env, &sm_key);
+        }
+        let grace: u64 = env
+            .storage()
+            .instance()
+            .get(&DataKey::ExecutionGracePeriod)
+            .unwrap_or(0);
+        let proposal_grace_key = DataKey::ProposalExecutionGrace(proposal_id);
+        env.storage().persistent().set(&proposal_grace_key, &grace);
+        bump_entry(&env, &proposal_grace_key);
 
         env.storage().instance().set(
             &DataKey::ProposalSnapshot(proposal_id),
@@ -930,6 +1203,15 @@ impl DaoGovernance {
             },
         );
         env.storage().instance().set(&DataKey::BondHeld, &next_held);
+        let proposer_proposal_key = DataKey::ProposerProposal(proposer.clone(), proposer_index);
+        env.storage()
+            .persistent()
+            .set(&proposer_proposal_key, &proposal_id);
+        bump_entry(&env, &proposer_proposal_key);
+        env.storage()
+            .persistent()
+            .set(&proposer_count_key, &next_proposer_index);
+        bump_entry(&env, &proposer_count_key);
         Self::inc_active_proposals(&env, &proposer)?;
         events::proposed(&env, &proposal);
         events::bond_posted(&env, proposal_id, &bond.token, bond.amount);
@@ -951,7 +1233,11 @@ impl DaoGovernance {
             let dependency = Self::get_proposal_impl(env, id)?;
             if matches!(
                 dependency.state,
-                ProposalState::Executed | ProposalState::Defeated | ProposalState::Cancelled
+                ProposalState::Executed
+                    | ProposalState::Defeated
+                    | ProposalState::Cancelled
+                    | ProposalState::Expired
+                    | ProposalState::Vetoed
             ) {
                 return Err(ForgeError::InvalidInput);
             }
@@ -978,9 +1264,10 @@ impl DaoGovernance {
         for id in proposal.requires.iter() {
             match Self::get_proposal_impl(env, id)?.state {
                 ProposalState::Executed => {}
-                ProposalState::Cancelled | ProposalState::Defeated => {
-                    return Err(ForgeError::ContractInvocationFailed)
-                }
+                ProposalState::Cancelled
+                | ProposalState::Defeated
+                | ProposalState::Expired
+                | ProposalState::Vetoed => return Err(ForgeError::ContractInvocationFailed),
                 _ => return Err(ForgeError::DeadlineReached),
             }
         }
@@ -1057,6 +1344,7 @@ impl DaoGovernance {
                 .ok_or(ForgeError::ArithmeticOverflow)?;
         }
         let key = DataKey::Proposal(proposal_id);
+        index_voter_proposal(&env, &voter, proposal_id);
         env.storage().instance().set(&vote_key, &true);
         env.storage().instance().set(
             &DataKey::VoteReceipt(proposal_id, voter.clone()),
@@ -1072,8 +1360,86 @@ impl DaoGovernance {
         );
         env.storage().persistent().set(&key, &proposal);
         bump_entry(&env, &key);
+        bump_instance(&env);
         events::vote_cast(&env, proposal_id, &voter, support, weight);
         Ok(())
+    }
+
+    /// Cast an abstain vote. Abstains count toward participation and retain
+    /// the recorded voting weight, but do not change either outcome tally.
+    pub fn vote_abstain(env: Env, proposal_id: u64, voter: Address) -> Result<(), ForgeError> {
+        let governance_token: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::GovernanceToken)
+            .ok_or(ForgeError::NotInitialized)?;
+        let proposal = Self::get_proposal_impl(&env, proposal_id)?;
+        if proposal.state != ProposalState::Active {
+            return Err(ForgeError::InvalidInput);
+        }
+        let voting_start = env
+            .storage()
+            .persistent()
+            .get(&DataKey::VotingStart(proposal_id))
+            .unwrap_or(0);
+        if env.ledger().timestamp() < voting_start {
+            return Err(ForgeError::InvalidInput);
+        }
+        if env.ledger().timestamp() >= proposal.voting_ends {
+            return Err(ForgeError::DeadlineReached);
+        }
+        voter.require_auth();
+        let vote_key = DataKey::Vote(proposal_id, voter.clone());
+        if env.storage().instance().has(&vote_key) {
+            return Err(ForgeError::InvalidInput);
+        }
+        if env
+            .storage()
+            .persistent()
+            .has(&DataKey::Delegate(voter.clone()))
+        {
+            return Err(ForgeError::InvalidInput);
+        }
+        let weight = Self::voting_power_impl(&env, &governance_token, &voter);
+        if weight == 0 {
+            return Err(ForgeError::InvalidInput);
+        }
+        let abstain_key = DataKey::AbstainVotes(proposal_id);
+        let abstain_votes: i128 = env.storage().instance().get(&abstain_key).unwrap_or(0);
+        let abstain_votes = abstain_votes
+            .checked_add(weight)
+            .ok_or(ForgeError::ArithmeticOverflow)?;
+        env.storage().instance().set(&vote_key, &true);
+        env.storage().instance().set(
+            &DataKey::VoteReceipt(proposal_id, voter.clone()),
+            &VoteReceipt {
+                has_voted: true,
+                support: None,
+                weight,
+            },
+        );
+        env.storage().instance().set(
+            &DataKey::VoteSnapshot(proposal_id, voter.clone()),
+            &(env.ledger().sequence(), env.ledger().timestamp()),
+        );
+        env.storage().instance().set(&abstain_key, &abstain_votes);
+        index_voter_proposal(&env, &voter, proposal_id);
+        events::vote_abstained(&env, proposal_id, &voter, weight);
+        Ok(())
+    }
+
+    /// Read the abstain weight for a proposal.
+    pub fn get_abstain_votes(env: Env, proposal_id: u64) -> Result<i128, ForgeError> {
+        let _proposal = Self::get_proposal_impl(&env, proposal_id)?;
+        Ok(env
+            .storage()
+            .instance()
+            .get(&DataKey::AbstainVotes(proposal_id))
+            .unwrap_or(0))
+    }
+
+    pub fn abstain_vote(env: Env, proposal_id: u64, voter: Address) -> Result<(), ForgeError> {
+        Self::vote_abstain(env, proposal_id, voter)
     }
 
     /// Revise an already-cast vote to the opposite direction before the
@@ -1136,7 +1502,28 @@ impl DaoGovernance {
         // Compute the updated tallies before any write so that an overflow
         // leaves all state unchanged.
         let weight = receipt.weight;
-        let (new_for_votes, new_against_votes) = if support {
+        let mut new_abstain: Option<i128> = None;
+        let (new_for_votes, new_against_votes) = if receipt.support.is_none() {
+            let abstain_key = DataKey::AbstainVotes(proposal_id);
+            let abstain_votes: i128 = env.storage().instance().get(&abstain_key).unwrap_or(0);
+            let updated_abstain = abstain_votes
+                .checked_sub(weight)
+                .ok_or(ForgeError::ArithmeticOverflow)?;
+            new_abstain = Some(updated_abstain);
+            if support {
+                let new_for = proposal
+                    .for_votes
+                    .checked_add(weight)
+                    .ok_or(ForgeError::ArithmeticOverflow)?;
+                (new_for, proposal.against_votes)
+            } else {
+                let new_against = proposal
+                    .against_votes
+                    .checked_add(weight)
+                    .ok_or(ForgeError::ArithmeticOverflow)?;
+                (proposal.for_votes, new_against)
+            }
+        } else if support {
             // Switching from against → for: subtract from against, add to for.
             let new_against = proposal
                 .against_votes
@@ -1172,6 +1559,11 @@ impl DaoGovernance {
         receipt.support = Some(support);
 
         let proposal_key = DataKey::Proposal(proposal_id);
+        if let Some(updated_abstain) = new_abstain {
+            env.storage()
+                .instance()
+                .set(&DataKey::AbstainVotes(proposal_id), &updated_abstain);
+        }
         env.storage().instance().set(&receipt_key, &receipt);
         env.storage()
             .instance()
@@ -1179,8 +1571,85 @@ impl DaoGovernance {
         env.storage().persistent().set(&proposal_key, &proposal);
         bump_entry(&env, &proposal_key);
 
+        bump_instance(&env);
         events::vote_revised(&env, proposal_id, &voter, support, weight);
         Ok(())
+    }
+
+    /// Revise a for/against vote to abstain. The recorded weight moves from
+    /// the for/against tally into abstain, which remains participation-only.
+    pub fn revise_vote_abstain(
+        env: Env,
+        proposal_id: u64,
+        voter: Address,
+    ) -> Result<(), ForgeError> {
+        voter.require_auth();
+        let mut proposal = Self::get_proposal_impl(&env, proposal_id)?;
+        if proposal.state != ProposalState::Active {
+            return Err(ForgeError::InvalidState);
+        }
+        if env.ledger().timestamp() >= proposal.voting_ends {
+            return Err(ForgeError::DeadlineReached);
+        }
+        let receipt_key = DataKey::VoteReceipt(proposal_id, voter.clone());
+        let mut receipt: VoteReceipt = env
+            .storage()
+            .instance()
+            .get(&receipt_key)
+            .ok_or(ForgeError::InvalidInput)?;
+        if !receipt.has_voted || receipt.support.is_none() {
+            return Err(ForgeError::InvalidInput);
+        }
+        let weight = receipt.weight;
+        let (new_for, new_against) = if receipt.support == Some(true) {
+            (
+                proposal
+                    .for_votes
+                    .checked_sub(weight)
+                    .ok_or(ForgeError::ArithmeticOverflow)?,
+                proposal.against_votes,
+            )
+        } else {
+            (
+                proposal.for_votes,
+                proposal
+                    .against_votes
+                    .checked_sub(weight)
+                    .ok_or(ForgeError::ArithmeticOverflow)?,
+            )
+        };
+        let abstain_key = DataKey::AbstainVotes(proposal_id);
+        let abstain_votes: i128 = env.storage().instance().get(&abstain_key).unwrap_or(0);
+        let new_abstain = abstain_votes
+            .checked_add(weight)
+            .ok_or(ForgeError::ArithmeticOverflow)?;
+        let revisions_key = DataKey::VoteRevisions(proposal_id, voter.clone());
+        let revision_count: u32 = env.storage().instance().get(&revisions_key).unwrap_or(0);
+        let new_revision_count = revision_count
+            .checked_add(1)
+            .ok_or(ForgeError::ArithmeticOverflow)?;
+
+        proposal.for_votes = new_for;
+        proposal.against_votes = new_against;
+        receipt.support = None;
+        let proposal_key = DataKey::Proposal(proposal_id);
+        env.storage().instance().set(&abstain_key, &new_abstain);
+        env.storage().instance().set(&receipt_key, &receipt);
+        env.storage()
+            .instance()
+            .set(&revisions_key, &new_revision_count);
+        env.storage().persistent().set(&proposal_key, &proposal);
+        bump_entry(&env, &proposal_key);
+        events::vote_abstained(&env, proposal_id, &voter, weight);
+        Ok(())
+    }
+
+    pub fn revise_vote_to_abstain(
+        env: Env,
+        proposal_id: u64,
+        voter: Address,
+    ) -> Result<(), ForgeError> {
+        Self::revise_vote_abstain(env, proposal_id, voter)
     }
 
     /// Finalise a proposal once voting has ended, and execute passed proposals.
@@ -1223,18 +1692,53 @@ impl DaoGovernance {
                         min_participation: 0,
                         voting_period: 0,
                     });
-                let total_votes = proposal
+                let abstain_votes: i128 = env
+                    .storage()
+                    .instance()
+                    .get(&DataKey::AbstainVotes(proposal_id))
+                    .unwrap_or(0);
+                let outcome_votes = proposal
                     .for_votes
                     .checked_add(proposal.against_votes)
                     .ok_or(ForgeError::ArithmeticOverflow)?;
-                let meets_majority = proposal.for_votes > proposal.against_votes;
+                let total_votes = outcome_votes
+                    .checked_add(abstain_votes)
+                    .ok_or(ForgeError::ArithmeticOverflow)?;
+                // Fixed when the proposal was created, so changing the setting
+                // never moves the bar for a vote already under way.
+                let supermajority_bps: Option<u32> = env
+                    .storage()
+                    .persistent()
+                    .get(&DataKey::ProposalSupermajorityBps(proposal_id));
+                let meets_majority = match supermajority_bps {
+                    None => proposal.for_votes > proposal.against_votes,
+                    Some(bps) => {
+                        if !(5_000..=10_000).contains(&bps) {
+                            return Err(ForgeError::InvalidInput);
+                        }
+                        // A tie never passes, even at a 5000 bps threshold.
+                        if proposal.for_votes <= proposal.against_votes {
+                            false
+                        } else {
+                            let lhs = proposal
+                                .for_votes
+                                .checked_mul(10_000)
+                                .ok_or(ForgeError::ArithmeticOverflow)?;
+                            // Abstentions count toward participation only.
+                            let rhs = outcome_votes
+                                .checked_mul(i128::from(bps))
+                                .ok_or(ForgeError::ArithmeticOverflow)?;
+                            lhs >= rhs
+                        }
+                    }
+                };
                 let meets_participation = total_votes >= policy.min_participation;
                 let meets_quorum = if policy.quorum_bps > 0 {
                     let for_scaled = proposal
                         .for_votes
                         .checked_mul(10_000)
                         .ok_or(ForgeError::ArithmeticOverflow)?;
-                    let req_scaled = total_votes
+                    let req_scaled = outcome_votes
                         .checked_mul(i128::from(policy.quorum_bps))
                         .ok_or(ForgeError::ArithmeticOverflow)?;
                     for_scaled >= req_scaled
@@ -1246,6 +1750,11 @@ impl DaoGovernance {
                     proposal.state = ProposalState::Succeeded;
                     env.storage().persistent().set(&key, &proposal);
                     bump_entry(&env, &key);
+                    let succeeded_key = DataKey::SucceededAt(proposal_id);
+                    env.storage()
+                        .persistent()
+                        .set(&succeeded_key, &env.ledger().timestamp());
+                    bump_entry(&env, &succeeded_key);
                     events::finalised(
                         &env,
                         proposal_id,
@@ -1294,6 +1803,27 @@ impl DaoGovernance {
                 }
             }
             ProposalState::Succeeded => {
+                let grace: u64 = env
+                    .storage()
+                    .persistent()
+                    .get(&DataKey::ProposalExecutionGrace(proposal_id))
+                    .unwrap_or(0);
+                if grace > 0 {
+                    let succeeded_at: u64 = env
+                        .storage()
+                        .persistent()
+                        .get(&DataKey::SucceededAt(proposal_id))
+                        .unwrap_or(proposal.voting_ends);
+                    let expires_at = succeeded_at
+                        .checked_add(grace)
+                        .ok_or(ForgeError::ProposalExpired)?;
+                    // Refuse without side effects: an error rolls the whole
+                    // invocation back, so the bond is settled by the separate
+                    // `expire_proposal` call instead.
+                    if env.ledger().timestamp() > expires_at {
+                        return Err(ForgeError::ProposalExpired);
+                    }
+                }
                 // Finalisation is independent from dispatch ordering: a
                 // passed dependent may become Succeeded while it waits, but
                 // the target call and bond release stay gated here.
@@ -1353,7 +1883,9 @@ impl DaoGovernance {
             ProposalState::Defeated
             | ProposalState::Executed
             | ProposalState::Cancelled
-            | ProposalState::Queued => Err(ForgeError::InvalidInput),
+            | ProposalState::Expired
+            | ProposalState::Queued
+            | ProposalState::Vetoed => Err(ForgeError::InvalidInput),
         }
     }
 
@@ -1473,15 +2005,39 @@ impl DaoGovernance {
         let dependencies_met = dependency_check.is_ok();
         let dependencies_recoverable =
             matches!(dependency_check, Ok(()) | Err(ForgeError::DeadlineReached));
+        let grace: u64 = env
+            .storage()
+            .persistent()
+            .get(&DataKey::ProposalExecutionGrace(proposal_id))
+            .unwrap_or(0);
+        let succeeded_at: u64 = env
+            .storage()
+            .persistent()
+            .get(&DataKey::SucceededAt(proposal_id))
+            .unwrap_or(proposal.voting_ends);
+        let unexpired = if succeeded && grace > 0 {
+            succeeded_at
+                .checked_add(grace)
+                .map(|expires_at| env.ledger().timestamp() <= expires_at)
+                .unwrap_or(false)
+        } else {
+            true
+        };
+        let displayed_state = if succeeded && !unexpired {
+            ProposalState::Expired
+        } else {
+            proposal.state.clone()
+        };
         Ok(ProposalStatus {
             against_votes: proposal.against_votes,
             for_votes: proposal.for_votes,
-            is_executable: succeeded && deadline_passed && dependencies_met,
+            is_executable: succeeded && unexpired && deadline_passed && dependencies_met,
             is_retryable: succeeded
+                && unexpired
                 && proposal.bond_state == BondState::Posted
                 && dependencies_recoverable,
             proposal_id: proposal.proposal_id,
-            state: proposal.state,
+            state: displayed_state,
             voting_ends: if active { proposal.voting_ends } else { 0 },
         })
     }
@@ -1534,6 +2090,87 @@ impl DaoGovernance {
         }
 
         Ok(proposals)
+    }
+
+    /// Read the ids of proposals whose current status matches `state`
+    /// (read-only view).
+    ///
+    /// The status of each proposal is read through [`Self::get_proposal_status`],
+    /// so the filter always agrees with that view. Work is bounded by the page
+    /// size: at most `limit` consecutive proposal ids after `offset` are
+    /// examined, and the matching ids among them are returned in ascending
+    /// order. A page can therefore be shorter than `limit` (or empty) while
+    /// more matches exist on later pages; keep paging until `offset` reaches
+    /// `get_proposal_count`.
+    ///
+    /// Bounds clamping:
+    /// - `limit == 0` returns `ForgeError::InvalidInput`.
+    /// - If `offset >= total`, returns an empty `Vec`.
+    pub fn get_proposal_ids_by_status(
+        env: Env,
+        state: ProposalState,
+        offset: u32,
+        limit: u32,
+    ) -> Result<soroban_sdk::Vec<u64>, ForgeError> {
+        if limit == 0 {
+            return Err(ForgeError::InvalidInput);
+        }
+
+        let mut ids = soroban_sdk::Vec::new(&env);
+        let total: u64 = env.storage().instance().get(&DataKey::Count).unwrap_or(0);
+        let offset_u64 = u64::from(offset);
+        if offset_u64 >= total {
+            return Ok(ids);
+        }
+
+        let start = offset_u64
+            .checked_add(1)
+            .ok_or(ForgeError::ArithmeticOverflow)?;
+        let end = total.min(offset_u64.saturating_add(u64::from(limit)));
+        for id in start..=end {
+            if Self::get_proposal_status(env.clone(), id)?.state == state {
+                ids.push_back(id);
+            }
+        }
+
+        Ok(ids)
+    }
+
+    /// Read a bounded page of proposal IDs created by `proposer`.
+    ///
+    /// `cursor` is the zero-based offset in the append-only proposer index.
+    /// A zero limit or a limit above [`MAX_PROPOSALS_BY_PROPOSER_PAGE_SIZE`]
+    /// is rejected.
+    pub fn get_proposals_by_proposer(
+        env: Env,
+        proposer: Address,
+        cursor: u64,
+        limit: u32,
+    ) -> Result<ProposalIdsPage, ForgeError> {
+        if limit == 0 || limit > MAX_PROPOSALS_BY_PROPOSER_PAGE_SIZE {
+            return Err(ForgeError::InvalidInput);
+        }
+
+        let total: u64 = env
+            .storage()
+            .persistent()
+            .get(&DataKey::ProposerProposalCount(proposer.clone()))
+            .unwrap_or(0);
+        let end = cursor.saturating_add(u64::from(limit)).min(total);
+        let mut proposal_ids = soroban_sdk::Vec::new(&env);
+        for index in cursor..end {
+            let proposal_id: u64 = env
+                .storage()
+                .persistent()
+                .get(&DataKey::ProposerProposal(proposer.clone(), index))
+                .ok_or(ForgeError::NotFound)?;
+            proposal_ids.push_back(proposal_id);
+        }
+
+        Ok(ProposalIdsPage {
+            proposal_ids,
+            next_cursor: if end < total { Some(end) } else { None },
+        })
     }
 
     /// Read the immutable vote receipt recorded for `voter` on `proposal_id`.
@@ -1650,6 +2287,41 @@ impl DaoGovernance {
             }))
     }
 
+    /// Return indexed proposal ids in first-vote order (oldest first).
+    ///
+    /// `cursor` is a zero-based offset; `limit` is clamped to
+    /// [`MAX_VOTER_PAGE_SIZE`]. An unknown voter, zero limit or exhausted
+    /// cursor returns an empty page. Revisions leave the index unchanged.
+    /// This read-only view indexes first votes cast after the feature is
+    /// installed; earlier votes remain accessible through `has_voted`.
+    pub fn proposals_for_voter(
+        env: Env,
+        voter: Address,
+        cursor: u32,
+        limit: u32,
+    ) -> VoterProposalsPage {
+        let ids: soroban_sdk::Vec<u64> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::VoterProposals(voter))
+            .unwrap_or_else(|| soroban_sdk::Vec::new(&env));
+        let total = ids.len();
+        let limit = limit.min(MAX_VOTER_PAGE_SIZE);
+        if limit == 0 || cursor >= total {
+            return VoterProposalsPage {
+                ids: soroban_sdk::Vec::new(&env),
+                total,
+                next_cursor: None,
+            };
+        }
+        let end = cursor.saturating_add(limit).min(total);
+        VoterProposalsPage {
+            ids: ids.slice(cursor..end),
+            total,
+            next_cursor: (end < total).then_some(end),
+        }
+    }
+
     /// Check whether `voter` has voted on `proposal_id` (read-only view).
     ///
     /// Returns [`ForgeError::NotFound`] if `proposal_id` does not exist.
@@ -1711,6 +2383,7 @@ impl DaoGovernance {
             return Err(ForgeError::NotFound);
         }
         bump_entry(&env, &key);
+        bump_instance(&env);
         Ok(())
     }
 
@@ -2035,6 +2708,86 @@ impl DaoGovernance {
         Ok(())
     }
 
+    /// Set or clear the optional guardian address. Requires governance authorization.
+    pub fn set_guardian(env: Env, guardian: Option<Address>) -> Result<(), ForgeError> {
+        let governance: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Governance)
+            .unwrap_or_else(|| env.current_contract_address());
+        governance.require_auth();
+
+        let storage = env.storage().instance();
+        match &guardian {
+            Some(addr) => storage.set(&DataKey::Guardian, addr),
+            None => storage.remove(&DataKey::Guardian),
+        }
+        events::guardian_updated(&env, guardian.as_ref());
+        Ok(())
+    }
+
+    /// Return the currently configured guardian address, if any.
+    pub fn get_guardian(env: Env) -> Option<Address> {
+        env.storage().instance().get(&DataKey::Guardian)
+    }
+
+    /// Veto a succeeded, unexecuted proposal. Requires guardian authorization and
+    /// forfeits any posted bond to the configured treasury.
+    pub fn veto_proposal(env: Env, proposal_id: u64) -> Result<(), ForgeError> {
+        let guardian: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Guardian)
+            .ok_or(ForgeError::Unauthorized)?;
+        guardian.require_auth();
+
+        let key = DataKey::Proposal(proposal_id);
+        let mut proposal = Self::get_proposal_impl(&env, proposal_id)?;
+        if proposal.state != ProposalState::Succeeded {
+            return Err(ForgeError::InvalidInput);
+        }
+
+        let mut bond_forfeited = false;
+        let mut bond_token: Option<Address> = None;
+        let mut bond_treasury: Option<Address> = None;
+        let mut next_bond_held: Option<i128> = None;
+
+        if proposal.bond_state == BondState::Posted && proposal.bond_amount > 0 {
+            let bond = Self::bond_config_impl(&env)?;
+            let next_held = Self::bond_held(&env)
+                .checked_sub(proposal.bond_amount)
+                .ok_or(ForgeError::ArithmeticOverflow)?;
+            transfer_from_contract(&env, &bond.token, &bond.treasury, proposal.bond_amount)?;
+            bond_forfeited = true;
+            bond_token = Some(bond.token);
+            bond_treasury = Some(bond.treasury);
+            next_bond_held = Some(next_held);
+        }
+
+        proposal.state = ProposalState::Vetoed;
+        if bond_forfeited {
+            proposal.bond_state = BondState::Forfeited;
+        }
+        env.storage().persistent().set(&key, &proposal);
+        bump_entry(&env, &key);
+        if let Some(next_held) = next_bond_held {
+            env.storage().instance().set(&DataKey::BondHeld, &next_held);
+        }
+
+        events::proposal_vetoed(&env, proposal_id, &guardian);
+        if let (true, Some(token), Some(treasury)) = (bond_forfeited, bond_token, bond_treasury) {
+            events::bond_released(
+                &env,
+                proposal_id,
+                &token,
+                proposal.bond_amount,
+                &treasury,
+                true,
+            );
+        }
+        Ok(())
+    }
+
     /// Read the active governance policy.
     pub fn get_governance_policy(env: Env) -> Result<GovernancePolicy, ForgeError> {
         Ok(env
@@ -2072,7 +2825,43 @@ impl DaoGovernance {
             .unwrap_or(0))
     }
 
-    /// Configure a custom governance address authorized to update policies.
+    /// Configure or clear an optional supermajority approval threshold in basis points (5000..=10000).
+    pub fn set_supermajority_threshold(
+        env: Env,
+        threshold_bps: Option<u32>,
+    ) -> Result<(), ForgeError> {
+        let governance: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Governance)
+            .unwrap_or_else(|| env.current_contract_address());
+        governance.require_auth();
+
+        if let Some(bps) = threshold_bps {
+            if !(5_000..=10_000).contains(&bps) {
+                return Err(ForgeError::InvalidInput);
+            }
+            env.storage()
+                .instance()
+                .set(&DataKey::SupermajorityBps, &bps);
+        } else {
+            env.storage().instance().remove(&DataKey::SupermajorityBps);
+        }
+
+        events::supermajority_threshold_updated(&env, threshold_bps);
+        Ok(())
+    }
+
+    /// Read the currently configured supermajority threshold in basis points, if set.
+    pub fn get_supermajority_threshold(env: Env) -> Result<Option<u32>, ForgeError> {
+        Ok(env
+            .storage()
+            .instance()
+            .get::<DataKey, u32>(&DataKey::SupermajorityBps))
+    }
+
+    /// Propose a governance address change. The proposed address must accept
+    /// before it can update governance policies.
     pub fn set_governance_address(env: Env, governance: Address) -> Result<(), ForgeError> {
         let current: Address = env
             .storage()
@@ -2082,8 +2871,181 @@ impl DaoGovernance {
         current.require_auth();
         env.storage()
             .instance()
-            .set(&DataKey::Governance, &governance);
+            .set(&DataKey::PendingGovernance, &governance);
+        events::governance_change_proposed(&env, &current, &governance);
         Ok(())
+    }
+
+    /// Accept a pending governance address change.
+    ///
+    /// Only the exact proposed address can accept. The active address remains
+    /// unchanged until this call succeeds.
+    pub fn accept_governance_address(env: Env, governance: Address) -> Result<(), ForgeError> {
+        let proposed: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::PendingGovernance)
+            .ok_or(ForgeError::NotFound)?;
+        if governance != proposed {
+            return Err(ForgeError::Unauthorized);
+        }
+        governance.require_auth();
+        let current: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Governance)
+            .unwrap_or_else(|| env.current_contract_address());
+        env.storage()
+            .instance()
+            .set(&DataKey::Governance, &governance);
+        env.storage().instance().remove(&DataKey::PendingGovernance);
+        events::governance_change_accepted(&env, &current, &governance);
+        Ok(())
+    }
+
+    /// Cancel a pending governance address change. Only current governance
+    /// may cancel it.
+    pub fn cancel_governance_address_change(env: Env) -> Result<(), ForgeError> {
+        let current: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Governance)
+            .unwrap_or_else(|| env.current_contract_address());
+        current.require_auth();
+        let proposed: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::PendingGovernance)
+            .ok_or(ForgeError::NotFound)?;
+        env.storage().instance().remove(&DataKey::PendingGovernance);
+        events::governance_change_cancelled(&env, &current, &proposed);
+        Ok(())
+    }
+
+    /// Read the currently proposed governance address, if any.
+    pub fn get_pending_governance_address(env: Env) -> Option<Address> {
+        env.storage().instance().get(&DataKey::PendingGovernance)
+    }
+
+    pub fn set_min_proposer_voting_power(env: Env, minimum: i128) -> Result<(), ForgeError> {
+        if minimum < 0 {
+            return Err(ForgeError::InvalidInput);
+        }
+        let governance: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Governance)
+            .unwrap_or_else(|| env.current_contract_address());
+        governance.require_auth();
+        env.storage()
+            .instance()
+            .set(&DataKey::MinProposerVotingPower, &minimum);
+        Ok(())
+    }
+
+    pub fn get_min_proposer_voting_power(env: Env) -> i128 {
+        env.storage()
+            .instance()
+            .get(&DataKey::MinProposerVotingPower)
+            .unwrap_or(0)
+    }
+
+    pub fn set_vote_reason(
+        env: Env,
+        proposal_id: u64,
+        voter: Address,
+        reason_hash: BytesN<32>,
+    ) -> Result<(), ForgeError> {
+        let _proposal = Self::get_proposal_impl(&env, proposal_id)?;
+        voter.require_auth();
+        let vote_key = DataKey::Vote(proposal_id, voter.clone());
+        if !env.storage().instance().has(&vote_key) {
+            return Err(ForgeError::InvalidInput);
+        }
+        let key = DataKey::VoteReason(proposal_id, voter.clone());
+        env.storage().persistent().set(&key, &reason_hash);
+        bump_entry(&env, &key);
+        events::vote_reason_set(&env, proposal_id, &voter, &reason_hash);
+        Ok(())
+    }
+
+    pub fn get_vote_reason(env: Env, proposal_id: u64, voter: Address) -> Option<BytesN<32>> {
+        let key = DataKey::VoteReason(proposal_id, voter);
+        env.storage().persistent().get(&key)
+    }
+
+    pub fn set_execution_grace_period(env: Env, grace_seconds: u64) -> Result<(), ForgeError> {
+        let governance: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Governance)
+            .unwrap_or_else(|| env.current_contract_address());
+        governance.require_auth();
+        env.storage()
+            .instance()
+            .set(&DataKey::ExecutionGracePeriod, &grace_seconds);
+        Ok(())
+    }
+
+    /// Settle a succeeded proposal whose execution grace period has passed.
+    pub fn expire_proposal(env: Env, proposal_id: u64) -> Result<(), ForgeError> {
+        let mut proposal = Self::get_proposal_impl(&env, proposal_id)?;
+        let grace: u64 = env
+            .storage()
+            .persistent()
+            .get(&DataKey::ProposalExecutionGrace(proposal_id))
+            .unwrap_or(0);
+        if proposal.state != ProposalState::Succeeded || grace == 0 {
+            return Err(ForgeError::InvalidInput);
+        }
+        let succeeded_at: u64 = env
+            .storage()
+            .persistent()
+            .get(&DataKey::SucceededAt(proposal_id))
+            .unwrap_or(proposal.voting_ends);
+        // An overflowing deadline is treated as expired, matching `execute`.
+        if let Some(expires_at) = succeeded_at.checked_add(grace) {
+            if env.ledger().timestamp() <= expires_at {
+                return Err(ForgeError::InvalidInput);
+            }
+        }
+
+        let bond = Self::bond_config_impl(&env)?;
+        let next_held = Self::bond_held(&env)
+            .checked_sub(proposal.bond_amount)
+            .ok_or(ForgeError::ArithmeticOverflow)?;
+        transfer_from_contract(&env, &bond.token, &bond.treasury, proposal.bond_amount)?;
+
+        proposal.state = ProposalState::Expired;
+        proposal.bond_state = BondState::Forfeited;
+        let key = DataKey::Proposal(proposal_id);
+        env.storage().persistent().set(&key, &proposal);
+        bump_entry(&env, &key);
+        env.storage().instance().set(&DataKey::BondHeld, &next_held);
+        Self::dec_active_proposals(&env, &proposal.proposer);
+        events::finalised(
+            &env,
+            proposal_id,
+            proposal.state.clone(),
+            proposal.for_votes,
+            proposal.against_votes,
+        );
+        events::bond_released(
+            &env,
+            proposal_id,
+            &bond.token,
+            proposal.bond_amount,
+            &bond.treasury,
+            true,
+        );
+        Ok(())
+    }
+
+    pub fn get_execution_grace_period(env: Env) -> u64 {
+        env.storage()
+            .instance()
+            .get(&DataKey::ExecutionGracePeriod)
+            .unwrap_or(0)
     }
 }
 
@@ -2142,6 +3104,51 @@ mod events {
     use super::*;
 
     #[contractevent]
+    pub struct GovernanceChangeProposed {
+        #[topic]
+        pub current: Address,
+        pub proposed: Address,
+    }
+
+    #[contractevent]
+    pub struct GovernanceChangeAccepted {
+        #[topic]
+        pub previous: Address,
+        pub current: Address,
+    }
+
+    #[contractevent]
+    pub struct GovernanceChangeCancelled {
+        #[topic]
+        pub current: Address,
+        pub cancelled: Address,
+    }
+
+    pub fn governance_change_proposed(env: &Env, current: &Address, proposed: &Address) {
+        GovernanceChangeProposed {
+            current: current.clone(),
+            proposed: proposed.clone(),
+        }
+        .publish(env);
+    }
+
+    pub fn governance_change_accepted(env: &Env, previous: &Address, current: &Address) {
+        GovernanceChangeAccepted {
+            previous: previous.clone(),
+            current: current.clone(),
+        }
+        .publish(env);
+    }
+
+    pub fn governance_change_cancelled(env: &Env, current: &Address, cancelled: &Address) {
+        GovernanceChangeCancelled {
+            current: current.clone(),
+            cancelled: cancelled.clone(),
+        }
+        .publish(env);
+    }
+
+    #[contractevent]
     pub struct Proposed {
         #[topic]
         pub proposal_id: u64,
@@ -2196,6 +3203,35 @@ mod events {
         pub amount: i128,
         pub to: Address,
         pub forfeited: bool,
+    }
+
+    /// A voter abstained, either as a first vote or by revising one. Kept
+    /// apart from `VoteCast`, whose `support` flag cannot express abstaining.
+    #[contractevent]
+    pub struct VoteAbstained {
+        #[topic]
+        pub proposal_id: u64,
+        #[topic]
+        pub voter: Address,
+        pub weight: i128,
+    }
+
+    pub fn vote_abstained(env: &Env, proposal_id: u64, voter: &Address, weight: i128) {
+        VoteAbstained {
+            proposal_id,
+            voter: voter.clone(),
+            weight,
+        }
+        .publish(env);
+    }
+
+    #[contractevent]
+    pub struct VoteReason {
+        #[topic]
+        pub proposal_id: u64,
+        #[topic]
+        pub voter: Address,
+        pub reason_hash: BytesN<32>,
     }
 
     pub fn proposed(env: &Env, proposal: &Proposal) {
@@ -2275,6 +3311,42 @@ mod events {
         .publish(env);
     }
 
+    #[contractevent]
+    pub struct GuardianUpdated {
+        pub guardian: Option<Address>,
+    }
+
+    pub fn guardian_updated(env: &Env, guardian: Option<&Address>) {
+        GuardianUpdated {
+            guardian: guardian.cloned(),
+        }
+        .publish(env);
+    }
+
+    #[contractevent]
+    pub struct ProposalVetoed {
+        #[topic]
+        pub proposal_id: u64,
+        pub guardian: Address,
+    }
+
+    pub fn proposal_vetoed(env: &Env, proposal_id: u64, guardian: &Address) {
+        ProposalVetoed {
+            proposal_id,
+            guardian: guardian.clone(),
+        }
+        .publish(env);
+    }
+
+    pub fn vote_reason_set(env: &Env, proposal_id: u64, voter: &Address, reason_hash: &BytesN<32>) {
+        VoteReason {
+            proposal_id,
+            voter: voter.clone(),
+            reason_hash: reason_hash.clone(),
+        }
+        .publish(env);
+    }
+
     /// Emitted when `from` delegates to `to`.
     #[contractevent]
     pub struct Delegated {
@@ -2316,6 +3388,15 @@ mod events {
         }
         .publish(env);
     }
+
+    #[contractevent]
+    pub struct SupermajorityThresholdUpdated {
+        pub threshold_bps: Option<u32>,
+    }
+
+    pub fn supermajority_threshold_updated(env: &Env, threshold_bps: Option<u32>) {
+        SupermajorityThresholdUpdated { threshold_bps }.publish(env);
+    }
 }
 
 #[cfg(test)]
@@ -2328,10 +3409,14 @@ mod resource_report;
 mod delegation_tests;
 
 #[cfg(test)]
+mod participation_and_grace_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     use soroban_forge_test_utils::{FailureSchedule, MockTarget, MockTargetClient, TestAccounts};
+    use soroban_sdk::events::Event as _;
     use soroban_sdk::testutils::{
         storage::Instance as _, storage::Persistent as _, Address as _, Events as _, Ledger as _,
     };
@@ -3832,6 +4917,176 @@ mod tests {
     }
 
     #[test]
+    fn governance_address_change_requires_acceptance_and_can_be_cancelled() {
+        let (env, _token, _token_client, contract_id, client, accounts) = bonded_env!();
+        let current = contract_id.clone();
+
+        client.set_governance_address(&accounts.user2);
+        let emitted = env.events().all().filter_by_contract(&contract_id);
+        assert_eq!(
+            emitted.events(),
+            std::vec![events::GovernanceChangeProposed {
+                current: current.clone(),
+                proposed: accounts.user2.clone(),
+            }
+            .to_xdr(&env, &contract_id),]
+            .as_slice()
+        );
+        assert_eq!(
+            client.get_pending_governance_address(),
+            Some(accounts.user2.clone())
+        );
+        assert_eq!(
+            env.as_contract(&contract_id, || env
+                .storage()
+                .instance()
+                .get::<_, Address>(&DataKey::Governance)),
+            None
+        );
+        assert_eq!(
+            client
+                .try_accept_governance_address(&accounts.user3)
+                .unwrap_err()
+                .unwrap(),
+            ForgeError::Unauthorized
+        );
+
+        client.cancel_governance_address_change();
+        let emitted = env.events().all().filter_by_contract(&contract_id);
+        assert_eq!(
+            emitted.events(),
+            std::vec![events::GovernanceChangeCancelled {
+                current: current.clone(),
+                cancelled: accounts.user2.clone(),
+            }
+            .to_xdr(&env, &contract_id),]
+            .as_slice()
+        );
+        assert_eq!(client.get_pending_governance_address(), None);
+
+        client.set_governance_address(&accounts.user3);
+        let emitted = env.events().all().filter_by_contract(&contract_id);
+        assert_eq!(
+            emitted.events(),
+            std::vec![events::GovernanceChangeProposed {
+                current: current.clone(),
+                proposed: accounts.user3.clone(),
+            }
+            .to_xdr(&env, &contract_id),]
+            .as_slice()
+        );
+        assert_eq!(
+            client.get_pending_governance_address(),
+            Some(accounts.user3.clone())
+        );
+        client.accept_governance_address(&accounts.user3);
+        let emitted = env.events().all().filter_by_contract(&contract_id);
+        assert_eq!(
+            emitted.events(),
+            std::vec![events::GovernanceChangeAccepted {
+                previous: current,
+                current: accounts.user3.clone(),
+            }
+            .to_xdr(&env, &contract_id),]
+            .as_slice()
+        );
+        assert_eq!(client.get_pending_governance_address(), None);
+        assert_eq!(
+            env.as_contract(&contract_id, || env
+                .storage()
+                .instance()
+                .get::<_, Address>(&DataKey::Governance)),
+            Some(accounts.user3.clone())
+        );
+    }
+
+    #[test]
+    fn governance_policy_guide_examples_pass_and_fail_at_documented_values() {
+        let (env, _token, _token_client, _contract_id, client, accounts, target_id) = fresh_bond!();
+
+        // Small team: 20,000 for / 10,000 against passes; 10,000 / 15,000 fails.
+        client.set_governance_policy(&6_000, &1_000, &10_000);
+        let small_pass = client.propose(
+            &accounts.user1,
+            &target_id,
+            &payload(&env),
+            &0,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+        );
+        assert_eq!(client.get_proposal(&small_pass).voting_ends, START + 10_000);
+        client.vote(&small_pass, &accounts.user2, &true);
+        client.vote(&small_pass, &accounts.user3, &true);
+        client.vote(&small_pass, &accounts.validator, &false);
+        env.ledger().set_timestamp(START + 10_000);
+        client.execute(&small_pass);
+        assert_eq!(
+            client.get_proposal(&small_pass).state,
+            ProposalState::Succeeded
+        );
+
+        // Token community: 66.67% approval fails a 75% quorum.
+        client.set_governance_policy(&7_500, &2_000, &10_000);
+        let community_fail = client.propose(
+            &accounts.user1,
+            &target_id,
+            &payload(&env),
+            &0,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+        );
+        client.vote(&community_fail, &accounts.user2, &true);
+        client.vote(&community_fail, &accounts.user3, &true);
+        client.vote(&community_fail, &accounts.validator, &false);
+        env.ledger().set_timestamp(START + 20_000);
+        client.execute(&community_fail);
+        assert_eq!(
+            client.get_proposal(&community_fail).state,
+            ProposalState::Defeated
+        );
+
+        // Cautious treasury: 20,000 for passes; 10,000 / 10,000 fails 60% quorum.
+        client.set_governance_policy(&6_000, &15_000, &5_000);
+        let treasury_pass = client.propose(
+            &accounts.user1,
+            &target_id,
+            &payload(&env),
+            &0,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+        );
+        assert_eq!(
+            client.get_proposal(&treasury_pass).voting_ends,
+            START + 25_000
+        );
+        client.vote(&treasury_pass, &accounts.user2, &true);
+        client.vote(&treasury_pass, &accounts.user3, &true);
+        env.ledger().set_timestamp(START + 25_000);
+        client.execute(&treasury_pass);
+        assert_eq!(
+            client.get_proposal(&treasury_pass).state,
+            ProposalState::Succeeded
+        );
+
+        let treasury_fail = client.propose(
+            &accounts.user1,
+            &target_id,
+            &payload(&env),
+            &0,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+        );
+        client.vote(&treasury_fail, &accounts.user2, &true);
+        client.vote(&treasury_fail, &accounts.user3, &false);
+        env.ledger().set_timestamp(START + 30_000);
+        client.execute(&treasury_fail);
+        assert_eq!(
+            client.get_proposal(&treasury_fail).state,
+            ProposalState::Defeated
+        );
+    }
+
+    #[test]
     fn proposal_finalization_applies_snapshot_policy_without_changing_existing() {
         let (env, _token, _token_client, _contract_id, client, accounts, target_id) = fresh_bond!();
         // Proposal 1 created under default/unconstrained policy (50% simple majority)
@@ -4543,6 +5798,212 @@ mod tests {
         );
     }
 
+    #[test]
+    fn proposals_by_proposer_are_indexed_and_cursor_paginated() {
+        let (env, _token, _tc, _contract_id, client, accounts) = bonded_env!();
+        let target_id = env.register(MockTarget, ());
+
+        let empty = client.get_proposals_by_proposer(&accounts.validator, &0, &10);
+        assert!(empty.proposal_ids.is_empty());
+        assert_eq!(empty.next_cursor, None);
+
+        let p1 = client.propose(
+            &accounts.user1,
+            &target_id,
+            &payload(&env),
+            &DURATION,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+        );
+        let p2 = client.propose(
+            &accounts.user2,
+            &target_id,
+            &payload(&env),
+            &DURATION,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+        );
+        let p3 = client.propose(
+            &accounts.user1,
+            &target_id,
+            &payload(&env),
+            &DURATION,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+        );
+        let p4 = client.propose(
+            &accounts.user1,
+            &target_id,
+            &payload(&env),
+            &DURATION,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+        );
+
+        let single = client.get_proposals_by_proposer(&accounts.user2, &0, &10);
+        assert_eq!(single.proposal_ids, soroban_sdk::vec![&env, p2]);
+        assert_eq!(single.next_cursor, None);
+
+        let first = client.get_proposals_by_proposer(&accounts.user1, &0, &2);
+        assert_eq!(first.proposal_ids, soroban_sdk::vec![&env, p1, p3]);
+        assert_eq!(first.next_cursor, Some(2));
+        let second =
+            client.get_proposals_by_proposer(&accounts.user1, &first.next_cursor.unwrap(), &2);
+        assert_eq!(second.proposal_ids, soroban_sdk::vec![&env, p4]);
+        assert_eq!(second.next_cursor, None);
+
+        assert_eq!(
+            client
+                .try_get_proposals_by_proposer(
+                    &accounts.user1,
+                    &0,
+                    &(MAX_PROPOSALS_BY_PROPOSER_PAGE_SIZE + 1),
+                )
+                .unwrap_err()
+                .unwrap(),
+            ForgeError::InvalidInput
+        );
+        assert_eq!(
+            client
+                .try_get_proposals_by_proposer(&accounts.user1, &0, &0)
+                .unwrap_err()
+                .unwrap(),
+            ForgeError::InvalidInput
+        );
+    }
+
+    #[test]
+    fn voter_proposals_index_is_paginated_in_first_vote_order() {
+        let (env, _token, _tc, _contract_id, client, accounts) = bonded_env!();
+        let target = env.register(MockTarget, ());
+        for _ in 0..4 {
+            client.propose(
+                &accounts.user1,
+                &target,
+                &payload(&env),
+                &DURATION,
+                &soroban_sdk::Vec::new(&env),
+                &None,
+            );
+        }
+        let voter = &accounts.user2;
+        let empty = client.proposals_for_voter(voter, &0, &2);
+        assert!(empty.ids.is_empty());
+        assert_eq!(empty.total, 0);
+        assert_eq!(empty.next_cursor, None);
+
+        client.vote(&3, voter, &true);
+        client.vote(&1, voter, &false);
+        client.revise_vote(&3, voter, &false);
+        assert!(client.try_vote(&3, voter, &true).is_err());
+        client.vote(&4, voter, &true);
+        client.vote(&2, &accounts.user3, &true);
+        env.set_auths(&[]);
+
+        let first = client.proposals_for_voter(voter, &0, &2);
+        assert_eq!(first.ids, soroban_sdk::vec![&env, 3_u64, 1_u64]);
+        assert_eq!(first.total, 3);
+        assert_eq!(first.next_cursor, Some(2));
+        let second = client.proposals_for_voter(voter, &first.next_cursor.unwrap(), &2);
+        assert_eq!(second.ids, soroban_sdk::vec![&env, 4_u64]);
+        assert_eq!(second.total, 3);
+        assert_eq!(second.next_cursor, None);
+        let other = client.proposals_for_voter(&accounts.user3, &0, &2);
+        assert_eq!(other.ids, soroban_sdk::vec![&env, 2_u64]);
+        assert_eq!(other.total, 1);
+        let unknown = client.proposals_for_voter(&Address::generate(&env), &0, &2);
+        assert!(unknown.ids.is_empty());
+        assert_eq!(unknown.total, 0);
+        for (cursor, limit) in [(0, 0), (3, 2), (u32::MAX, u32::MAX)] {
+            let empty = client.proposals_for_voter(voter, &cursor, &limit);
+            assert!(empty.ids.is_empty());
+            assert_eq!(empty.total, 3);
+            assert_eq!(empty.next_cursor, None);
+        }
+    }
+
+    #[test]
+    fn abstentions_do_not_count_against_a_supermajority() {
+        let (env, _token, _tc, _contract_id, client, accounts, target) = fresh_bond!();
+        client.set_supermajority_threshold(&Some(6_000));
+        let propose = || {
+            client.propose(
+                &accounts.user1,
+                &target,
+                &payload(&env),
+                &DURATION,
+                &soroban_sdk::Vec::new(&env),
+                &None,
+            )
+        };
+        // Every vote cast for: 100% approval, however many abstain.
+        let passes = propose();
+        client.vote(&passes, &accounts.user2, &true);
+        client.vote_abstain(&passes, &accounts.user3);
+        client.vote_abstain(&passes, &accounts.validator);
+        // An even split still fails with an abstention.
+        let fails = propose();
+        client.vote(&fails, &accounts.user2, &true);
+        client.vote(&fails, &accounts.user3, &false);
+        client.vote_abstain(&fails, &accounts.validator);
+
+        env.ledger().set_timestamp(START + DURATION);
+        client.execute(&passes);
+        client.execute(&fails);
+        assert_eq!(client.get_proposal(&passes).state, ProposalState::Succeeded);
+        assert_eq!(client.get_proposal(&fails).state, ProposalState::Defeated);
+    }
+
+    #[test]
+    fn abstaining_is_recorded_once_in_the_voter_history() {
+        let (env, _token, _tc, _contract_id, client, accounts) = bonded_env!();
+        let target = env.register(MockTarget, ());
+        for _ in 0..2 {
+            client.propose(
+                &accounts.user1,
+                &target,
+                &payload(&env),
+                &DURATION,
+                &soroban_sdk::Vec::new(&env),
+                &None,
+            );
+        }
+        let voter = &accounts.user2;
+        client.vote_abstain(&2, voter);
+        client.vote(&1, voter, &true);
+        client.revise_vote_abstain(&1, voter);
+
+        let page = client.proposals_for_voter(voter, &0, &10);
+        assert_eq!(page.ids, soroban_sdk::vec![&env, 2_u64, 1_u64]);
+        assert_eq!(page.total, 2);
+    }
+
+    #[test]
+    fn voter_proposals_page_clamps_limit() {
+        let (env, _token, _tc, contract_id, client, accounts) = bonded_env!();
+        let voter = accounts.user2;
+        // Seed a large history directly to isolate pagination from proposal limits.
+        env.as_contract(&contract_id, || {
+            let mut ids = soroban_sdk::Vec::new(&env);
+            for id in 1..=u64::from(MAX_VOTER_PAGE_SIZE) + 1 {
+                ids.push_back(id);
+            }
+            env.storage()
+                .persistent()
+                .set(&DataKey::VoterProposals(voter.clone()), &ids);
+        });
+        let page = client.proposals_for_voter(&voter, &0, &u32::MAX);
+        assert_eq!(page.ids.len(), MAX_VOTER_PAGE_SIZE);
+        assert_eq!(page.next_cursor, Some(MAX_VOTER_PAGE_SIZE));
+        assert_eq!(page.total, MAX_VOTER_PAGE_SIZE + 1);
+        let last = client.proposals_for_voter(&voter, &page.next_cursor.unwrap(), &u32::MAX);
+        assert_eq!(
+            last.ids,
+            soroban_sdk::vec![&env, u64::from(MAX_VOTER_PAGE_SIZE) + 1]
+        );
+        assert_eq!(last.next_cursor, None);
+    }
+
     // -------------------------------------------------------------------
     // Proposal vote receipts (Issue 606)
     // -------------------------------------------------------------------
@@ -5235,6 +6696,296 @@ mod tests {
         );
     }
 
+    /// Ids returned by the status query over a wide page, as a plain `std` vec.
+    fn ids_by_status(
+        client: &SorobanForgeDaoGovernanceClient<'_>,
+        state: ProposalState,
+    ) -> std::vec::Vec<u64> {
+        client
+            .get_proposal_ids_by_status(&state, &0, &100)
+            .iter()
+            .collect()
+    }
+
+    #[test]
+    fn proposal_ids_by_status_cover_every_state_and_follow_time() {
+        let (env, _token, _token_client, contract_id, client, accounts, target_id) = fresh_bond!();
+        let propose = |who: &Address| {
+            client.propose(
+                who,
+                &target_id,
+                &payload(&env),
+                &DURATION,
+                &soroban_sdk::Vec::new(&env),
+                &None,
+            )
+        };
+        let active_id = propose(&accounts.user1);
+        let succeeded_id = propose(&accounts.user1);
+        let defeated_id = propose(&accounts.user2);
+        let executed_id = propose(&accounts.user2);
+        let cancelled_id = propose(&accounts.user3);
+        let queued_id = propose(&accounts.user3);
+
+        client.vote(&succeeded_id, &accounts.user2, &true);
+        client.vote(&defeated_id, &accounts.user3, &false);
+        client.vote(&executed_id, &accounts.user3, &true);
+        client.cancel_proposal(&cancelled_id, &accounts.user3);
+        // `Queued` is reserved and no entrypoint reaches it yet, so write the
+        // state directly to prove the filter handles it.
+        env.as_contract(&contract_id, || {
+            let key = DataKey::Proposal(queued_id);
+            let mut proposal: Proposal = env.storage().persistent().get(&key).unwrap();
+            proposal.state = ProposalState::Queued;
+            env.storage().persistent().set(&key, &proposal);
+        });
+
+        let open = std::vec![active_id, succeeded_id, defeated_id, executed_id];
+        assert_eq!(ids_by_status(&client, ProposalState::Active), open);
+        assert_eq!(
+            ids_by_status(&client, ProposalState::Succeeded),
+            std::vec::Vec::<u64>::new()
+        );
+        assert_eq!(
+            ids_by_status(&client, ProposalState::Defeated),
+            std::vec::Vec::<u64>::new()
+        );
+        assert_eq!(
+            ids_by_status(&client, ProposalState::Executed),
+            std::vec::Vec::<u64>::new()
+        );
+        assert_eq!(
+            ids_by_status(&client, ProposalState::Cancelled),
+            std::vec![cancelled_id]
+        );
+        assert_eq!(
+            ids_by_status(&client, ProposalState::Queued),
+            std::vec![queued_id]
+        );
+
+        // Voting closes, but nobody has finalised yet: the status view still
+        // reports Active, and the query must agree with it.
+        env.ledger().set_timestamp(START + DURATION + 1);
+        assert_eq!(ids_by_status(&client, ProposalState::Active), open);
+        for id in 1..=6u64 {
+            let state = client.get_proposal_status(&id).state;
+            assert!(ids_by_status(&client, state).contains(&id));
+        }
+
+        client.execute(&succeeded_id);
+        client.execute(&defeated_id);
+        client.execute(&executed_id);
+        client.execute(&executed_id);
+
+        assert_eq!(
+            ids_by_status(&client, ProposalState::Active),
+            std::vec![active_id]
+        );
+        assert_eq!(
+            ids_by_status(&client, ProposalState::Succeeded),
+            std::vec![succeeded_id]
+        );
+        assert_eq!(
+            ids_by_status(&client, ProposalState::Defeated),
+            std::vec![defeated_id]
+        );
+        assert_eq!(
+            ids_by_status(&client, ProposalState::Executed),
+            std::vec![executed_id]
+        );
+        assert_eq!(
+            ids_by_status(&client, ProposalState::Cancelled),
+            std::vec![cancelled_id]
+        );
+        assert_eq!(
+            ids_by_status(&client, ProposalState::Queued),
+            std::vec![queued_id]
+        );
+    }
+
+    #[test]
+    fn proposal_ids_by_status_pages_are_bounded_and_validated() {
+        let (env, _token, _token_client, _contract_id, client, accounts, target_id) = fresh_bond!();
+        assert_eq!(
+            ids_by_status(&client, ProposalState::Active),
+            std::vec::Vec::<u64>::new()
+        );
+        for _ in 0..DEFAULT_MAX_ACTIVE_PROPOSALS {
+            client.propose(
+                &accounts.user1,
+                &target_id,
+                &payload(&env),
+                &DURATION,
+                &soroban_sdk::Vec::new(&env),
+                &None,
+            );
+        }
+        let page = |state: ProposalState, offset: u32, limit: u32| -> std::vec::Vec<u64> {
+            client
+                .get_proposal_ids_by_status(&state, &offset, &limit)
+                .iter()
+                .collect()
+        };
+
+        assert_eq!(page(ProposalState::Active, 0, 2), std::vec![1, 2]);
+        assert_eq!(page(ProposalState::Active, 2, 2), std::vec![3, 4]);
+        assert_eq!(page(ProposalState::Active, 4, 2), std::vec![5]);
+        assert_eq!(
+            page(ProposalState::Active, 5, 2),
+            std::vec::Vec::<u64>::new()
+        );
+        assert_eq!(
+            page(ProposalState::Active, u32::MAX, 2),
+            std::vec::Vec::<u64>::new()
+        );
+        assert_eq!(
+            page(ProposalState::Active, 0, u32::MAX),
+            std::vec![1, 2, 3, 4, 5]
+        );
+
+        // The page bounds the ids examined, not the ids returned: a window
+        // that holds non-matching proposals is shorter than `limit`.
+        client.cancel_proposal(&2, &accounts.user1);
+        client.cancel_proposal(&3, &accounts.user1);
+        assert_eq!(page(ProposalState::Active, 0, 3), std::vec![1]);
+        assert_eq!(page(ProposalState::Active, 3, 3), std::vec![4, 5]);
+        assert_eq!(page(ProposalState::Cancelled, 0, 3), std::vec![2, 3]);
+
+        let err = client
+            .try_get_proposal_ids_by_status(&ProposalState::Active, &0, &0)
+            .unwrap_err()
+            .unwrap();
+        assert_eq!(err, ForgeError::InvalidInput);
+
+        let events_before = env.events().all().events().len();
+        let sequence_before = env.ledger().sequence();
+        let _ = page(ProposalState::Active, 0, 5);
+        assert_eq!(env.events().all().events().len(), events_before);
+        assert_eq!(env.ledger().sequence(), sequence_before);
+    }
+
+    /// A 20-day voting period, and its length in 5-second ledgers.
+    const LONG_VOTE: u64 = 20 * 86_400;
+    const LONG_VOTE_LEDGERS: u32 = 345_600;
+
+    #[test]
+    fn ttl_boundary_instance_and_proposal_ttl_cover_long_voting_period() {
+        let (env, _token, _token_client, contract_id, client, accounts, target_id) = fresh_bond!();
+        let proposal_id = client.propose(
+            &accounts.user1,
+            &target_id,
+            &payload(&env),
+            &LONG_VOTE,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+        );
+        client.vote(&proposal_id, &accounts.user2, &true);
+
+        let (proposal_ttl, instance_ttl) = env.as_contract(&contract_id, || {
+            (
+                env.storage()
+                    .persistent()
+                    .get_ttl(&DataKey::Proposal(proposal_id)),
+                env.storage().instance().get_ttl(),
+            )
+        });
+        assert!(
+            proposal_ttl >= LONG_VOTE_LEDGERS,
+            "proposal TTL {proposal_ttl} is shorter than the voting period"
+        );
+        assert!(
+            instance_ttl >= LONG_VOTE_LEDGERS,
+            "instance TTL {instance_ttl} (receipts, snapshots) is shorter than the voting period"
+        );
+    }
+
+    #[test]
+    fn ttl_boundary_touch_extends_proposal_past_original_expiry() {
+        let (env, _token, _token_client, contract_id, client, accounts, target_id) = fresh_bond!();
+        let proposal_id = client.propose(
+            &accounts.user1,
+            &target_id,
+            &payload(&env),
+            &DURATION,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+        );
+        client.vote(&proposal_id, &accounts.user2, &true);
+
+        let key = DataKey::Proposal(proposal_id);
+        let initial_ttl =
+            env.as_contract(&contract_id, || env.storage().persistent().get_ttl(&key));
+        let original_live_until = env.ledger().sequence() + initial_ttl;
+
+        // Last ledger before the configured TTL elapses: still readable.
+        env.ledger().set_sequence_number(original_live_until - 1);
+        assert_eq!(
+            client.get_proposal(&proposal_id).state,
+            ProposalState::Active
+        );
+
+        client.touch_ttl(&proposal_id);
+        let extended_ttl =
+            env.as_contract(&contract_id, || env.storage().persistent().get_ttl(&key));
+        assert_eq!(extended_ttl, soroban_forge_shared_utils::BUMP_AMOUNT);
+
+        // Past the original expiry the keeper-extended entry is still there.
+        env.ledger().set_sequence_number(original_live_until + 1);
+        assert_eq!(
+            client.get_proposal(&proposal_id).state,
+            ProposalState::Active
+        );
+        assert!(client.has_voted(&proposal_id, &accounts.user2));
+    }
+
+    #[test]
+    fn ttl_boundary_receipts_and_snapshots_readable_across_idle_voting_period() {
+        let (env, _token, _token_client, _contract_id, client, accounts, target_id) = fresh_bond!();
+        let proposal_id = client.propose(
+            &accounts.user1,
+            &target_id,
+            &payload(&env),
+            &LONG_VOTE,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+        );
+        client.vote(&proposal_id, &accounts.user2, &true);
+
+        let start_sequence = env.ledger().sequence();
+        let vote_snapshot = client.get_vote_snapshot(&proposal_id, &accounts.user2);
+        let proposal_snapshot = client.get_proposal_snapshot(&proposal_id);
+        let assert_readable = || {
+            assert_eq!(client.get_proposal(&proposal_id).proposal_id, proposal_id);
+            assert!(client.has_voted(&proposal_id, &accounts.user2));
+            let receipt = client.get_vote_receipt(&proposal_id, &accounts.user2);
+            assert!(receipt.has_voted);
+            assert_eq!(receipt.support, Some(true));
+            assert_eq!(receipt.weight, FUNDS);
+            assert_eq!(
+                client.get_vote_snapshot(&proposal_id, &accounts.user2),
+                vote_snapshot
+            );
+            let current = client.get_proposal_snapshot(&proposal_id);
+            assert_eq!(current.snapshot_ledger, proposal_snapshot.snapshot_ledger);
+            assert_eq!(
+                current.snapshot_timestamp,
+                proposal_snapshot.snapshot_timestamp
+            );
+        };
+
+        // No activity at all: jump to the last ledger of the open vote ...
+        env.ledger()
+            .set_sequence_number(start_sequence + LONG_VOTE_LEDGERS - 1);
+        env.ledger().set_timestamp(START + LONG_VOTE - 1);
+        assert_readable();
+
+        // ... and to just after it has closed.
+        env.ledger()
+            .set_sequence_number(start_sequence + LONG_VOTE_LEDGERS + 1);
+        env.ledger().set_timestamp(START + LONG_VOTE + 1);
+        assert_readable();
+    }
+
     #[test]
     fn touch_ttl_extends_and_keeps_state_intact() {
         let (env, _token, _tc, _contract_id, client, accounts, target_id) = fresh_bond!();
@@ -5804,6 +7555,334 @@ mod tests {
             client.try_get_proposals_batch(&oversized),
             Err(Ok(ForgeError::InvalidInput))
         );
+    }
+    #[test]
+    fn guardian_set_clear_and_veto_succeeded_proposal() {
+        let (env, _token, tc, contract_id, client, accounts, target_id) = fresh_bond!();
+        env.mock_all_auths();
+
+        let guardian = Address::generate(&env);
+        assert_eq!(client.get_guardian(), None);
+
+        client.set_guardian(&Some(guardian.clone()));
+        assert_eq!(client.get_guardian(), Some(guardian.clone()));
+
+        let proposal_id = client.propose(
+            &accounts.user1,
+            &target_id,
+            &soroban_sdk::Bytes::from_slice(&env, b"action"),
+            &DURATION,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+        );
+        client.vote(&proposal_id, &accounts.user1, &true);
+        env.ledger().set_timestamp(START + DURATION + 1);
+        client.execute(&proposal_id); // Active -> Succeeded
+        assert_eq!(
+            client.get_proposal(&proposal_id).state,
+            ProposalState::Succeeded
+        );
+
+        client.veto_proposal(&proposal_id);
+        let veto_events_len = env.events().all().events().len();
+        assert!(veto_events_len >= 2);
+
+        assert_eq!(
+            client.get_proposal(&proposal_id).state,
+            ProposalState::Vetoed
+        );
+        assert_eq!(
+            client.get_proposal(&proposal_id).bond_state,
+            BondState::Forfeited
+        );
+        assert_eq!(tc.balance(&accounts.deployer), BOND);
+        assert_eq!(tc.balance(&contract_id), 0);
+        assert_eq!(bond_held(&env, &contract_id), 0);
+
+        // Vetoed proposal cannot be executed or vetoed again.
+        assert_eq!(
+            client.try_execute(&proposal_id),
+            Err(Ok(ForgeError::InvalidInput))
+        );
+        assert_eq!(
+            client.try_veto_proposal(&proposal_id),
+            Err(Ok(ForgeError::InvalidInput))
+        );
+
+        // Clearing guardian removes guardian role.
+        client.set_guardian(&None);
+        assert_eq!(client.get_guardian(), None);
+        assert_eq!(
+            client.try_veto_proposal(&proposal_id),
+            Err(Ok(ForgeError::Unauthorized))
+        );
+    }
+
+    #[test]
+    fn veto_rejects_non_guardian_and_non_succeeded_states() {
+        let (env, _token, _tc, _contract_id, client, accounts, target_id) = fresh_bond!();
+        env.mock_all_auths();
+
+        let guardian = Address::generate(&env);
+        client.set_guardian(&Some(guardian));
+
+        // Active proposal cannot be vetoed.
+        let active_id = client.propose(
+            &accounts.user1,
+            &target_id,
+            &soroban_sdk::Bytes::from_slice(&env, b"active"),
+            &DURATION,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+        );
+        assert_eq!(
+            client.try_veto_proposal(&active_id),
+            Err(Ok(ForgeError::InvalidInput))
+        );
+
+        // Executed proposal cannot be vetoed.
+        let exec_id = client.propose(
+            &accounts.user2,
+            &target_id,
+            &soroban_sdk::Bytes::from_slice(&env, b"exec"),
+            &DURATION,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+        );
+        client.vote(&exec_id, &accounts.user2, &true);
+        env.ledger().set_timestamp(START + DURATION + 1);
+        client.execute(&exec_id); // Active -> Succeeded
+        client.execute(&exec_id); // Succeeded -> Executed
+        assert_eq!(client.get_proposal(&exec_id).state, ProposalState::Executed);
+        assert_eq!(
+            client.try_veto_proposal(&exec_id),
+            Err(Ok(ForgeError::InvalidInput))
+        );
+
+        // Unauthenticated veto call is rejected when auths are not mocked.
+        let env_strict = Env::default();
+        let id_strict = env_strict.register(DaoGovernance, ());
+        let client_strict = DaoGovernanceClient::new(&env_strict, &id_strict);
+        let token_strict = Address::generate(&env_strict);
+        client_strict.initialize(&token_strict);
+        assert!(client_strict.try_veto_proposal(&1).is_err());
+    }
+
+    #[test]
+    fn veto_emits_events_and_rejects_non_guardian_auth() {
+        use soroban_sdk::testutils::{MockAuth, MockAuthInvoke};
+        use soroban_sdk::IntoVal;
+
+        let (env, _token, tc, contract_id, client, accounts, target_id) = fresh_bond!();
+        let guardian = Address::generate(&env);
+        let impostor = Address::generate(&env);
+
+        env.mock_all_auths();
+        client.set_guardian(&Some(guardian.clone()));
+
+        let proposal_id = client.propose(
+            &accounts.user1,
+            &target_id,
+            &Bytes::from_slice(&env, b"veto-me"),
+            &DURATION,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+        );
+        client.vote(&proposal_id, &accounts.user1, &true);
+        env.ledger().set_timestamp(START + DURATION + 1);
+        client.execute(&proposal_id); // Active -> Succeeded
+
+        // Non-guardian / impostor auth is rejected on veto_proposal.
+        env.mock_auths(&[MockAuth {
+            address: &impostor,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "veto_proposal",
+                args: (proposal_id,).into_val(&env),
+                sub_invokes: &[],
+            },
+        }]);
+        assert!(client.try_veto_proposal(&proposal_id).is_err());
+        assert_eq!(
+            client.get_proposal(&proposal_id).state,
+            ProposalState::Succeeded
+        );
+
+        // Guardian vetoes succeeded proposal with explicit auth and forfeits bond.
+        env.mock_auths(&[MockAuth {
+            address: &guardian,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "veto_proposal",
+                args: (proposal_id,).into_val(&env),
+                sub_invokes: &[],
+            },
+        }]);
+        client.veto_proposal(&proposal_id);
+        assert!(env.events().all().events().len() >= 2);
+
+        assert_eq!(
+            client.get_proposal(&proposal_id).state,
+            ProposalState::Vetoed
+        );
+        assert_eq!(
+            client.get_proposal(&proposal_id).bond_state,
+            BondState::Forfeited
+        );
+        assert_eq!(tc.balance(&accounts.deployer), BOND);
+    }
+
+    #[test]
+    fn supermajority_threshold_bounds_and_policy_isolation() {
+        let (_env, _token, _token_client, _contract_id, client, _accounts, _target_id) =
+            fresh_bond!();
+
+        assert_eq!(client.get_supermajority_threshold(), None);
+
+        assert_eq!(
+            client
+                .try_set_supermajority_threshold(&Some(4_999))
+                .unwrap_err()
+                .unwrap(),
+            ForgeError::InvalidInput
+        );
+        assert_eq!(
+            client
+                .try_set_supermajority_threshold(&Some(10_001))
+                .unwrap_err()
+                .unwrap(),
+            ForgeError::InvalidInput
+        );
+
+        let before_policy = client.get_governance_policy();
+        client.set_supermajority_threshold(&Some(6_000));
+        assert_eq!(client.get_supermajority_threshold(), Some(6_000));
+        assert_eq!(client.get_governance_policy(), before_policy);
+
+        client.set_supermajority_threshold(&None);
+        assert_eq!(client.get_supermajority_threshold(), None);
+        assert_eq!(client.get_governance_policy(), before_policy);
+    }
+
+    #[test]
+    fn supermajority_threshold_rejects_ties_and_never_changes_open_votes() {
+        let (env, token, _token_client, _contract_id, client, accounts, target_id) = fresh_bond!();
+        let token_sac = soroban_sdk::token::StellarAssetClient::new(&env, &token);
+        let propose = || {
+            client.propose(
+                &accounts.user1,
+                &target_id,
+                &payload(&env),
+                &DURATION,
+                &soroban_sdk::Vec::new(&env),
+                &None,
+            )
+        };
+        let vote = |id: u64, support: bool, weight: i128| {
+            let voter = Address::generate(&env);
+            token_sac.mint(&voter, &weight);
+            client.vote(&id, &voter, &support);
+        };
+
+        // Opened with no threshold: stays on a simple majority.
+        let before = propose();
+        client.set_supermajority_threshold(&Some(5_000));
+        let tied = propose();
+        client.set_supermajority_threshold(&Some(9_000));
+        vote(before, true, 51);
+        vote(before, false, 49);
+        vote(tied, true, 50);
+        vote(tied, false, 50);
+
+        env.ledger().set_timestamp(START + DURATION);
+        client.execute(&before);
+        client.execute(&tied);
+        assert_eq!(client.get_proposal(&before).state, ProposalState::Succeeded);
+        assert_eq!(client.get_proposal(&tied).state, ProposalState::Defeated);
+    }
+
+    #[test]
+    fn supermajority_threshold_exact_and_just_below_and_default() {
+        let (env, token, _token_client, _contract_id, client, accounts, target_id) = fresh_bond!();
+        let deps = soroban_sdk::Vec::new(&env);
+        let token_sac = soroban_sdk::token::StellarAssetClient::new(&env, &token);
+
+        // Default (None): simple strict majority (> 50%) passes
+        let v_def_for = soroban_sdk::Address::generate(&env);
+        let v_def_against = soroban_sdk::Address::generate(&env);
+        token_sac.mint(&v_def_for, &501);
+        token_sac.mint(&v_def_against, &499);
+
+        let p_default = client.propose(
+            &accounts.user1,
+            &target_id,
+            &payload(&env),
+            &DURATION,
+            &deps,
+            &None,
+        );
+        client.vote(&p_default, &v_def_for, &true);
+        client.vote(&p_default, &v_def_against, &false);
+
+        env.ledger()
+            .set_timestamp(env.ledger().timestamp() + DURATION + 1);
+        client.execute(&p_default);
+        assert_eq!(
+            client.get_proposal(&p_default).state,
+            ProposalState::Succeeded
+        );
+
+        client.set_supermajority_threshold(&Some(6_000));
+        assert_eq!(client.get_supermajority_threshold(), Some(6_000));
+
+        // Exactly at 60.00% (600 for vs 400 against -> 600/1000 = 60%)
+        let v_for = soroban_sdk::Address::generate(&env);
+        let v_against = soroban_sdk::Address::generate(&env);
+        token_sac.mint(&v_for, &600);
+        token_sac.mint(&v_against, &400);
+        let p_exact = client.propose(
+            &accounts.user1,
+            &target_id,
+            &payload(&env),
+            &DURATION,
+            &deps,
+            &None,
+        );
+        client.vote(&p_exact, &v_for, &true);
+        client.vote(&p_exact, &v_against, &false);
+
+        let prop_exact_before = client.get_proposal(&p_exact);
+        assert_eq!(prop_exact_before.for_votes, 600);
+        assert_eq!(prop_exact_before.against_votes, 400);
+
+        env.ledger()
+            .set_timestamp(env.ledger().timestamp() + DURATION + 1);
+        client.execute(&p_exact);
+        assert_eq!(
+            client.get_proposal(&p_exact).state,
+            ProposalState::Succeeded
+        );
+
+        // Just below 60.00% (599 for vs 401 against -> 59.9% < 60.0%)
+        let v_for_low = soroban_sdk::Address::generate(&env);
+        let v_against_high = soroban_sdk::Address::generate(&env);
+        token_sac.mint(&v_for_low, &599);
+        token_sac.mint(&v_against_high, &401);
+        let p_below = client.propose(
+            &accounts.user1,
+            &target_id,
+            &payload(&env),
+            &DURATION,
+            &deps,
+            &None,
+        );
+        client.vote(&p_below, &v_for_low, &true);
+        client.vote(&p_below, &v_against_high, &false);
+
+        env.ledger()
+            .set_timestamp(env.ledger().timestamp() + DURATION + 1);
+        client.execute(&p_below);
+        assert_eq!(client.get_proposal(&p_below).state, ProposalState::Defeated);
     }
 }
 

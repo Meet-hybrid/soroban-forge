@@ -948,3 +948,288 @@ fn charge_catchup_authorization_tree_contains_only_the_provider() {
         )],
     );
 }
+
+// ---- #971: negative authorization for the remaining entrypoints ----
+
+fn arm_wrong_signer(
+    env: &Env,
+    contract_id: &Address,
+    wrong: &Address,
+    fn_name: &str,
+    args: soroban_sdk::Vec<soroban_sdk::Val>,
+) {
+    env.mock_auths(&[MockAuth {
+        address: wrong,
+        invoke: &MockAuthInvoke {
+            contract: contract_id,
+            fn_name,
+            args,
+            sub_invokes: &[],
+        },
+    }]);
+}
+
+#[test]
+fn set_grace_period_rejects_non_subscriber() {
+    let (env, token, contract_id, client, accounts) = setup!();
+    let id = client.subscribe(&accounts.user1, &accounts.user2, &token, &AMOUNT, &PERIOD);
+    arm_wrong_signer(
+        &env,
+        &contract_id,
+        &accounts.user2,
+        "set_grace_period",
+        (id, 500_u64).into_val(&env),
+    );
+    assert_auth_abort!(client.try_set_grace_period(&id, &500));
+}
+
+#[test]
+fn propose_and_cancel_provider_change_reject_non_subscriber() {
+    let (env, token, contract_id, client, accounts) = setup!();
+    let id = client.subscribe(&accounts.user1, &accounts.user2, &token, &AMOUNT, &PERIOD);
+    arm_wrong_signer(
+        &env,
+        &contract_id,
+        &accounts.user2,
+        "propose_provider",
+        (id, &accounts.user3).into_val(&env),
+    );
+    assert_auth_abort!(client.try_propose_provider(&id, &accounts.user3));
+    env.mock_all_auths_allowing_non_root_auth();
+    client.propose_provider(&id, &accounts.user3);
+    arm_wrong_signer(
+        &env,
+        &contract_id,
+        &accounts.user3,
+        "cancel_provider_change",
+        (id,).into_val(&env),
+    );
+    assert_auth_abort!(client.try_cancel_provider_change(&id));
+    assert_eq!(client.pending_provider(&id), Some(accounts.user3.clone()));
+}
+
+#[test]
+fn accept_provider_rejects_non_pending_provider() {
+    let (env, token, contract_id, client, accounts) = setup!();
+    let id = client.subscribe(&accounts.user1, &accounts.user2, &token, &AMOUNT, &PERIOD);
+    client.propose_provider(&id, &accounts.user3);
+    arm_wrong_signer(
+        &env,
+        &contract_id,
+        &accounts.user2,
+        "accept_provider",
+        (id, &accounts.user3).into_val(&env),
+    );
+    assert_auth_abort!(client.try_accept_provider(&id, &accounts.user3));
+}
+
+#[test]
+fn set_rollover_cap_rejects_non_subscriber() {
+    let (env, token, contract_id, client, accounts) = setup!();
+    let id = client.subscribe(&accounts.user1, &accounts.user2, &token, &AMOUNT, &PERIOD);
+    let metric = Symbol::new(&env, "calls");
+    arm_wrong_signer(
+        &env,
+        &contract_id,
+        &accounts.user2,
+        "set_rollover_cap",
+        (id, &metric, 10_u64).into_val(&env),
+    );
+    assert_auth_abort!(client.try_set_rollover_cap(&id, &metric, &10));
+}
+
+#[test]
+fn subscribe_with_trial_rejects_non_subscriber() {
+    let (env, token, contract_id, client, accounts) = setup!();
+    arm_wrong_signer(
+        &env,
+        &contract_id,
+        &accounts.user2,
+        "subscribe_with_trial",
+        (
+            &accounts.user1,
+            &accounts.user2,
+            &token,
+            AMOUNT,
+            PERIOD,
+            100_u64,
+        )
+            .into_val(&env),
+    );
+    assert_auth_abort!(client.try_subscribe_with_trial(
+        &accounts.user1,
+        &accounts.user2,
+        &token,
+        &AMOUNT,
+        &PERIOD,
+        &100
+    ));
+}
+
+#[test]
+fn change_plan_rejects_missing_either_signature() {
+    let (env, token, contract_id, client, accounts) = setup!();
+    let id = client.subscribe(&accounts.user1, &accounts.user2, &token, &AMOUNT, &PERIOD);
+    // Subscriber only: provider consent missing.
+    arm_wrong_signer(
+        &env,
+        &contract_id,
+        &accounts.user1,
+        "change_plan",
+        (id, AMOUNT + 1).into_val(&env),
+    );
+    assert_auth_abort!(client.try_change_plan(&id, &(AMOUNT + 1)));
+    // Provider only: subscriber consent missing.
+    arm_wrong_signer(
+        &env,
+        &contract_id,
+        &accounts.user2,
+        "change_plan",
+        (id, AMOUNT + 1).into_val(&env),
+    );
+    assert_auth_abort!(client.try_change_plan(&id, &(AMOUNT + 1)));
+    assert_eq!(client.get_subscription(&id).amount, AMOUNT);
+}
+
+#[test]
+fn change_to_plan_rejects_missing_either_signature() {
+    let (env, token, contract_id, client, accounts) = setup!();
+    let original = client.create_plan(
+        &accounts.user2,
+        &token,
+        &AMOUNT,
+        &PERIOD,
+        &soroban_sdk::Vec::new(&env),
+    );
+    let target = client.create_plan(
+        &accounts.user2,
+        &token,
+        &(AMOUNT + 1),
+        &PERIOD,
+        &soroban_sdk::Vec::new(&env),
+    );
+    let id = client.subscribe_to_plan(&original, &accounts.user1);
+    // Subscriber only, then provider only.
+    for signer in [&accounts.user1, &accounts.user2] {
+        arm_wrong_signer(
+            &env,
+            &contract_id,
+            signer,
+            "change_to_plan",
+            (id, target).into_val(&env),
+        );
+        assert_auth_abort!(client.try_change_to_plan(&id, &target));
+    }
+    assert_eq!(client.get_subscription(&id).amount, AMOUNT);
+}
+
+#[test]
+fn plan_enrollment_and_withdrawal_reject_wrong_signers() {
+    let (env, token, contract_id, client, accounts) = setup!();
+    let plan_id = client.create_plan(
+        &accounts.user2,
+        &token,
+        &AMOUNT,
+        &PERIOD,
+        &soroban_sdk::Vec::new(&env),
+    );
+
+    arm_wrong_signer(
+        &env,
+        &contract_id,
+        &accounts.user2,
+        "subscribe_to_plan",
+        (plan_id, &accounts.user1).into_val(&env),
+    );
+    assert_auth_abort!(client.try_subscribe_to_plan(&plan_id, &accounts.user1));
+
+    arm_wrong_signer(
+        &env,
+        &contract_id,
+        &accounts.user1,
+        "cancel_plan",
+        (plan_id,).into_val(&env),
+    );
+    assert_auth_abort!(client.try_cancel_plan(&plan_id));
+    assert!(client.get_plan(&plan_id).active);
+}
+
+#[test]
+fn auto_topup_configure_and_disable_reject_non_subscriber() {
+    let (env, token, contract_id, client, accounts) = setup!();
+    let id = client.subscribe(&accounts.user1, &accounts.user2, &token, &AMOUNT, &PERIOD);
+    client.deposit(&id, &AMOUNT);
+    arm_wrong_signer(
+        &env,
+        &contract_id,
+        &accounts.user2,
+        "configure_auto_topup",
+        (id, 10_i128, AMOUNT).into_val(&env),
+    );
+    assert_auth_abort!(client.try_configure_auto_topup(&id, &10, &AMOUNT));
+    env.mock_all_auths_allowing_non_root_auth();
+    client.configure_auto_topup(&id, &10, &AMOUNT);
+    arm_wrong_signer(
+        &env,
+        &contract_id,
+        &accounts.user2,
+        "disable_auto_topup",
+        (id,).into_val(&env),
+    );
+    assert_auth_abort!(client.try_disable_auto_topup(&id));
+    assert!(client.get_auto_topup(&id).is_some());
+}
+
+#[test]
+fn cancel_by_provider_rejects_subscriber_signature() {
+    let (env, token, contract_id, client, accounts) = setup!();
+    let id = client.subscribe(&accounts.user1, &accounts.user2, &token, &AMOUNT, &PERIOD);
+    arm_wrong_signer(
+        &env,
+        &contract_id,
+        &accounts.user1,
+        "cancel_by_provider",
+        (id,).into_val(&env),
+    );
+    assert_auth_abort!(client.try_cancel_by_provider(&id));
+    assert_eq!(
+        client.get_subscription(&id).status,
+        SubscriptionStatus::Active
+    );
+}
+
+#[test]
+fn recover_surplus_rejects_non_subscriber_and_auths_show_subscriber_only() {
+    let (env, token, contract_id, client, accounts) = setup!();
+    let id = client.subscribe(&accounts.user1, &accounts.user2, &token, &AMOUNT, &PERIOD);
+    client.deposit(&id, &(AMOUNT * 2));
+    arm_wrong_signer(
+        &env,
+        &contract_id,
+        &accounts.user2,
+        "recover_surplus",
+        (id,).into_val(&env),
+    );
+    assert_auth_abort!(client.try_recover_surplus(&id));
+    assert_eq!(
+        client.get_subscription(&id).prepaid_balance,
+        Some(AMOUNT * 2)
+    );
+
+    env.mock_all_auths_allowing_non_root_auth();
+    assert_eq!(client.recover_surplus(&id), AMOUNT);
+    assert_eq!(
+        env.auths(),
+        [(
+            accounts.user1.clone(),
+            AuthorizedInvocation {
+                function: AuthorizedFunction::Contract((
+                    contract_id.clone(),
+                    Symbol::new(&env, "recover_surplus"),
+                    (id,).into_val(&env),
+                )),
+                sub_invocations: std::vec![],
+            },
+        )],
+    );
+}

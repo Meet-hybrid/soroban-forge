@@ -8,3 +8,6 @@
 Naming conventions:
 - `ESCROW_<id>_DATA` for persistent entries
 - `ESCROW_<id>_PARTIES` for party lists
+
+For operational TTL maintenance, alert thresholds, and archival recovery, see
+[TTL Keeper Operations Runbook](../ops/ttl-keeper-runbook.md).
