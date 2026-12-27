@@ -60,6 +60,10 @@ fn dao_dispatch_failure_rolls_back_and_retry_composes_successfully() {
         .map(|holder| token_client.balance(holder))
         .sum::<i128>();
 
+    // Vote weight is snapshotted at proposal creation, so the voter needs a
+    // checkpoint from an earlier ledger.
+    dao.checkpoint(&accounts.user2);
+    env.ledger().with_mut(|l| l.sequence_number += 1);
     let action = Bytes::from_slice(&env, b"settle-royalties");
     let proposal_id = dao.propose(
         &accounts.user1,

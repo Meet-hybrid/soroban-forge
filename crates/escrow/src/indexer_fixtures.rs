@@ -365,6 +365,50 @@ fn generate() -> serde_json::Value {
         });
     }
 
+    // Scenario H — milestone v2: create -> deposit -> approve(0) ->
+    //              execute(1, after deadline) -> approve(2) -> Completed.
+    {
+        let (env, escrow, token) = rig();
+        let client = SorobanForgeEscrowClient::new(&env, &escrow);
+        b.register_contract(&escrow);
+        b.register_contract(&token);
+        let (buyer, seller, arbiter) = parties(&env);
+        b.step(&env, &escrow, 8000, "0000000000008000", || {
+            StellarAssetClient::new(&env, &token).mint(&buyer, &AMOUNT);
+        });
+        let milestone_deadline_1 = START + 500;
+        let id = b.step(&env, &escrow, 8001, "0000000000008001", || {
+            let mut amounts = soroban_sdk::Vec::new(&env);
+            amounts.push_back(300_i128);
+            amounts.push_back(300_i128);
+            amounts.push_back(400_i128);
+            let mut deadlines = soroban_sdk::Vec::new(&env);
+            // milestone 0: no keeper path.
+            deadlines.push_back(0_u64);
+            // milestone 1: deadline at START + 500.
+            deadlines.push_back(milestone_deadline_1);
+            // milestone 2: no keeper path.
+            deadlines.push_back(0_u64);
+            client.create_milestone_escrow_v2(
+                &buyer, &seller, &arbiter, &token, &amounts, &deadlines, &TIMEOUT,
+            )
+        });
+        b.step(&env, &escrow, 8002, "0000000000008002", || {
+            client.deposit(&id);
+        });
+        b.step(&env, &escrow, 8003, "0000000000008003", || {
+            client.approve_milestone(&id, &0);
+        });
+        // Advance past milestone 1's deadline.
+        env.ledger().set_timestamp(milestone_deadline_1 + 1);
+        b.step(&env, &escrow, 8004, "0000000000008004", || {
+            client.execute_milestone(&id, &1);
+        });
+        b.step(&env, &escrow, 8005, "0000000000008005", || {
+            client.approve_milestone(&id, &2);
+        });
+    }
+
     serde_json::json!({
         "schema": 1,
         "description":
@@ -497,14 +541,16 @@ fn indexer_fixtures_regenerate_and_are_stable() {
     let fixture = build_fixture();
 
     let expected = [
-        ("escrow_created", 7u64),
-        ("deposited", 6),
-        ("released", 2),
+        ("escrow_created", 8u64),
+        ("deposited", 7),
+        ("released", 3),
         ("partially_released", 2),
         ("refunded", 2),
         ("disputed", 2),
         ("resolved", 2),
         ("cancelled", 1),
+        ("milestone_released", 2),
+        ("milestone_executed", 1),
     ];
     let mut counts = std::collections::BTreeMap::<String, u64>::new();
     let mut escrow_events = 0u64;
@@ -530,6 +576,8 @@ fn indexer_fixtures_regenerate_and_are_stable() {
             "disputed",
             "resolved",
             "cancelled",
+            "milestone_released",
+            "milestone_executed",
         ]
         .contains(&name.as_str())
         {

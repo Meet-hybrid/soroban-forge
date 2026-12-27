@@ -44,6 +44,7 @@ function guideSamples(): Sample[] {
 
 const SALE_QUOTE = {
   gross: 25_000_000n,
+  minimum_sale_amount: 0n,
   royalty_amount: 2_500_000n,
   royalty_bps: 1000n,
   seller_net: 22_500_000n,

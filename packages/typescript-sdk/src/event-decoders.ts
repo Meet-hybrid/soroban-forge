@@ -30,10 +30,14 @@ export interface ForgeAbiTypeMap {
   u32: number;
   u64: bigint;
   /** `Option<u64>`: `None` is encoded as `Void` and decodes to `null`. */
+  "option<u32>": number | null;
   "option<u64>": bigint | null;
+  /** `Option<Address>`: `None` is encoded as `Void` and decodes to `null`. */
+  "option<address>": string | null;
   i128: bigint;
   bool: boolean;
   address: string;
+  bytesN: Uint8Array;
   symbol: string;
   "udt:EscrowData": ForgeStruct;
   "udt:BasketEscrowData": ForgeStruct;
@@ -41,6 +45,7 @@ export interface ForgeAbiTypeMap {
   "udt:ProposalState": ForgeEnum;
   "vec<udt:MetricQuota>": ForgeVec;
   "vec<udt:RoyaltyShare>": ForgeVec;
+  "vec<tuple<i128,u32>>": ForgeVec;
 }
 export type ForgeAbiType = keyof ForgeAbiTypeMap;
 
@@ -60,6 +65,8 @@ const SUBSCRIPTION_BALANCE = {
 } as const;
 
 export const ESCROW_EVENT_SPECS = {
+  ArbiterRegistered: { topics: 1, fields: { arbiter: "address" } },
+  ArbiterRemoved: { topics: 1, fields: { arbiter: "address" } },
   ArbiterReplaced: {
     topics: 1,
     fields: {
@@ -68,6 +75,7 @@ export const ESCROW_EVENT_SPECS = {
       new_arbiter: "address",
     },
   },
+  ArbiterSelected: { topics: 1, fields: { escrow_id: "u64", arbiter: "address" } },
   BasketCancelled: { topics: 1, fields: BASKET_DATA },
   BasketCreated: { topics: 1, fields: BASKET_DATA },
   BasketDeposited: { topics: 1, fields: BASKET_DATA },
@@ -108,6 +116,10 @@ export const ESCROW_EVENT_SPECS = {
   },
   Disputed: { topics: 1, fields: ESCROW_DATA },
   EscrowCreated: { topics: 1, fields: ESCROW_DATA },
+  MilestoneExecuted: {
+    topics: 1,
+    fields: { escrow_id: "u64", index: "u32", amount: "i128" },
+  },
   MilestoneReleased: {
     topics: 1,
     fields: { escrow_id: "u64", index: "u32", amount: "i128" },
@@ -202,6 +214,15 @@ export const VESTING_EVENT_SPECS = {
       duration: "u64",
     },
   },
+  TrancheClaimed: {
+    topics: 2,
+    fields: {
+      schedule_id: "u64",
+      tranche_index: "u32",
+      beneficiary: "address",
+      amount: "i128",
+    },
+  },
   TrancheRevoked: {
     topics: 2,
     fields: {
@@ -209,6 +230,15 @@ export const VESTING_EVENT_SPECS = {
       funder: "address",
       unlocked_at_revocation: "i128",
       refunded_to_funder: "i128",
+    },
+  },
+  TrancheVestingCreated: {
+    topics: 2,
+    fields: {
+      schedule_id: "u64",
+      beneficiary: "address",
+      total_amount: "i128",
+      tranche_count: "u32",
     },
   },
 } as const;
@@ -289,10 +319,39 @@ export const SUBSCRIPTION_EVENT_SPECS = {
     },
   },
   Deposited: { topics: 1, fields: SUBSCRIPTION_BALANCE },
+  PlanCancelled: {
+    topics: 2,
+    fields: { plan_id: "u64", provider: "address" },
+  },
   PlanChanged: {
     topics: 1,
     fields: {
       subscription_id: "u64",
+      old_amount: "i128",
+      new_amount: "i128",
+      credit: "i128",
+    },
+  },
+  PlanCreated: {
+    topics: 2,
+    fields: {
+      plan_id: "u64",
+      provider: "address",
+      token: "address",
+      amount: "i128",
+      period: "u64",
+      quotas: "vec<udt:MetricQuota>",
+    },
+  },
+  PlanSubscribed: {
+    topics: 2,
+    fields: { subscription_id: "u64", plan_id: "u64", amount: "i128" },
+  },
+  TierChanged: {
+    topics: 2,
+    fields: {
+      subscription_id: "u64",
+      plan_id: "u64",
       old_amount: "i128",
       new_amount: "i128",
       credit: "i128",
@@ -323,6 +382,10 @@ export const SUBSCRIPTION_EVENT_SPECS = {
 } as const;
 
 export const MARKETPLACE_EVENT_SPECS = {
+  MaxRoyaltyCapChanged: {
+    topics: 1,
+    fields: { collection: "address", old_cap: "u32", new_cap: "u32" },
+  },
   RecipientRotationAccepted: {
     topics: 1,
     fields: {
@@ -359,6 +422,23 @@ export const MARKETPLACE_EVENT_SPECS = {
       total_bps: "u32",
     },
   },
+  RoyaltyTiersCleared: {
+    topics: 1,
+    fields: {
+      collection: "address",
+      old_tiers: "vec<tuple<i128,u32>>",
+      new_tiers: "vec<tuple<i128,u32>>",
+    },
+  },
+  RoyaltyIncreaseScheduled: {
+    topics: 1,
+    fields: {
+      collection: "address",
+      recipient: "address",
+      bps: "u32",
+      effective_at: "u64",
+    },
+  },
   SaleSettled: {
     topics: 1,
     fields: {
@@ -375,6 +455,10 @@ export const MARKETPLACE_EVENT_SPECS = {
 } as const;
 
 export const DAO_EVENT_SPECS = {
+  BalanceCheckpointed: {
+    topics: 1,
+    fields: { account: "address", ledger: "u32", balance: "i128" },
+  },
   BondPosted: {
     topics: 1,
     fields: { proposal_id: "u64", token: "address", amount: "i128" },
@@ -402,6 +486,7 @@ export const DAO_EVENT_SPECS = {
       against_votes: "i128",
     },
   },
+  GuardianUpdated: { topics: 0, fields: { guardian: "option<address>" } },
   PolicyUpdated: {
     topics: 0,
     fields: {
@@ -410,9 +495,33 @@ export const DAO_EVENT_SPECS = {
       voting_period: "u64",
     },
   },
+  GovernanceChangeAccepted: {
+    topics: 1,
+    fields: { previous: "address", current: "address" },
+  },
+  GovernanceChangeCancelled: {
+    topics: 1,
+    fields: { current: "address", cancelled: "address" },
+  },
+  GovernanceChangeProposed: {
+    topics: 1,
+    fields: { current: "address", proposed: "address" },
+  },
   Proposed: {
     topics: 1,
     fields: { proposal_id: "u64", data: "udt:Proposal" },
+  },
+  ProposalVetoed: {
+    topics: 1,
+    fields: { proposal_id: "u64", guardian: "address" },
+  },
+  SnapshotRecorded: {
+    topics: 1,
+    fields: { proposal_id: "u64", snapshot_ledger: "u32" },
+  },
+  SupermajorityThresholdUpdated: {
+    topics: 0,
+    fields: { threshold_bps: "option<u32>" },
   },
   Undelegated: {
     topics: 1,
@@ -426,6 +535,14 @@ export const DAO_EVENT_SPECS = {
       support: "bool",
       weight: "i128",
     },
+  },
+  VoteAbstained: {
+    topics: 2,
+    fields: { proposal_id: "u64", voter: "address", weight: "i128" },
+  },
+  VoteReason: {
+    topics: 2,
+    fields: { proposal_id: "u64", voter: "address", reason_hash: "bytesN" },
   },
   VoteRevised: {
     topics: 1,
@@ -538,10 +655,13 @@ export type ForgeEventDecodeResult = EventDecodeResult<ForgeContractEvent>;
 const SCVAL_KINDS: Record<ForgeAbiType, ReadonlyArray<string>> = {
   u32: ["scvU32"],
   u64: ["scvU64"],
+  "option<u32>": ["scvU32", "scvVoid"],
   "option<u64>": ["scvU64", "scvVoid"],
+  "option<address>": ["scvAddress", "scvVoid"],
   i128: ["scvI128"],
   bool: ["scvBool"],
   address: ["scvAddress"],
+  bytesN: ["scvBytes"],
   symbol: ["scvSymbol"],
   "udt:EscrowData": ["scvMap"],
   "udt:BasketEscrowData": ["scvMap"],
@@ -549,6 +669,7 @@ const SCVAL_KINDS: Record<ForgeAbiType, ReadonlyArray<string>> = {
   "udt:ProposalState": ["scvVec", "scvU32"],
   "vec<udt:MetricQuota>": ["scvVec"],
   "vec<udt:RoyaltyShare>": ["scvVec"],
+  "vec<tuple<i128,u32>>": ["scvVec"],
 };
 
 /** `EscrowCreated` -> `escrow_created`: the symbol a contract publishes in `topic[0]`. */
@@ -590,7 +711,11 @@ function convertField(
     };
   }
   try {
-    return { value: scValToNative(value) };
+    const nativeValue = scValToNative(value);
+    if (abiType === "bytesN" && (!(nativeValue instanceof Uint8Array) || nativeValue.byteLength !== 32)) {
+      return { message: `field '${field}' (bytesN) must contain exactly 32 bytes` };
+    }
+    return { value: nativeValue };
   } catch (error) {
     return {
       message: `field '${field}' could not be decoded: ${error instanceof Error ? error.message : String(error)}`,

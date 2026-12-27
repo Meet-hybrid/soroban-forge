@@ -10,7 +10,7 @@ pub mod types;
 #[cfg(any(test, feature = "testutils"))]
 pub mod fixtures;
 
-pub use errors::ForgeError;
+pub use errors::{ErrorCategory, ForgeError, RpcErrorKind, SdkError};
 pub use storage::xdr_round_trip;
 pub use token::{transfer_from_contract, transfer_to_contract, transfer_tokens};
 pub use ttl::{bump_entry, TTLHelper, BUMP_AMOUNT, BUMP_THRESHOLD, DAY_IN_LEDGERS, DEFAULT_TTL};

@@ -142,6 +142,7 @@ fn create_records_ordered_schedule_and_total() {
             Milestone {
                 index: index as u32,
                 amount: *amount,
+                deadline: 0,
                 status: MilestoneStatus::Unpaid,
             }
         );
@@ -558,4 +559,335 @@ fn touch_ttl_keeps_the_schedule_alive() {
     let id = t.funded();
     t.client.touch_ttl(&id);
     assert_eq!(t.client.get_milestones(&id).len(), 3);
+}
+
+// ---------------------------------------------------------------------------
+// create_milestone_escrow_v2 and execute_milestone
+// ---------------------------------------------------------------------------
+
+impl T<'_> {
+    fn deadlines(&self, deadlines: &[u64]) -> Vec<u64> {
+        let mut v = Vec::new(&self.env);
+        for &d in deadlines {
+            v.push_back(d);
+        }
+        v
+    }
+
+    /// A funded milestone escrow with per-milestone deadlines.
+    fn funded_v2(&self, plan: &[i128], deadlines_secs: &[u64]) -> u64 {
+        let amounts = self.amounts(plan);
+        let deadlines = self.deadlines(deadlines_secs);
+        let id = self
+            .client
+            .try_create_milestone_escrow_v2(
+                &self.buyer,
+                &self.seller,
+                &self.arbiter,
+                &self.token,
+                &amounts,
+                &deadlines,
+                &TIMEOUT,
+            )
+            .expect("outer ok")
+            .expect("contract ok");
+        self.client.deposit(&id);
+        id
+    }
+}
+
+/// Deadlines must be provided one per milestone; mismatched lengths are invalid.
+#[test]
+fn create_v2_rejects_mismatched_deadline_length() {
+    let t = setup();
+    let amounts = t.amounts(&PLAN);
+    // Wrong length: 2 deadlines for 3 milestones.
+    let short = t.deadlines(&[START + 100, START + 200]);
+    assert_eq!(
+        t.client.try_create_milestone_escrow_v2(
+            &t.buyer, &t.seller, &t.arbiter, &t.token, &amounts, &short, &TIMEOUT
+        ),
+        Err(Ok(ForgeError::InvalidInput))
+    );
+    // Too many deadlines.
+    let long = t.deadlines(&[START + 100, START + 200, START + 300, START + 400]);
+    assert_eq!(
+        t.client.try_create_milestone_escrow_v2(
+            &t.buyer, &t.seller, &t.arbiter, &t.token, &amounts, &long, &TIMEOUT
+        ),
+        Err(Ok(ForgeError::InvalidInput))
+    );
+}
+
+/// v2 escrow exposes the per-milestone deadlines through get_milestones.
+#[test]
+fn create_v2_records_deadlines_in_milestone_view() {
+    let t = setup();
+    let milestone_deadlines = [START + 300, START + 600, START + 900];
+    let id = t.funded_v2(&PLAN, &milestone_deadlines);
+
+    let milestones = t.client.get_milestones(&id);
+    assert_eq!(milestones.len(), 3);
+    for (index, &deadline) in milestone_deadlines.iter().enumerate() {
+        assert_eq!(milestones.get_unchecked(index as u32).deadline, deadline);
+    }
+}
+
+/// execute_milestone pays the seller without buyer authorization, after the
+/// milestone's deadline passes.
+#[test]
+fn execute_milestone_pays_after_deadline() {
+    let t = setup();
+    let milestone_deadlines = [START + 300, START + 600, START + 900];
+    let id = t.funded_v2(&PLAN, &milestone_deadlines);
+    t.env.ledger().set_timestamp(START + 301);
+
+    t.client.execute_milestone(&id, &0);
+
+    assert_eq!(t.tc.balance(&t.seller), PLAN[0]);
+    assert_eq!(t.tc.balance(&t.contract), TOTAL - PLAN[0]);
+    assert_eq!(t.client.get_escrow(&id).released, PLAN[0]);
+    t.assert_conserved();
+}
+
+/// execute_milestone is blocked before the per-milestone deadline.
+#[test]
+fn execute_milestone_blocked_before_deadline() {
+    let t = setup();
+    let id = t.funded_v2(&PLAN, &[START + 300, START + 600, START + 900]);
+    // Exactly at the deadline: not yet past.
+    t.env.ledger().set_timestamp(START + 300);
+    assert_eq!(
+        t.client.try_execute_milestone(&id, &0),
+        Err(Ok(ForgeError::DeadlineReached))
+    );
+    // Before the deadline.
+    t.env.ledger().set_timestamp(START + 100);
+    assert_eq!(
+        t.client.try_execute_milestone(&id, &0),
+        Err(Ok(ForgeError::DeadlineReached))
+    );
+    assert_eq!(t.balances(), (0, 0, 0, TOTAL));
+}
+
+/// execute_milestone is blocked if no deadline is set (deadline == 0).
+#[test]
+fn execute_milestone_blocked_when_no_deadline_set() {
+    let t = setup();
+    // create_milestone_escrow sets all deadlines to 0.
+    let id = t.funded();
+    t.env.ledger().set_timestamp(START + TIMEOUT + 1);
+    assert_eq!(
+        t.client.try_execute_milestone(&id, &0),
+        Err(Ok(ForgeError::InvalidInput))
+    );
+}
+
+/// execute_milestone requires the next unpaid index in order.
+#[test]
+fn execute_milestone_enforces_ordering() {
+    let t = setup();
+    let id = t.funded_v2(&PLAN, &[START + 100, START + 200, START + 300]);
+    t.env.ledger().set_timestamp(START + 301);
+
+    // Skip ahead: index 1 before index 0 is paid.
+    assert_eq!(
+        t.client.try_execute_milestone(&id, &1),
+        Err(Ok(ForgeError::InvalidInput))
+    );
+    // Index 2 before 0 and 1 are paid.
+    assert_eq!(
+        t.client.try_execute_milestone(&id, &2),
+        Err(Ok(ForgeError::InvalidInput))
+    );
+    // Execute index 0 successfully.
+    t.client.execute_milestone(&id, &0);
+    // Now index 0 again is out of order.
+    assert_eq!(
+        t.client.try_execute_milestone(&id, &0),
+        Err(Ok(ForgeError::InvalidInput))
+    );
+    // Index 2 before index 1 is paid.
+    assert_eq!(
+        t.client.try_execute_milestone(&id, &2),
+        Err(Ok(ForgeError::InvalidInput))
+    );
+    assert_eq!(t.tc.balance(&t.seller), PLAN[0]);
+    t.assert_conserved();
+}
+
+/// execute_milestone requires Funded status; a disputed or completed escrow
+/// blocks it.
+#[test]
+fn execute_milestone_requires_funded_status() {
+    let t = setup();
+    let id = t.funded_v2(&PLAN, &[START + 100, START + 200, START + 300]);
+    t.env.ledger().set_timestamp(START + 301);
+
+    t.client.dispute(&id, &t.buyer);
+    assert_eq!(
+        t.client.try_execute_milestone(&id, &0),
+        Err(Ok(ForgeError::InvalidInput))
+    );
+}
+
+/// execute_milestone emits MilestoneExecuted (not MilestoneReleased).
+#[test]
+fn execute_milestone_emits_milestone_executed_event() {
+    let t = setup();
+    let id = t.funded_v2(&PLAN, &[START + 100, START + 200, START + 300]);
+    t.env.ledger().set_timestamp(START + 101);
+
+    t.client.execute_milestone(&id, &0);
+
+    let emitted = t
+        .env
+        .events()
+        .all()
+        .filter_by_contract(&t.contract)
+        .events()
+        .to_vec();
+    let announced = events::MilestoneExecuted {
+        escrow_id: id,
+        index: 0,
+        amount: PLAN[0],
+    }
+    .to_xdr(&t.env, &t.contract);
+    assert_eq!(emitted[0], announced);
+}
+
+/// Final execute_milestone also emits the terminal Released event.
+#[test]
+fn execute_milestone_final_emits_released() {
+    let t = setup();
+    let id = t.funded_v2(&PLAN, &[START + 100, START + 200, START + 300]);
+    t.env.ledger().set_timestamp(START + 301);
+    // Approve the first two, then execute the last.
+    t.approve(id, 0).unwrap();
+    t.approve(id, 1).unwrap();
+    t.client.execute_milestone(&id, &2);
+
+    // Capture events BEFORE the get_escrow view call, which resets all().
+    let final_events = t
+        .env
+        .events()
+        .all()
+        .filter_by_contract(&t.contract)
+        .events()
+        .to_vec();
+    let completed = t.client.get_escrow(&id);
+    assert_eq!(completed.status, EscrowStatus::Completed);
+    assert_eq!(
+        final_events.as_slice(),
+        std::vec![
+            events::MilestoneExecuted {
+                escrow_id: id,
+                index: 2,
+                amount: PLAN[2],
+            }
+            .to_xdr(&t.env, &t.contract),
+            events::Released {
+                escrow_id: id,
+                data: completed,
+            }
+            .to_xdr(&t.env, &t.contract),
+        ]
+        .as_slice()
+    );
+}
+
+/// execute_milestone is permissionless: seller, buyer, arbiter, or any
+/// stranger can call it after the deadline.
+#[test]
+fn execute_milestone_is_permissionless() {
+    let t = setup();
+    let id = t.funded_v2(&PLAN, &[START + 100, START + 200, START + 300]);
+    t.env.ledger().set_timestamp(START + 301);
+
+    // Execute as a completely unrelated address (no mock_auths restriction).
+    let stranger = Address::generate(&t.env);
+    // mock_auths is active from setup(), so we arm it for the stranger and
+    // confirm the call succeeds.
+    t.env.mock_auths(&[MockAuth {
+        address: &stranger,
+        invoke: &MockAuthInvoke {
+            contract: &t.contract,
+            fn_name: "execute_milestone",
+            args: (id, 0_u32).into_val(&t.env),
+            sub_invokes: &[],
+        },
+    }]);
+    // A wrong-signer auth envelope must succeed for a permissionless call;
+    // mock_auths restricts the envelope but execute_milestone has no
+    // require_auth so the host does not check it.
+    t.client
+        .try_execute_milestone(&id, &0)
+        .expect("outer ok")
+        .expect("contract ok");
+    assert_eq!(t.tc.balance(&t.seller), PLAN[0]);
+}
+
+/// dispute does not block execute_milestone — the test above already
+/// verifies this, but this makes the scenario explicit.
+/// Actually: execute_milestone IS blocked while disputed (Funded check).
+/// Here we confirm that approve_milestone and execute_milestone are
+/// interchangeable when both are eligible.
+#[test]
+fn approve_and_execute_are_interchangeable_per_milestone() {
+    let t = setup();
+    let id = t.funded_v2(&PLAN, &[START + 100, START + 200, START + 300]);
+    t.env.ledger().set_timestamp(START + 301);
+
+    // Approve milestone 0 normally (buyer approval).
+    t.approve(id, 0).unwrap();
+    // Execute milestone 1 permissionlessly (deadline elapsed).
+    t.client.execute_milestone(&id, &1);
+    // Approve milestone 2 normally.
+    t.approve(id, 2).unwrap();
+
+    assert_eq!(t.balances(), (0, TOTAL, 0, 0));
+    assert_eq!(t.client.get_escrow(&id).status, EscrowStatus::Completed);
+    t.assert_conserved();
+}
+
+/// Conservation holds for a mix of approve and execute across milestones.
+#[test]
+fn conservation_holds_across_mixed_approve_execute_sequence() {
+    let t = setup();
+    // Three milestones with staggered deadlines.
+    let id = t.funded_v2(&PLAN, &[START + 100, START + 200, START + 300]);
+
+    // Pay milestone 0 via approve before any deadline.
+    t.approve(id, 0).unwrap();
+    t.assert_conserved();
+
+    // Pay milestone 1 via execute after its deadline.
+    t.env.ledger().set_timestamp(START + 201);
+    t.client.execute_milestone(&id, &1);
+    t.assert_conserved();
+
+    // Then a dispute: milestone 2 is frozen.
+    t.client.dispute(&id, &t.buyer);
+    // Arbiter resolves in buyer's favor: only the remaining (PLAN[2]) goes back.
+    t.client.resolve(&id, &false);
+    assert_eq!(t.balances(), (PLAN[2], PLAN[0] + PLAN[1], 0, 0));
+    t.assert_conserved();
+}
+
+/// Wrong signer is rejected for execute_milestone when mock_auths is used
+/// to simulate a forced-auth environment. execute_milestone has no
+/// require_auth, so this test verifies the authorization tree is EMPTY —
+/// confirming no hidden require_auth exists.
+#[test]
+fn execute_milestone_authorization_tree_is_empty() {
+    let t = setup();
+    let id = t.funded_v2(&PLAN, &[START + 100, START + 200, START + 300]);
+    t.env.ledger().set_timestamp(START + 101);
+    // Confirm: no authorizations at all when calling execute_milestone.
+    t.env.mock_all_auths();
+    t.client.execute_milestone(&id, &0);
+    assert!(
+        t.env.auths().is_empty(),
+        "execute_milestone must require no authorization"
+    );
 }

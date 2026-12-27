@@ -84,6 +84,10 @@ fn dao_proposal_resolves_disputed_escrow() {
     assert_balances(&token, minted, &holders, &escrow_funded);
 
     resolver.initialize(&escrow_id, &escrow_number);
+    // Vote weight is snapshotted at proposal creation, so the voter needs a
+    // checkpoint from an earlier ledger.
+    dao.checkpoint(&accounts.validator);
+    env.ledger().with_mut(|l| l.sequence_number += 1);
     let action = Bytes::from_slice(&env, b"resolve-in-favor-of-seller");
     let proposal_id = dao.propose(
         &accounts.user1,

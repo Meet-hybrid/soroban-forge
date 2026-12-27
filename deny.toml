@@ -79,7 +79,15 @@ allow = [
 ]
 # Deny certain crates from being included at all.
 deny = [
-    # No globally banned crates at this time.
+    # RUSTSEC-2026-0576: IndexMap::truncate could leave the map inconsistent
+    # before 0.9.4. soroban-sdk 30 resolves heapless 0.9.4 through
+    # stellar-strkey 1.0.0; ban older versions so a downgrade cannot bring the
+    # unsound implementation back.
+    {
+        name = "heapless",
+        version = "<0.9.4",
+        reason = "RUSTSEC-2026-0576 is fixed in heapless 0.9.4",
+    },
 ]
 # Check for crates with unmaintained status or very old MSRV.
 skip-tree = []

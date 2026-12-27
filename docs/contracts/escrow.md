@@ -9,6 +9,12 @@ fn create_escrow(buyer, seller, arbiter, token, amount, timeout) -> Result<u64, 
 fn create_escrow_with_review(buyer, seller, arbiter, token, amount, timeout, review_period) -> Result<u64, ForgeError>
 fn deposit(escrow_id) -> Result<(), ForgeError>
 
+// External arbiter registry (see "External arbiter registry" below)
+fn register_arbiter(arbiter) -> Result<(), ForgeError>             // the arbiter
+fn remove_arbiter(arbiter) -> Result<(), ForgeError>               // the arbiter
+fn is_arbiter_registered(arbiter) -> bool
+fn create_escrow_with_registry(buyer, seller, arbiter, token, amount, timeout) -> Result<u64, ForgeError>
+
 // Seller is paid after a review window (see below)
 fn request_release(escrow_id, amount) -> Result<u64, ForgeError>    // seller; returns release_at
 fn approve_release(escrow_id) -> Result<(), ForgeError>             // buyer: pay now
@@ -31,7 +37,9 @@ fn touch_ttl(escrow_id) -> Result<(), ForgeError>              // either record 
 
 // Milestone schedules (single-token escrows with a fixed payment plan)
 fn create_milestone_escrow(buyer, seller, arbiter, token, amounts: Vec<i128>, timeout) -> Result<u64, ForgeError>
+fn create_milestone_escrow_v2(buyer, seller, arbiter, token, amounts: Vec<i128>, deadlines: Vec<u64>, timeout) -> Result<u64, ForgeError>
 fn approve_milestone(escrow_id, index: u32) -> Result<(), ForgeError>      // buyer; next unpaid only
+fn execute_milestone(escrow_id, index: u32) -> Result<(), ForgeError>      // permissionless after per-milestone deadline
 fn get_milestones(escrow_id) -> Result<Vec<Milestone>, ForgeError>
 
 // Multi-asset baskets (additive; the single-token interface above is unchanged)
@@ -161,6 +169,64 @@ without overflow.
 The invariant is maintained in the successful cancel path only: missing ids,
 non-`Pending` records, and failed authorization do not alter either party's
 index. No entrypoint signatures or generated TypeScript ABI changed.
+
+## Milestone Schedules
+
+A milestone escrow is a single-token escrow whose seller is paid in fixed,
+ordered tranches. All existing lifecycle paths — deposit, dispute, refund,
+refund_expired, resolve — work on the remaining (unpaid) balance unchanged.
+Ad-hoc `release`, `release_partial`, and `request_release` are blocked.
+
+### create_milestone_escrow
+
+Creates a milestone escrow with no per-milestone deadlines. The `amounts`
+vector must have between 1 and `MAX_MILESTONES` (20) positive entries summing
+to at most `i128::MAX`. Buyer-authorized at creation.
+
+### create_milestone_escrow_v2
+
+Creates a milestone escrow with a per-milestone deadline vector. `deadlines`
+must be the same length as `amounts`. Each deadline is a Unix timestamp (seconds);
+use `0` to leave a milestone without an expiry path. After a milestone's
+deadline passes, `execute_milestone` may be called by anyone to pay the seller
+without buyer approval.
+
+### approve_milestone
+
+Buyer-authorized. Pays exactly `amounts[index]` to the seller, but only for
+the **next unpaid** milestone. Out-of-order, repeated, or past-end approvals
+return `InvalidInput`. The final approval transitions the escrow to
+`Completed` and emits a terminal `Released` event in addition to
+`MilestoneReleased`.
+
+### execute_milestone
+
+**Permissionless** (no authorization required). Pays the next unpaid
+milestone to the seller after its `deadline` has passed. Requires:
+- The escrow is `Funded`.
+- `index` equals `schedule.paid` (the next unpaid milestone in order).
+- The milestone has a non-zero `deadline` (milestones created without a
+  deadline always return `InvalidInput`).
+- The current ledger timestamp is strictly greater than `deadline`.
+
+Returns `DeadlineReached` if the deadline has not yet passed (consistent with
+`refund_expired` semantics). Emits `MilestoneExecuted` (not `MilestoneReleased`).
+The final milestone also emits a terminal `Released`.
+
+### Milestone gating and partial refunds
+
+Milestones are always paid strictly in index order. Dispute, refund, or
+arbiter resolution on a partially-paid milestone escrow settles only the
+unpaid remainder; already-paid milestones are never clawed back.
+
+**Conservation property:** `paid_to_seller + refunded_to_buyer + held_in_contract == funded_total`
+at every step of a milestone schedule.
+
+### Events
+
+- `MilestoneReleased { escrow_id, index, amount }` — emitted by `approve_milestone`.
+- `MilestoneExecuted { escrow_id, index, amount }` — emitted by `execute_milestone`.
+- Final milestone of either path also emits `Released { escrow_id, data }`.
 
 ## Lifecycle
 
@@ -408,3 +474,52 @@ return `InvalidState`. Passing the current arbiter, buyer, or seller returns
 A successful replacement updates the participant index in creation order and
 emits `ArbiterReplaced` with the escrow ID and both arbiter addresses. The new
 arbiter authorizes resolution of future disputes.
+
+## External arbiter registry
+
+Arbiters can enrol in a contract-wide registry so buyers can pick a known
+third party instead of agreeing one out of band.
+
+- `register_arbiter(arbiter)` — authorized by the **arbiter** themself, so no
+  one can enrol an arbiter who did not consent. Returns
+  `ArbiterAlreadyRegistered` on a duplicate. Emits `ArbiterRegistered`.
+- `remove_arbiter(arbiter)` — authorized by the arbiter. Returns
+  `ArbiterNotRegistered` if absent. Emits `ArbiterRemoved`.
+- `is_arbiter_registered(arbiter)` — read-only membership check.
+- `create_escrow_with_registry(...)` — same as `create_escrow`
+  (buyer-authorized) but the arbiter must currently be registered, otherwise
+  `ArbiterNotRegistered`. The selection is stored in `EscrowData.arbiter` and
+  announced with `ArbiterSelected { escrow_id, arbiter }`, alongside the usual
+  `EscrowCreated`.
+
+Registry membership is a persistent entry per arbiter
+(`DataKey::Arbiter(Address)`), so registry size never inflates a shared entry.
+
+**Removal is not retroactive.** It only blocks *future* selection. Escrows that
+already selected the arbiter keep them and they can still `resolve`, so funds
+are never stranded behind a departed arbiter. Buyer and seller can still swap
+arbiters with `replace_arbiter` while the escrow is Pending or Funded.
+
+### Dispute resolution flow
+
+1. Arbiter registers; buyer creates the escrow selecting them and deposits.
+2. Buyer or seller calls `dispute`, freezing the **remaining** balance.
+3. Only the selected arbiter's authorization satisfies `resolve(escrow_id,
+   in_favor_of_seller)`. The buyer, the seller, and any other arbiter (even a
+   registered one) are rejected before any token moves.
+4. `resolve` pays the whole remaining balance (minus the escrow's arbiter fee,
+   if one was set at creation) to the chosen party and the escrow becomes
+   `Completed` (seller) or `Refunded` (buyer).
+
+**Finality.** A resolved escrow is terminal: a second `resolve` returns
+`InvalidInput`, and `refund`/`refund_expired` cannot touch it. Funds are
+conserved: the payout equals the remaining balance, the contract holds nothing
+for that escrow afterwards, and amounts already paid by `release_partial` are
+not paid again.
+
+**Refund and expiry paths are unchanged.** Before a dispute, the seller's
+`refund` and the permissionless `refund_expired` after the deadline behave
+exactly as for any escrow. Once disputed, only the arbiter can settle.
+
+New errors: `ArbiterNotRegistered` (19), `ArbiterAlreadyRegistered` (20); see
+[errors.md](errors.md).
