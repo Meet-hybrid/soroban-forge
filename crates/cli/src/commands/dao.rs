@@ -16,8 +16,7 @@ pub struct DaoProposalStatus {
     pub is_executable: bool,
     pub is_retryable: bool,
     pub voting_ends: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub quorum: Option<i128>,
+    pub quorum_bps: u32,
 }
 
 pub fn run(args: DaoArgs) -> Result<()> {
@@ -32,14 +31,20 @@ pub fn run(args: DaoArgs) -> Result<()> {
     Ok(())
 }
 
-fn status_with<F>(args: &DaoStatusArgs, execute: F) -> Result<String>
+fn status_with<F>(args: &DaoStatusArgs, mut execute: F) -> Result<String>
 where
-    F: FnOnce(&mut Command) -> io::Result<CommandOutput>,
+    F: FnMut(&mut Command) -> io::Result<CommandOutput>,
 {
-    let mut command = status_command(args)?;
-    let output = execute(&mut command).context("failed to run stellar contract invoke")?;
-    ensure_success("dao status", &output)?;
-    let status = parse_status(args.id, &output.stdout)?;
+    let mut query = |method: &str| -> Result<String> {
+        let mut command = view_command(args, method)?;
+        let output = execute(&mut command).context("failed to run stellar contract invoke")?;
+        ensure_success("dao status", &output)?;
+        Ok(output.stdout)
+    };
+    // The quorum is fixed per proposal and only the policy view returns it.
+    let status = query("get_proposal_status")?;
+    let policy = query("get_proposal_policy")?;
+    let status = parse_status(args.id, &status, &policy)?;
     if args.json {
         let mut out = serde_json::to_string_pretty(&status)?;
         out.push('\n');
@@ -49,7 +54,7 @@ where
     }
 }
 
-fn status_command(args: &DaoStatusArgs) -> Result<Command> {
+fn view_command(args: &DaoStatusArgs, method: &str) -> Result<Command> {
     let network = crate::network_profiles::resolve_network(
         args.network.as_deref(),
         args.network_profile.as_deref(),
@@ -76,7 +81,7 @@ fn status_command(args: &DaoStatusArgs) -> Result<Command> {
     }
     command
         .arg("--")
-        .arg("get_proposal_status")
+        .arg(method)
         .arg("--proposal_id")
         .arg(args.id.to_string());
     Ok(command)
@@ -133,16 +138,34 @@ fn parse_bool_field(obj: &serde_json::Map<String, JsonValue>, keys: &[&str]) -> 
         .unwrap_or(false)
 }
 
-pub(crate) fn parse_status(fallback_id: u64, stdout: &str) -> Result<DaoProposalStatus> {
+fn parse_object(what: &str, stdout: &str) -> Result<serde_json::Map<String, JsonValue>> {
     let trimmed = stdout.trim();
     if trimmed.is_empty() {
-        bail!("stellar returned an empty dao status response");
+        bail!("stellar returned an empty {what} response");
     }
-    let value: JsonValue =
-        serde_json::from_str(trimmed).context("stellar dao status response is not valid JSON")?;
-    let obj = value
-        .as_object()
-        .ok_or_else(|| anyhow!("stellar dao status response must be a JSON object"))?;
+    match serde_json::from_str(trimmed)
+        .with_context(|| format!("stellar {what} response is not valid JSON"))?
+    {
+        JsonValue::Object(obj) => Ok(obj),
+        _ => bail!("stellar {what} response must be a JSON object"),
+    }
+}
+
+fn parse_quorum_bps(policy: &str) -> Result<u32> {
+    parse_object("dao policy", policy)?
+        .get("quorum_bps")
+        .and_then(JsonValue::as_u64)
+        .and_then(|bps| u32::try_from(bps).ok())
+        .ok_or_else(|| anyhow!("stellar dao policy response has no valid quorum_bps"))
+}
+
+pub(crate) fn parse_status(
+    fallback_id: u64,
+    status: &str,
+    policy: &str,
+) -> Result<DaoProposalStatus> {
+    let obj = &parse_object("dao status", status)?;
+    let quorum_bps = parse_quorum_bps(policy)?;
 
     let proposal_id = parse_u64_field(obj, &["proposal_id"], fallback_id)?;
     let state = obj
@@ -156,10 +179,6 @@ pub(crate) fn parse_status(fallback_id: u64, stdout: &str) -> Result<DaoProposal
     let is_executable = parse_bool_field(obj, &["is_executable", "executable"]);
     let is_retryable = parse_bool_field(obj, &["is_retryable", "retryable"]);
     let voting_ends = parse_u64_field(obj, &["voting_ends"], 0)?;
-    let quorum = match obj.get("quorum") {
-        Some(val) if !val.is_null() => Some(parse_i128_field(obj, &["quorum"], 0)?),
-        _ => None,
-    };
 
     Ok(DaoProposalStatus {
         proposal_id,
@@ -169,7 +188,7 @@ pub(crate) fn parse_status(fallback_id: u64, stdout: &str) -> Result<DaoProposal
         is_executable,
         is_retryable,
         voting_ends,
-        quorum,
+        quorum_bps,
     })
 }
 
@@ -181,9 +200,13 @@ pub(crate) fn format_status(status: &DaoProposalStatus) -> String {
         "Votes: for={}, against={}",
         status.for_votes, status.against_votes
     );
-    if let Some(quorum) = status.quorum {
-        let _ = writeln!(out, "Quorum: {quorum}");
-    }
+    let _ = writeln!(
+        out,
+        "Quorum: {} bps ({}.{:02}%)",
+        status.quorum_bps,
+        status.quorum_bps / 100,
+        status.quorum_bps % 100
+    );
     let _ = writeln!(
         out,
         "Executable: {}",
@@ -198,51 +221,86 @@ pub(crate) fn format_status(status: &DaoProposalStatus) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn formats_executable_fixture() {
-        let fixture = include_str!("../../fixtures/dao/status-executable.json");
-        let parsed = parse_status(1, fixture).expect("fixture should parse");
-        let rendered = format_status(&parsed);
+    const ACTIVE: &str = include_str!("../../fixtures/dao/status-active.json");
+    const EXECUTABLE: &str = include_str!("../../fixtures/dao/status-executable.json");
+    const POLICY: &str = include_str!("../../fixtures/dao/policy.json");
 
-        assert_eq!(parsed.proposal_id, 1);
-        assert_eq!(parsed.state, "Succeeded");
-        assert!(parsed.is_executable);
-        assert!(rendered.contains("Proposal #1: Succeeded"));
-        assert!(rendered.contains("Votes: for=5000000, against=1000000"));
-        assert!(rendered.contains("Executable: yes"));
-    }
-
-    #[test]
-    fn formats_active_fixture_with_injected_runner() {
-        let fixture = include_str!("../../fixtures/dao/status-active.json");
-        let args = DaoStatusArgs {
+    fn args(id: u64, json: bool) -> DaoStatusArgs {
+        DaoStatusArgs {
             contract: "CB2CERPP2KVDRJWVUATATMEXDX4QSGYCQFE7WVZDMNWCI6UK4B2H37N7".to_string(),
-            id: 2,
+            id,
             network: Some("testnet".to_string()),
             network_profile: None,
             rpc_url: None,
             network_passphrase: None,
             source_account: "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF".to_string(),
-            json: false,
-        };
+            json,
+        }
+    }
 
-        let rendered = status_with(&args, |cmd| {
-            let argv: Vec<String> = cmd
+    /// Answer each view with its own fixture and record the methods called.
+    fn run_status(args: &DaoStatusArgs, status: &str, methods: &mut Vec<String>) -> Result<String> {
+        status_with(args, |command| {
+            let argv: Vec<String> = command
                 .get_args()
-                .map(|a| a.to_string_lossy().into_owned())
+                .map(|arg| arg.to_string_lossy().into_owned())
                 .collect();
-            assert!(argv.contains(&"get_proposal_status".to_string()));
-            assert!(argv.contains(&"--send".to_string()));
-            assert!(argv.contains(&"no".to_string()));
+            assert!(argv.windows(2).any(|pair| pair == ["--send", "no"]));
+            let split = argv.iter().position(|arg| arg == "--").unwrap();
+            assert_eq!(
+                argv[split + 2..],
+                ["--proposal_id".to_string(), args.id.to_string()]
+            );
+            let method = argv[split + 1].clone();
+            let stdout = match method.as_str() {
+                "get_proposal_status" => status,
+                "get_proposal_policy" => POLICY,
+                other => panic!("unexpected method {other}"),
+            };
+            methods.push(method);
             Ok(CommandOutput {
                 success: true,
-                stdout: fixture.to_string(),
+                stdout: stdout.to_string(),
                 stderr: String::new(),
             })
         })
-        .expect("runner should succeed");
+    }
 
+    #[test]
+    fn prints_status_votes_quorum_and_readiness() {
+        let mut methods = Vec::new();
+        let rendered = run_status(&args(1, false), EXECUTABLE, &mut methods).unwrap();
+        assert_eq!(methods, ["get_proposal_status", "get_proposal_policy"]);
+        assert_eq!(
+            rendered,
+            "Proposal #1: Succeeded\n\
+             Votes: for=5000000, against=1000000\n\
+             Quorum: 6000 bps (60.00%)\n\
+             Executable: yes\n\
+             Retryable: true\n\
+             Voting ends: 0\n"
+        );
+    }
+
+    #[test]
+    fn active_proposal_is_not_executable() {
+        let rendered = run_status(&args(2, false), ACTIVE, &mut Vec::new()).unwrap();
         assert!(rendered.contains("Proposal #2: Active"));
         assert!(rendered.contains("Executable: no"));
+        assert!(rendered.contains("Voting ends: 1736000000"));
+    }
+
+    #[test]
+    fn json_output_includes_the_quorum() {
+        let rendered = run_status(&args(2, true), ACTIVE, &mut Vec::new()).unwrap();
+        let value: JsonValue = serde_json::from_str(&rendered).unwrap();
+        assert_eq!(value["quorum_bps"], 6000);
+        assert_eq!(value["for_votes"], 2_500_000);
+    }
+
+    #[test]
+    fn a_policy_without_a_quorum_is_an_error() {
+        let error = parse_status(1, EXECUTABLE, "{}").unwrap_err();
+        assert!(error.to_string().contains("quorum_bps"));
     }
 }

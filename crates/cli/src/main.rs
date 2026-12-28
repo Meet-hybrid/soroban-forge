@@ -80,9 +80,9 @@ pub enum Commands {
     TtlAudit(TtlAuditArgs),
     /// Inspect marketplace royalty configuration and sale payouts.
     Royalties(RoyaltiesArgs),
-    /// Inspect multi-sig wallet owners, threshold, balance, and transactions.
     /// Inspect DAO governance proposal status and readiness.
     Dao(DaoArgs),
+    /// Inspect multi-sig wallet owners, threshold, balance, and transactions.
     Wallet(WalletArgs),
     /// Inspect linear and tranche vesting schedules.
     Vesting(VestingArgs),
