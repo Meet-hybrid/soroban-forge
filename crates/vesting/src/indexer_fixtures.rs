@@ -96,7 +96,10 @@ fn indexer_fixtures_regenerate_and_are_stable() {
     let path = Path::new(FIXTURE_DIR).join(FIXTURE_FILE);
     std::fs::create_dir_all(FIXTURE_DIR).unwrap();
     let pretty = format!("{}\n", serde_json::to_string_pretty(&fixture).unwrap());
-    if std::fs::read_to_string(&path).ok().as_deref() != Some(pretty.as_str()) {
+    let existing = std::fs::read_to_string(&path)
+        .ok()
+        .map(|text| text.replace("\r\n", "\n"));
+    if existing.as_deref() != Some(pretty.as_str()) {
         std::fs::write(&path, pretty).unwrap();
         panic!("fixture changed; review and commit {}", path.display());
     }

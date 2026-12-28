@@ -15,11 +15,12 @@ test("marketplace: every ABI method encodes zero and edge arguments", () => {
   assertEveryMethodEncodes("marketplace", client);
 });
 
-test("marketplace: ForgeError 1 through 17 map to names and messages", () => assertForgeErrors(marketplace.ForgeError));
+test("marketplace: ForgeError codes map to names and messages", () => assertForgeErrors(marketplace.ForgeError));
 
 test("marketplace: main read methods decode fixture ScVals", async () => {
   const fixture = {
     gross: 250n,
+    minimum_sale_amount: 0n,
     royalty_amount: 25n,
     royalty_bps: 1000n,
     seller_net: 225n,

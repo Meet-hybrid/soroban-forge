@@ -22,6 +22,7 @@ parse_errors() {
     local errors=""
     
     while IFS= read -r line; do
+        line="${line%$'\r'}"
         # Start of ForgeError enum
         if [[ $line =~ ^pub\ enum\ ForgeError ]]; then
             in_enum=true

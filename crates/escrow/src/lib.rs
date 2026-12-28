@@ -69,6 +69,15 @@
 //!   exactly `amounts[index]` to the seller, but only for the next unpaid
 //!   milestone: approving out of order, twice, or past the end is
 //!   `InvalidInput`. The final approval completes the escrow.
+//! * `create_milestone_escrow_v2(buyer, seller, arbiter, token, amounts, deadlines, timeout)`
+//!   adds per-milestone deadline timestamps. When a milestone's deadline passes
+//!   without buyer approval, anyone may call `execute_milestone(escrow_id, index)`
+//!   permissionlessly to pay the seller. Milestones created without a deadline
+//!   (`deadline == 0`) are not reachable by the keeper path.
+//! * `execute_milestone` enforces the same ordering as `approve_milestone`: only
+//!   the next unpaid milestone in sequence can be executed, so a keeper cannot
+//!   skip ahead. It emits `MilestoneExecuted` (not `MilestoneReleased`) to let
+//!   indexers distinguish buyer approval from time-based execution.
 //! * The seller is paid only by schedule: `release`, `release_partial` and
 //!   `request_release` return `InvalidInput` for a milestone escrow, so no
 //!   ad-hoc amount can skip or split a milestone.
@@ -207,6 +216,12 @@
 //!   could dispute. Invalid requests (zero/negative amount, amount >
 //!   remaining, non-Funded status) return `InvalidInput` without modifying
 //!   storage.
+//! - `approve_milestone` — **buyer** authorizes: pays the next milestone
+//!   exactly. Only valid for a milestone escrow in `Funded` state.
+//! - `execute_milestone` — **permissionless**: pays the next milestone after
+//!   its per-milestone deadline has passed. No `require_auth`; anyone can
+//!   call it. Only valid when the milestone has a non-zero deadline that has
+//!   already elapsed.
 //! - `refund` — seller before the deadline; buyer may reclaim after the
 //!   deadline, unless a release request is pending (`ReleasePending`).
 //! - `refund_expired` — permissionless after the deadline; pays the buyer
@@ -602,6 +617,33 @@ pub trait SorobanForgeEscrow {
         timeout: u64,
     ) -> Result<u64, ForgeError>;
 
+    /// Create a milestone escrow whose milestones each carry an individual
+    /// deadline. After a milestone's deadline passes, anyone may call
+    /// [`Self::execute_milestone`] to pay the seller without buyer approval.
+    ///
+    /// `deadlines` must be the same length as `amounts`. Each deadline is a
+    /// Unix timestamp; use `0` to leave a milestone without a keeper path.
+    /// All other rules of [`Self::create_milestone_escrow`] apply.
+    ///
+    /// # Errors
+    ///
+    /// * [`ForgeError::InvalidInput`] — zero timeout, no milestones, more than
+    ///   [`MAX_MILESTONES`], a non-positive milestone amount, or `deadlines`
+    ///   length does not match `amounts` length.
+    /// * [`ForgeError::ArithmeticOverflow`] — the milestone total overflows
+    ///   `i128`, or the id counter overflowed.
+    #[allow(clippy::too_many_arguments)]
+    fn create_milestone_escrow_v2(
+        env: Env,
+        buyer: Address,
+        seller: Address,
+        arbiter: Address,
+        token: Address,
+        amounts: Vec<i128>,
+        deadlines: Vec<u64>,
+        timeout: u64,
+    ) -> Result<u64, ForgeError>;
+
     /// Buyer approves milestone `index` and the seller is paid exactly that
     /// milestone's amount. Only the next unpaid milestone may be approved, and
     /// only while the escrow is `Funded`; the last approval completes it.
@@ -614,6 +656,31 @@ pub trait SorobanForgeEscrow {
     ///   settled), or `index` is not the next unpaid milestone.
     /// * [`ForgeError::TokenTransferFailed`] — the token rejected the payout.
     fn approve_milestone(env: Env, escrow_id: u64, index: u32) -> Result<(), ForgeError>;
+
+    /// Permissionlessly pay milestone `index` after its per-milestone deadline
+    /// has passed. Requires no authorization. Only the next unpaid milestone
+    /// may be executed, the escrow must be `Funded`, and the milestone must
+    /// have a non-zero deadline that has already passed.
+    ///
+    /// This path is the keeper analogue of `approve_milestone`: when the buyer
+    /// has not approved in time, a keeper (the seller, a cron bot, or anyone
+    /// else) can trigger payment after the deadline, enforcing the schedule
+    /// without depending on the buyer's continued availability.
+    ///
+    /// Emits `MilestoneExecuted`. Ordering and partial gating are identical
+    /// to `approve_milestone`: only the next unpaid milestone in sequence can
+    /// be executed, so a keeper cannot skip ahead.
+    ///
+    /// # Errors
+    ///
+    /// * [`ForgeError::NotFound`] — no milestone escrow with this id.
+    /// * [`ForgeError::InvalidInput`] — not `Funded`, `index` is not the next
+    ///   unpaid milestone, or the milestone has no deadline (`deadline == 0`).
+    /// * [`ForgeError::DeadlineReached`] — the milestone's deadline has not
+    ///   passed yet (note: this reuses the existing "deadline not yet reached"
+    ///   error name, as the semantics are symmetric).
+    /// * [`ForgeError::TokenTransferFailed`] — the token rejected the payout.
+    fn execute_milestone(env: Env, escrow_id: u64, index: u32) -> Result<(), ForgeError>;
 
     /// Every milestone of a milestone escrow, in order, with its amount and
     /// status.
@@ -757,6 +824,41 @@ pub trait SorobanForgeEscrow {
     // -------------------------------------------------------------------
     // Deadline extension
     // -------------------------------------------------------------------
+
+    /// Register `arbiter` in the external arbiter registry. Authorized by the
+    /// arbiter themself.
+    ///
+    /// # Errors
+    ///
+    /// * [`ForgeError::ArbiterAlreadyRegistered`] — already registered.
+    fn register_arbiter(env: Env, arbiter: Address) -> Result<(), ForgeError>;
+
+    /// Remove `arbiter` from the registry. Authorized by the arbiter. Escrows
+    /// that already selected them are unaffected.
+    ///
+    /// # Errors
+    ///
+    /// * [`ForgeError::ArbiterNotRegistered`] — not registered.
+    fn remove_arbiter(env: Env, arbiter: Address) -> Result<(), ForgeError>;
+
+    /// Whether `arbiter` is currently registered.
+    fn is_arbiter_registered(env: Env, arbiter: Address) -> bool;
+
+    /// Create an escrow whose arbiter must be registered. Buyer-authorized.
+    ///
+    /// # Errors
+    ///
+    /// * [`ForgeError::ArbiterNotRegistered`] — `arbiter` is not registered.
+    /// * Everything `create_escrow` returns.
+    fn create_escrow_with_registry(
+        env: Env,
+        buyer: Address,
+        seller: Address,
+        arbiter: Address,
+        token: Address,
+        amount: i128,
+        timeout: u64,
+    ) -> Result<u64, ForgeError>;
 
     /// Replace the arbiter in Pending or Funded with buyer and seller authorization.
     fn replace_arbiter(env: Env, escrow_id: u64, new_arbiter: Address) -> Result<(), ForgeError>;
@@ -1114,13 +1216,24 @@ pub enum MilestoneStatus {
 }
 
 /// One scheduled milestone and its status.
+///
+/// When the milestone was created with a deadline (via
+/// [`SorobanForgeEscrow::create_milestone_escrow_v2`]), `deadline` holds the
+/// Unix timestamp after which anyone may call
+/// [`SorobanForgeEscrow::execute_milestone`] to pay the seller without buyer
+/// approval. For milestones created without a deadline (via
+/// [`SorobanForgeEscrow::create_milestone_escrow`]) the value is `0` and
+/// `execute_milestone` will return `InvalidInput`.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Milestone {
     /// Position in the schedule, starting at `0`.
     pub index: u32,
-    /// Amount paid to the seller when this milestone is approved.
+    /// Amount paid to the seller when this milestone is approved or executed.
     pub amount: i128,
+    /// Unix timestamp after which `execute_milestone` may pay this milestone
+    /// permissionlessly. `0` means no deadline was set.
+    pub deadline: u64,
     /// Current status.
     pub status: MilestoneStatus,
 }
@@ -1128,6 +1241,13 @@ pub struct Milestone {
 /// The stored milestone plan of a milestone escrow, under
 /// [`DataKey::Milestones`]. Kept outside [`EscrowData`] so the escrow record
 /// and every event carrying it keep their existing shape.
+///
+/// ## Schema versioning
+///
+/// The original schema (`MilestoneScheduleV1`) had no `deadlines` field.
+/// `load_schedule` attempts the current two-field deserialization first; on
+/// failure it retries as `MilestoneScheduleV1` and upcasts with an empty
+/// deadlines list. New code always writes the current schema.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MilestoneSchedule {
@@ -1135,6 +1255,43 @@ pub struct MilestoneSchedule {
     pub amounts: Vec<i128>,
     /// How many milestones have been paid; the next approvable index.
     pub paid: u32,
+    /// Per-milestone deadlines in the same order as `amounts`. Each entry is
+    /// the Unix timestamp after which `execute_milestone` may pay that
+    /// milestone permissionlessly. `0` means no deadline for that milestone.
+    /// Length must equal `amounts.len()` or be empty (meaning no deadlines).
+    pub deadlines: Vec<u64>,
+}
+
+impl MilestoneSchedule {
+    /// The deadline for milestone `index`, or `0` if none was set.
+    pub fn deadline_at(&self, index: u32) -> u64 {
+        self.deadlines.get(index).unwrap_or(0)
+    }
+}
+
+/// Pre-deadline milestone schedule schema (V1).
+///
+/// Used **only** by [`load_schedule`] for backward-compatible decoding of
+/// records written before the `deadlines` field was added. New code never
+/// writes this type. The upgrade path: `load_schedule` retries as
+/// `MilestoneScheduleV1` on failure and upcasts with an empty deadlines list.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MilestoneScheduleV1 {
+    /// Matches `MilestoneSchedule::amounts`.
+    pub amounts: Vec<i128>,
+    /// Matches `MilestoneSchedule::paid`.
+    pub paid: u32,
+}
+
+impl MilestoneScheduleV1 {
+    fn into_current(self, env: &Env) -> MilestoneSchedule {
+        MilestoneSchedule {
+            amounts: self.amounts,
+            paid: self.paid,
+            deadlines: Vec::new(env),
+        }
+    }
 }
 
 /// Stable machine-readable eligibility marker or ineligibility reason.
@@ -1282,6 +1439,10 @@ pub enum DataKey {
     /// The [`MilestoneSchedule`] of milestone escrow `u64`. Absent for every
     /// other escrow, which is how ad-hoc release paths tell them apart.
     Milestones(u64),
+    /// Registry membership of an external arbiter. Present (`true`) while the
+    /// `Address` is registered; removed on deregistration. Persistent, one
+    /// entry per arbiter, so registry size never bloats a shared entry.
+    Arbiter(Address),
 }
 
 /// The deployable escrow contract.
@@ -1374,6 +1535,104 @@ impl Escrow {
             DEFAULT_REVIEW_PERIOD,
             0,
         )
+    }
+
+    // -------------------------------------------------------------------
+    // External arbiter registry
+    // -------------------------------------------------------------------
+
+    /// Register `arbiter` in the external arbiter registry. The arbiter
+    /// authorizes their own registration, so nobody can enrol (or be made
+    /// answerable for) an arbiter who did not consent.
+    ///
+    /// # Errors
+    ///
+    /// * [`ForgeError::ArbiterAlreadyRegistered`] — already in the registry.
+    pub fn register_arbiter(env: Env, arbiter: Address) -> Result<(), ForgeError> {
+        arbiter.require_auth();
+        let key = DataKey::Arbiter(arbiter.clone());
+        if env.storage().persistent().has(&key) {
+            return Err(ForgeError::ArbiterAlreadyRegistered);
+        }
+        env.storage().persistent().set(&key, &true);
+        bump_entry(&env, &key);
+        events::ArbiterRegistered { arbiter }.publish(&env);
+        Ok(())
+    }
+
+    /// Remove `arbiter` from the registry. Only the arbiter authorizes.
+    ///
+    /// Removal only affects *future* selection: escrows that already selected
+    /// the arbiter keep them, so funds are never stranded behind a departed
+    /// arbiter (parties may still `replace_arbiter`).
+    ///
+    /// # Errors
+    ///
+    /// * [`ForgeError::ArbiterNotRegistered`] — not in the registry.
+    pub fn remove_arbiter(env: Env, arbiter: Address) -> Result<(), ForgeError> {
+        arbiter.require_auth();
+        let key = DataKey::Arbiter(arbiter.clone());
+        if !env.storage().persistent().has(&key) {
+            return Err(ForgeError::ArbiterNotRegistered);
+        }
+        env.storage().persistent().remove(&key);
+        events::ArbiterRemoved { arbiter }.publish(&env);
+        Ok(())
+    }
+
+    /// Whether `arbiter` is currently in the registry.
+    pub fn is_arbiter_registered(env: Env, arbiter: Address) -> bool {
+        let key = DataKey::Arbiter(arbiter);
+        let present = env.storage().persistent().has(&key);
+        if present {
+            bump_entry(&env, &key);
+        }
+        present
+    }
+
+    /// Create an escrow whose arbiter is selected from the registry.
+    ///
+    /// Identical to `create_escrow` (buyer-authorized) except `arbiter` must
+    /// be registered at creation time. The selection is recorded on the
+    /// escrow; `resolve` then accepts only that arbiter's authorization.
+    ///
+    /// # Errors
+    ///
+    /// * [`ForgeError::ArbiterNotRegistered`] — `arbiter` is not registered.
+    /// * Everything `create_escrow` returns.
+    pub fn create_escrow_with_registry(
+        env: Env,
+        buyer: Address,
+        seller: Address,
+        arbiter: Address,
+        token: Address,
+        amount: i128,
+        timeout: u64,
+    ) -> Result<u64, ForgeError> {
+        if !env
+            .storage()
+            .persistent()
+            .has(&DataKey::Arbiter(arbiter.clone()))
+        {
+            return Err(ForgeError::ArbiterNotRegistered);
+        }
+        let id = Self::create_single(
+            &env,
+            buyer,
+            seller,
+            arbiter.clone(),
+            token,
+            amount,
+            timeout,
+            DEFAULT_REVIEW_PERIOD,
+            0,
+        )?;
+        events::ArbiterSelected {
+            escrow_id: id,
+            arbiter,
+        }
+        .publish(&env);
+        Ok(id)
     }
 
     /// Create an escrow whose arbiter earns `arbiter_fee_bps` of the disputed
@@ -1898,6 +2157,9 @@ impl Escrow {
             return Err(ForgeError::InvalidInput);
         }
         let total = milestone_total(&amounts)?;
+        // No per-milestone deadlines: empty list; execute_milestone will
+        // return InvalidInput for any milestone on this escrow.
+        let deadlines = Vec::new(&env);
         let id = Self::create_single(
             &env,
             buyer,
@@ -1910,9 +2172,63 @@ impl Escrow {
             0,
         )?;
         let key = DataKey::Milestones(id);
-        env.storage()
-            .persistent()
-            .set(&key, &MilestoneSchedule { amounts, paid: 0 });
+        env.storage().persistent().set(
+            &key,
+            &MilestoneSchedule {
+                amounts,
+                paid: 0,
+                deadlines,
+            },
+        );
+        bump_entry(&env, &key);
+        Ok(id)
+    }
+
+    /// Create a milestone escrow with per-milestone deadlines. After a
+    /// milestone's deadline passes anyone may call `execute_milestone` to pay
+    /// the seller without buyer approval.
+    ///
+    /// `deadlines` must be the same length as `amounts`. Use `0` for a
+    /// milestone with no keeper path. All other rules of
+    /// `create_milestone_escrow` apply.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_milestone_escrow_v2(
+        env: Env,
+        buyer: Address,
+        seller: Address,
+        arbiter: Address,
+        token: Address,
+        amounts: Vec<i128>,
+        deadlines: Vec<u64>,
+        timeout: u64,
+    ) -> Result<u64, ForgeError> {
+        if timeout == 0 {
+            return Err(ForgeError::InvalidInput);
+        }
+        if deadlines.len() != amounts.len() {
+            return Err(ForgeError::InvalidInput);
+        }
+        let total = milestone_total(&amounts)?;
+        let id = Self::create_single(
+            &env,
+            buyer,
+            seller,
+            arbiter,
+            token,
+            total,
+            timeout,
+            DEFAULT_REVIEW_PERIOD,
+            0,
+        )?;
+        let key = DataKey::Milestones(id);
+        env.storage().persistent().set(
+            &key,
+            &MilestoneSchedule {
+                amounts,
+                paid: 0,
+                deadlines,
+            },
+        );
         bump_entry(&env, &key);
         Ok(id)
     }
@@ -1967,7 +2283,73 @@ impl Escrow {
         Ok(())
     }
 
-    /// Every milestone of a milestone escrow with its amount and status.
+    /// Pay milestone `index` permissionlessly after its per-milestone deadline
+    /// has passed. No authorization required. Only the next unpaid milestone
+    /// of a `Funded` escrow may be executed, and only when it has a non-zero
+    /// deadline that has already passed.
+    ///
+    /// This is the keeper path: when the buyer has not approved in time, anyone
+    /// can trigger payment on behalf of the seller without needing the buyer's
+    /// signature. Ordering enforcement is identical to `approve_milestone`.
+    pub fn execute_milestone(env: Env, escrow_id: u64, index: u32) -> Result<(), ForgeError> {
+        let escrow = Self::load_escrow(&env, escrow_id)?;
+        let mut schedule = load_schedule(&env, escrow_id)?;
+        // Status and ordering must hold before checking the deadline, so an
+        // out-of-order attempt on a non-funded escrow returns InvalidInput
+        // rather than a potentially confusing DeadlineReached.
+        if escrow.status != EscrowStatus::Funded || index != schedule.paid {
+            return Err(ForgeError::InvalidInput);
+        }
+        let amount = schedule
+            .amounts
+            .get(index)
+            .ok_or(ForgeError::InvalidInput)?;
+        let remaining = escrow.remaining();
+        if amount <= 0 || amount > remaining {
+            return Err(ForgeError::InvalidInput);
+        }
+
+        // A milestone with deadline == 0 has no keeper path.
+        let deadline = schedule.deadline_at(index);
+        if deadline == 0 {
+            return Err(ForgeError::InvalidInput);
+        }
+        // The deadline must have passed. DeadlineReached is reused here with
+        // its "not yet reached" meaning, mirroring refund_expired.
+        if env.ledger().timestamp() <= deadline {
+            return Err(ForgeError::DeadlineReached);
+        }
+
+        // Transfer before state: same ordering as approve_milestone.
+        payout_part(&env, &single_leg(&env, &escrow), 0, &escrow.seller, amount)?;
+
+        let mut updated = escrow;
+        updated.released = updated
+            .released
+            .checked_add(amount)
+            .ok_or(ForgeError::ArithmeticOverflow)?;
+        schedule.paid = index.checked_add(1).ok_or(ForgeError::ArithmeticOverflow)?;
+        let last = schedule.paid == schedule.amounts.len();
+        if last {
+            updated.status = EscrowStatus::Completed;
+        }
+
+        env.storage()
+            .persistent()
+            .set(&DataKey::Escrow(escrow_id), &updated);
+        bump_entry(&env, &DataKey::Escrow(escrow_id));
+        let key = DataKey::Milestones(escrow_id);
+        env.storage().persistent().set(&key, &schedule);
+        bump_entry(&env, &key);
+        clear_request(&env, escrow_id);
+        events::milestone_executed(&env, escrow_id, index, amount);
+        if last {
+            events::released(&env, &updated);
+        }
+        Ok(())
+    }
+
+    /// Every milestone of a milestone escrow with its amount, deadline, and status.
     pub fn get_milestones(env: Env, escrow_id: u64) -> Result<Vec<Milestone>, ForgeError> {
         let escrow = Self::load_escrow(&env, escrow_id)?;
         let schedule = load_schedule(&env, escrow_id)?;
@@ -1987,6 +2369,7 @@ impl Escrow {
             milestones.push_back(Milestone {
                 index,
                 amount,
+                deadline: schedule.deadline_at(index),
                 status,
             });
         }
@@ -3142,11 +3525,22 @@ fn is_milestone_escrow(env: &Env, escrow_id: u64) -> bool {
 }
 
 /// The milestone schedule of `escrow_id`, or `NotFound` for any other escrow.
+///
+/// Attempts to decode as the current [`MilestoneSchedule`] (three fields
+/// including `deadlines`) first. On failure retries as the legacy
+/// [`MilestoneScheduleV1`] (two fields, no `deadlines`) and upcasts to the
+/// current schema with an empty deadlines list.
 fn load_schedule(env: &Env, escrow_id: u64) -> Result<MilestoneSchedule, ForgeError> {
-    env.storage()
-        .persistent()
-        .get(&DataKey::Milestones(escrow_id))
-        .ok_or(ForgeError::NotFound)
+    let key = DataKey::Milestones(escrow_id);
+    if let Some(raw) = env.storage().persistent().get::<DataKey, Val>(&key) {
+        if let Ok(schedule) = MilestoneSchedule::try_from_val(env, &raw) {
+            return Ok(schedule);
+        }
+        if let Ok(v1) = MilestoneScheduleV1::try_from_val(env, &raw) {
+            return Ok(v1.into_current(env));
+        }
+    }
+    Err(ForgeError::NotFound)
 }
 
 /// Validate a milestone plan and return its total: between 1 and
@@ -3552,6 +3946,25 @@ mod events {
     use super::*;
 
     #[contractevent]
+    pub struct ArbiterRegistered {
+        #[topic]
+        pub arbiter: Address,
+    }
+
+    #[contractevent]
+    pub struct ArbiterRemoved {
+        #[topic]
+        pub arbiter: Address,
+    }
+
+    #[contractevent]
+    pub struct ArbiterSelected {
+        #[topic]
+        pub escrow_id: u64,
+        pub arbiter: Address,
+    }
+
+    #[contractevent]
     pub struct ArbiterReplaced {
         #[topic]
         pub escrow_id: u64,
@@ -3684,6 +4097,17 @@ mod events {
     /// by a terminal `Released` event.
     #[contractevent]
     pub struct MilestoneReleased {
+        #[topic]
+        pub escrow_id: u64,
+        pub index: u32,
+        pub amount: i128,
+    }
+
+    /// A milestone was paid permissionlessly after its deadline passed without
+    /// buyer approval. Same payload as `MilestoneReleased`; the event name
+    /// distinguishes the keeper path from the buyer-approval path.
+    #[contractevent]
+    pub struct MilestoneExecuted {
         #[topic]
         pub escrow_id: u64,
         pub index: u32,
@@ -3889,6 +4313,15 @@ mod events {
         .publish(env);
     }
 
+    pub fn milestone_executed(env: &Env, escrow_id: u64, index: u32, amount: i128) {
+        MilestoneExecuted {
+            escrow_id,
+            index,
+            amount,
+        }
+        .publish(env);
+    }
+
     pub fn cancelled(env: &Env, escrow: &EscrowData) {
         Cancelled {
             escrow_id: escrow.escrow_id,
@@ -4030,3 +4463,6 @@ mod milestone_props;
 
 #[cfg(test)]
 mod arbiter_replacement_tests;
+
+#[cfg(test)]
+mod arbiter_registry_tests;

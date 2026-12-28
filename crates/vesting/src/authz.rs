@@ -25,7 +25,7 @@
 //!   sub-invocations, and a claim payout legitimately completes on the beneficiary's
 //!   signature alone.
 
-use crate::{SorobanForgeVestingClient, Tranche, Vesting, VestingStatus};
+use crate::{SorobanForgeVestingClient, Tranche, Vesting, VestingStatus, VestingTranche};
 
 extern crate std;
 use soroban_sdk::testutils::{
@@ -1275,4 +1275,203 @@ fn revoke_tranche_schedule_authorization_tree_is_funder_root_entrypoint() {
             },
         )],
     );
+}
+
+// -----------------------------------------------------------------------
+// Cliffed-tranche vesting authorization & negative-auth tests (issue #1005)
+// -----------------------------------------------------------------------
+
+fn cliffed_for_authz(env: &Env) -> soroban_sdk::Vec<VestingTranche> {
+    soroban_sdk::Vec::from_array(
+        env,
+        [
+            VestingTranche {
+                amount: 2_000,
+                cliff: 0,
+                duration: 1_000,
+            },
+            VestingTranche {
+                amount: 8_000,
+                cliff: 500,
+                duration: 2_000,
+            },
+        ],
+    )
+}
+
+fn create_cliffed_for_authz(
+    env: &Env,
+    client: &SorobanForgeVestingClient<'_>,
+    funder: &Address,
+    beneficiary: &Address,
+    token: &Address,
+) -> u64 {
+    client.create_tranche_vesting_schedule(funder, beneficiary, token, &cliffed_for_authz(env))
+}
+
+#[test]
+fn create_tranche_vesting_schedule_rejects_missing_or_wrong_signers() {
+    let (env, token, tc, contract_id, client, accounts) = setup!();
+    let funder = &accounts.deployer;
+    let beneficiary = &accounts.user1;
+    let tranches = cliffed_for_authz(&env);
+
+    // Blank envelope: both creation signatures are required.
+    env.set_auths(&[]);
+    assert_auth_abort!(client.try_create_tranche_vesting_schedule(
+        funder,
+        beneficiary,
+        &token,
+        &tranches,
+    ));
+    assert_eq!(tc.balance(funder), TOTAL);
+    assert_eq!(tc.balance(&contract_id), 0);
+    assert_eq!(
+        client
+            .try_get_tranche_vesting_schedule(&1)
+            .unwrap_err()
+            .unwrap(),
+        soroban_forge_shared_utils::ForgeError::NotFound
+    );
+
+    // Only the funder signs: the beneficiary's signature is still required.
+    env.mock_auths(&[MockAuth {
+        address: funder,
+        invoke: &MockAuthInvoke {
+            contract: &contract_id,
+            fn_name: "create_tranche_vesting_schedule",
+            args: (funder, beneficiary, &token, &tranches).into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
+    assert_auth_abort!(client.try_create_tranche_vesting_schedule(
+        funder,
+        beneficiary,
+        &token,
+        &tranches,
+    ));
+    assert_eq!(tc.balance(funder), TOTAL);
+    assert_eq!(tc.balance(&contract_id), 0);
+
+    // An outsider signing over the matching arguments is rejected.
+    let outsider = &accounts.user2;
+    env.mock_auths(&[MockAuth {
+        address: outsider,
+        invoke: &MockAuthInvoke {
+            contract: &contract_id,
+            fn_name: "create_tranche_vesting_schedule",
+            args: (funder, beneficiary, &token, &tranches).into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
+    assert_auth_abort!(client.try_create_tranche_vesting_schedule(
+        funder,
+        beneficiary,
+        &token,
+        &tranches,
+    ));
+    assert_eq!(tc.balance(funder), TOTAL);
+    assert_eq!(tc.balance(&contract_id), 0);
+}
+
+#[test]
+fn claim_tranche_rejects_non_beneficiary_and_wrong_index_signatures() {
+    let (env, token, tc, contract_id, client, accounts) = setup!();
+    let funder = &accounts.deployer;
+    let beneficiary = &accounts.user1;
+    let id = create_cliffed_for_authz(&env, &client, funder, beneficiary, &token);
+
+    env.ledger().set_timestamp(START + 1_000);
+    let args: soroban_sdk::Vec<soroban_sdk::Val> = (id, 0_u32).into_val(&env);
+
+    for signer in [&accounts.user2, &accounts.user3, funder] {
+        env.mock_auths(&[MockAuth {
+            address: signer,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "claim_tranche",
+                args: args.clone(),
+                sub_invokes: &[],
+            },
+        }]);
+        assert_auth_abort!(client.try_claim_tranche(&id, &0));
+        assert_eq!(tc.balance(beneficiary), 0);
+        assert_eq!(tc.balance(&contract_id), TOTAL);
+        assert_eq!(client.claimable_tranche(&id, &0), 2_000);
+        assert_eq!(client.get_tranche_vesting_schedule(&id).claimed, 0);
+    }
+
+    // Beneficiary signature over the wrong tranche index is rejected.
+    env.mock_auths(&[MockAuth {
+        address: beneficiary,
+        invoke: &MockAuthInvoke {
+            contract: &contract_id,
+            fn_name: "claim_tranche",
+            args: (id, 0_u32).into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
+    assert_auth_abort!(client.try_claim_tranche(&id, &1));
+    assert_eq!(tc.balance(beneficiary), 0);
+
+    // Blank envelope aborts and preserves state.
+    env.set_auths(&[]);
+    assert_auth_abort!(client.try_claim_tranche(&id, &0));
+    assert_eq!(tc.balance(&contract_id), TOTAL);
+    assert_eq!(client.get_tranche_vesting_schedule(&id).claimed, 0);
+
+    // The current beneficiary's signature alone pays exactly the tranche.
+    env.mock_auths(&[MockAuth {
+        address: beneficiary,
+        invoke: &MockAuthInvoke {
+            contract: &contract_id,
+            fn_name: "claim_tranche",
+            args: (id, 0_u32).into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
+    let paid = client
+        .try_claim_tranche(&id, &0)
+        .expect("outer ok")
+        .expect("claim_tranche ok");
+    assert_eq!(paid, 2_000);
+    assert_eq!(tc.balance(beneficiary), 2_000);
+    assert_eq!(tc.balance(&contract_id), TOTAL - 2_000);
+    let stored = client.get_tranche_vesting_schedule(&id);
+    assert_eq!(stored.claimed, 2_000);
+    assert_eq!(stored.tranche_claimed.get(0), Some(2_000));
+    assert_eq!(stored.tranche_claimed.get(1), Some(0));
+}
+
+#[test]
+fn claim_tranche_authorization_tree_and_readonly_views() {
+    let (env, token, _tc, contract_id, client, accounts) = setup!();
+    let funder = &accounts.deployer;
+    let beneficiary = &accounts.user1;
+    let id = create_cliffed_for_authz(&env, &client, funder, beneficiary, &token);
+
+    env.ledger().set_timestamp(START + 1_000);
+    client.claim_tranche(&id, &0);
+    assert_eq!(
+        env.auths(),
+        [(
+            beneficiary.clone(),
+            AuthorizedInvocation {
+                function: AuthorizedFunction::Contract((
+                    contract_id.clone(),
+                    Symbol::new(&env, "claim_tranche"),
+                    (id, 0_u32).into_val(&env),
+                )),
+                sub_invocations: std::vec![],
+            },
+        )],
+    );
+
+    // Read-only views succeed under a blank envelope.
+    env.set_auths(&[]);
+    assert_eq!(client.claimable_tranche(&id, &1), 2_666);
+    assert_eq!(client.claimable(&id), 2_666);
+    let stored = client.get_tranche_vesting_schedule(&id);
+    assert_eq!(stored.beneficiary, *beneficiary);
+    assert_eq!(stored.tranches.len(), 2);
 }

@@ -9,6 +9,46 @@ permissionless execution of approved opaque actions.
 
 ## Interface
 
+### Governance policy decisions
+
+Use `set_governance_policy(quorum_bps, min_participation, voting_period)` to
+choose a complete decision policy. `quorum_bps` is the required for-vote share
+of all cast weight, `min_participation` is the minimum combined for and against
+weight, and `voting_period` is the proposal window in ledger seconds. A proposal
+passes only when participation is met, quorum is met, and for votes strictly
+exceed against votes.
+
+#### Small team
+
+- **Policy:** `quorum_bps = 6_000`, `min_participation = 1_000`,
+  `voting_period = 10_000` seconds.
+- **Pass example:** 20,000 for and 10,000 against. Participation is 30,000,
+  the for share is 66.67%, and both thresholds pass.
+- **Fail example:** 10,000 for and 15,000 against. Participation is 25,000,
+  but the for share is 40%, so it fails majority and quorum.
+
+#### Token community
+
+- **Policy:** `quorum_bps = 7_500`, `min_participation = 2_000`,
+  `voting_period = 10_000` seconds.
+- **Pass example:** 30,000 for and 0 against. Participation is 30,000 and the
+  for share is 100%, so it passes.
+- **Fail example:** 20,000 for and 10,000 against. Participation is 30,000,
+  but the for share is 66.67%, below the 75% quorum.
+
+#### Cautious treasury
+
+- **Policy:** `quorum_bps = 6_000`, `min_participation = 15_000`,
+  `voting_period = 5_000` seconds.
+- **Pass example:** 20,000 for and 0 against. Participation is 20,000, at least
+  the 15,000 minimum, and the for share is 100%, so it passes.
+- **Fail example:** 10,000 for and 10,000 against. Participation is 20,000,
+  but the for share is only 50%, below the 60% quorum and below a strict
+  majority.
+
+These values are checked by the governance policy tests in
+`crates/dao-governance/src/lib.rs`, including exact voting-period boundaries.
+
 ```rust
 fn initialize(governance_token) -> Result<(), ForgeError>
 fn configure_bond(token, amount, treasury) -> Result<(), ForgeError>
@@ -25,6 +65,7 @@ fn get_proposal(proposal_id) -> Result<Proposal, ForgeError>
 fn get_proposal_count() -> u64
 fn get_proposals(offset, limit) -> Result<Vec<Proposal>, ForgeError>
 fn get_proposal_ids_by_status(state, offset, limit) -> Result<Vec<u64>, ForgeError>
+fn proposals_for_voter(voter, cursor, limit) -> VoterProposalsPage
 fn has_voted(proposal_id, voter) -> Result<bool, ForgeError>
 fn get_vote_receipt(proposal_id, voter) -> Result<VoteReceipt, ForgeError>
 fn get_vote_revision_count(proposal_id, voter) -> Result<u32, ForgeError>
@@ -66,12 +107,12 @@ in seconds. The electorate is not token-weighted, so quorum counts unique
 voters. The approval threshold is checked against all votes cast. For example,
 `6_667` requires at least 66.67% of votes to support the proposal.
 
-| Category | Example period | Example quorum | Example approval | Example delay |
-|---|---:|---:|---:|---:|
-| `Standard` | 1 day | 1 | 50.01% | 0 |
-| `Financial` | 2 days | 2 | 66.67% | 1 hour |
-| `Governance` | 7 days | 3 | 75% | 1 day |
-| `Emergency` | 1 hour | 1 | 50.01% | 0 |
+| Category     | Example period | Example quorum | Example approval | Example delay |
+| ------------ | -------------: | -------------: | ---------------: | ------------: |
+| `Standard`   |          1 day |              1 |           50.01% |             0 |
+| `Financial`  |         2 days |              2 |           66.67% |        1 hour |
+| `Governance` |         7 days |              3 |              75% |         1 day |
+| `Emergency`  |         1 hour |              1 |           50.01% |             0 |
 
 These are recommended example values, not hard-coded contract defaults. A
 proposal becomes `Defeated` if it misses quorum or its approval threshold.
@@ -89,14 +130,14 @@ the target contract accepts (see [Execute dispatch](#execute-dispatch)).
 Proposals progress through the following states, driven entirely by
 `propose`, `vote`, `execute`, and `cancel_proposal`:
 
-| State | Meaning | Entered from | Exits to |
-|---|---|---|---|
-| `Active` | Voting in progress | `propose` | `Succeeded`, `Defeated`, `Cancelled` |
-| `Succeeded` | Quorum and category approval threshold met after the deadline | `execute` (finalisation) | `Executed` |
-| `Defeated` | Quorum or category approval threshold missed | `execute` (finalisation) | — (terminal) |
-| `Executed` | Target dispatch succeeded | `execute` (dispatch) | — (terminal) |
-| `Cancelled` | Withdrawn by the original proposer | `cancel_proposal` | — (terminal) |
-| `Queued` | Reserved for an optional timelock; **not reachable** through the public interface | — | — |
+| State       | Meaning                                                                           | Entered from             | Exits to                             |
+| ----------- | --------------------------------------------------------------------------------- | ------------------------ | ------------------------------------ |
+| `Active`    | Voting in progress                                                                | `propose`                | `Succeeded`, `Defeated`, `Cancelled` |
+| `Succeeded` | Quorum and category approval threshold met after the deadline                     | `execute` (finalisation) | `Executed`                           |
+| `Defeated`  | Quorum or category approval threshold missed                                      | `execute` (finalisation) | — (terminal)                         |
+| `Executed`  | Target dispatch succeeded                                                         | `execute` (dispatch)     | — (terminal)                         |
+| `Cancelled` | Withdrawn by the original proposer                                                | `cancel_proposal`        | — (terminal)                         |
+| `Queued`    | Reserved for an optional timelock; **not reachable** through the public interface | —                        | —                                    |
 
 ```text
 propose_with_category (voting_ends = now + category.voting_period)
@@ -177,12 +218,31 @@ const receipt = await client.get_vote_receipt({
   proposal_id: 42n,
   voter: "G…",
 });
-console.log(receipt.result?.has_voted, receipt.result?.support, receipt.result?.weight);
+console.log(
+  receipt.result?.has_voted,
+  receipt.result?.support,
+  receipt.result?.weight,
+);
 ```
+
+## Voter proposal history
+
+`proposals_for_voter(voter, cursor, limit)` returns proposal ids in the order
+in which the voter first cast a vote, starting at the oldest vote. The
+per-voter persistent index is appended only on a successful first vote;
+revisions preserve the existing position. Start with `cursor = 0` and use
+the returned `next_cursor` to continue until it is absent. The page includes
+`ids` and `total`, and requested limits are capped at 100. An unknown voter,
+zero limit or cursor past the history returns an empty page. The query
+requires no authorization and makes no storage writes.
+
+The index records first votes cast after the feature is installed. Earlier
+votes remain accessible as before through `has_voted` and `get_vote_receipt`.
 
 ## Proposer cooldown and active proposal limit
 
 To bound proposal creation rates and prevent spam, the contract enforces a concurrent active proposal limit:
+
 - **Active limit**: Each proposer can have at most `DEFAULT_MAX_ACTIVE_PROPOSALS = 5` concurrent active proposals.
 - **Enforcement**: Calling `propose` when the proposer already has 5 active proposals returns `ForgeError::ProposerCooldown`.
 - **Accounting**: The active count increments on a successful `propose` and decrements when a proposal reaches a terminal state (`Cancelled` via `cancel_proposal`, or `Defeated` / `Executed` via `execute`).
@@ -217,7 +277,7 @@ record for each category. Proposals return `ForgeError::NotInitialized` until
 both configurations exist.
 
 **Posting.** `propose` pulls `amount` of `token` from the proposer into
-contract custody *before* any state write, then stores `bond_token`,
+contract custody _before_ any state write, then stores `bond_token`,
 `bond_amount`, and `bond_state = Posted` on the proposal and increments the
 running custody total (`BondHeld`). A proposer without sufficient balance
 fails with `ForgeError::TokenTransferFailed` and no proposal is created.
@@ -226,12 +286,12 @@ fails with `ForgeError::TokenTransferFailed` and no proposal is created.
 transition — there is no separate refund call, and a bond can only be
 released once:
 
-| Transition | Trigger | Bond |
-|---|---|---|
-| `Active → Succeeded` | quorum and category approval threshold after the deadline | stays in custody (`Posted`) |
-| `Succeeded → Executed` | successful target dispatch | refunded to the proposer (`Refunded`) |
-| `Active → Defeated` | quorum or category approval threshold missed | forfeited to the configured treasury (`Forfeited`) |
-| `Active → Cancelled` | proposer revokes the proposal | refunded to the proposer (`Refunded`) |
+| Transition             | Trigger                                                   | Bond                                               |
+| ---------------------- | --------------------------------------------------------- | -------------------------------------------------- |
+| `Active → Succeeded`   | quorum and category approval threshold after the deadline | stays in custody (`Posted`)                        |
+| `Succeeded → Executed` | successful target dispatch                                | refunded to the proposer (`Refunded`)              |
+| `Active → Defeated`    | quorum or category approval threshold missed              | forfeited to the configured treasury (`Forfeited`) |
+| `Active → Cancelled`   | proposer revokes the proposal                             | refunded to the proposer (`Refunded`)              |
 
 `BondState` mirrors this exactly: `Posted` (in custody), `Refunded` (back
 with the proposer), or `Forfeited` (paid to the treasury).
@@ -253,7 +313,7 @@ Delivering an approved action is a two-step process, both steps
 permissionless and keyed by `execute(proposal_id)`:
 
 1. **Finalisation** (proposal `Active` past the deadline): the tally is
-  frozen. Meeting quorum and the category approval threshold moves the proposal to `Succeeded` — the
+   frozen. Meeting quorum and the category approval threshold moves the proposal to `Succeeded` — the
    bond remains in custody and **no target call is made yet**. Otherwise the
    proposal becomes `Defeated` and the bond is forfeited.
 2. **Dispatch** (proposal `Succeeded`): the contract performs a real
@@ -289,7 +349,7 @@ indistinguishable from a typed revert and both are surfaced as
 `fn execute(env: Env, action: Bytes)` entrypoint can be a DAO target — see
 `MockTarget`/`RevertingTarget` in the crate's test suite and the
 `AuthCheckingTarget` test, which demonstrates that a target's own
-`require_auth` is *not* satisfied by the DAO's call and causes
+`require_auth` is _not_ satisfied by the DAO's call and causes
 `ContractInvocationFailed`.
 
 ## End-to-end walkthrough
@@ -302,17 +362,17 @@ A full lifecycle, from deployment to on-chain effect:
    transaction. Both configurations are immutable; there is no admin role.
    `propose` is rejected until the bond is configured, and `vote` is rejected
    until the governance token is configured.
-  `configure_bond(&bond_token, &100, &treasury)` and
-  `configure_category_rules(&rules)` in the deploy transaction. Both
-  configurations are immutable; there is no admin role. Proposals are
-  rejected until both calls complete.
+   `configure_bond(&bond_token, &100, &treasury)` and
+   `configure_category_rules(&rules)` in the deploy transaction. Both
+   configurations are immutable; there is no admin role. Proposals are
+   rejected until both calls complete.
 
 2. **Create a proposal.** A member calls
-  `propose_with_category(&proposer, &target, &action_payload, &category)`
-  (or the Standard-only `propose` compatibility method). The contract
-  transfers 100 units of the bond token from the proposer into custody,
-  assigns the next stable `proposal_id`, records the proposal as `Active`
-  with category-defined `voting_ends` and `execute_after`, and emits `Proposed` and
+   `propose_with_category(&proposer, &target, &action_payload, &category)`
+   (or the Standard-only `propose` compatibility method). The contract
+   transfers 100 units of the bond token from the proposer into custody,
+   assigns the next stable `proposal_id`, records the proposal as `Active`
+   with category-defined `voting_ends` and `execute_after`, and emits `Proposed` and
    `BondPosted`. The proposer's signature covers the nested bond pull.
 
 3. **Vote.** Each member calls `vote(&proposal_id, &voter, &support)` once.
@@ -325,9 +385,9 @@ A full lifecycle, from deployment to on-chain effect:
    a `VoteRevised` event is emitted.
 
 4. **Finalise.** After `voting_ends`, anyone (not just voters — the
-  proposal creator or an observer) calls `execute(&proposal_id)`. Meeting
-  quorum and the category approval threshold moves the proposal to
-  `Succeeded` (`Finalised` event); otherwise it becomes `Defeated` and the bond is forfeited to the
+   proposal creator or an observer) calls `execute(&proposal_id)`. Meeting
+   quorum and the category approval threshold moves the proposal to
+   `Succeeded` (`Finalised` event); otherwise it becomes `Defeated` and the bond is forfeited to the
    treasury (`Finalised` + `BondReleased` with `forfeited: true`).
 
 5. **Dispatch.** Anyone calls `execute(&proposal_id)` again. The contract

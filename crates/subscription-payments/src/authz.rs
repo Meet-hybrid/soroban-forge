@@ -1092,6 +1092,69 @@ fn change_plan_rejects_missing_either_signature() {
 }
 
 #[test]
+fn change_to_plan_rejects_missing_either_signature() {
+    let (env, token, contract_id, client, accounts) = setup!();
+    let original = client.create_plan(
+        &accounts.user2,
+        &token,
+        &AMOUNT,
+        &PERIOD,
+        &soroban_sdk::Vec::new(&env),
+    );
+    let target = client.create_plan(
+        &accounts.user2,
+        &token,
+        &(AMOUNT + 1),
+        &PERIOD,
+        &soroban_sdk::Vec::new(&env),
+    );
+    let id = client.subscribe_to_plan(&original, &accounts.user1);
+    // Subscriber only, then provider only.
+    for signer in [&accounts.user1, &accounts.user2] {
+        arm_wrong_signer(
+            &env,
+            &contract_id,
+            signer,
+            "change_to_plan",
+            (id, target).into_val(&env),
+        );
+        assert_auth_abort!(client.try_change_to_plan(&id, &target));
+    }
+    assert_eq!(client.get_subscription(&id).amount, AMOUNT);
+}
+
+#[test]
+fn plan_enrollment_and_withdrawal_reject_wrong_signers() {
+    let (env, token, contract_id, client, accounts) = setup!();
+    let plan_id = client.create_plan(
+        &accounts.user2,
+        &token,
+        &AMOUNT,
+        &PERIOD,
+        &soroban_sdk::Vec::new(&env),
+    );
+
+    arm_wrong_signer(
+        &env,
+        &contract_id,
+        &accounts.user2,
+        "subscribe_to_plan",
+        (plan_id, &accounts.user1).into_val(&env),
+    );
+    assert_auth_abort!(client.try_subscribe_to_plan(&plan_id, &accounts.user1));
+
+    arm_wrong_signer(
+        &env,
+        &contract_id,
+        &accounts.user1,
+        "cancel_plan",
+        (plan_id,).into_val(&env),
+    );
+    assert_auth_abort!(client.try_cancel_plan(&plan_id));
+    assert!(client.get_plan(&plan_id).active);
+}
+
+#[test]
 fn auto_topup_configure_and_disable_reject_non_subscriber() {
     let (env, token, contract_id, client, accounts) = setup!();
     let id = client.subscribe(&accounts.user1, &accounts.user2, &token, &AMOUNT, &PERIOD);

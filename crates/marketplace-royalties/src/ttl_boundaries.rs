@@ -399,3 +399,23 @@ fn distribution_across_long_gaps_keeps_the_max_cap_alive() {
         }
     }
 }
+
+#[test]
+fn settlement_token_allowlist_is_kept_alive_by_settlement_and_keeper() {
+    let w = setup();
+    let client = w.client();
+    let tokens = soroban_sdk::vec![&w.env, w.token.clone()];
+    client.set_settlement_tokens(&w.collection, &tokens);
+    let key = DataKey::SettlementTokens(w.collection.clone());
+    assert_eq!(entry_ttl(&w.env, &w.contract_id, &key), BUMP_AMOUNT);
+    advance_ledger(&w.env, BUMP_AMOUNT - BUMP_THRESHOLD);
+    w.settle(false);
+    assert_eq!(entry_ttl(&w.env, &w.contract_id, &key), BUMP_AMOUNT);
+    advance_ledger(&w.env, BUMP_AMOUNT - BUMP_THRESHOLD);
+    w.settle(true);
+    assert_eq!(entry_ttl(&w.env, &w.contract_id, &key), BUMP_AMOUNT);
+    advance_ledger(&w.env, BUMP_AMOUNT - BUMP_THRESHOLD);
+    client.touch_ttl(&w.collection);
+    assert_eq!(entry_ttl(&w.env, &w.contract_id, &key), BUMP_AMOUNT);
+    assert_eq!(client.get_settlement_tokens(&w.collection), tokens);
+}

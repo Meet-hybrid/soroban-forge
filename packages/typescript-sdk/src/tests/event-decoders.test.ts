@@ -62,6 +62,9 @@ function escrowId(event: EscrowContractEvent): bigint {
       return event.fields.new_deadline;
     case "ReleaseRequested":
       return event.fields.release_at;
+    case "ArbiterRegistered":
+    case "ArbiterRemoved":
+      return 0n;
     default:
       return event.fields.escrow_id;
   }
@@ -433,6 +436,35 @@ test("dao: Finalised decodes an enum state", () => {
     event: "Finalised",
     fields: { proposal_id: 4n, state: ["Passed"], for_votes: 9n, against_votes: 3n },
   });
+});
+
+test("dao: VoteReason decodes the proposal topic and fixed-size reason hash", () => {
+  const reasonHash = Buffer.alloc(32, 0xab);
+  const event = okEvent(
+    decodeDaoEvent(
+      raw(
+        [sym("vote_reason"), u64(4n), addr(1)],
+        map([["reason_hash", xdr.ScVal.scvBytes(reasonHash)]]),
+      ),
+    ),
+  );
+  assert.deepEqual(event, {
+    contract: "dao",
+    event: "VoteReason",
+    fields: { proposal_id: 4n, voter: contractId(1), reason_hash: reasonHash },
+  });
+});
+
+test("dao: VoteReason rejects a reason hash with the wrong length", () => {
+  const result = decodeDaoEvent(
+    raw(
+      [sym("vote_reason"), u64(4n), addr(1)],
+      map([["reason_hash", xdr.ScVal.scvBytes(Buffer.alloc(31))]]),
+    ),
+  );
+  const error = errorOf(result);
+  assert.equal(error.code, "invalid_field");
+  assert.equal(error.field, "reason_hash");
 });
 
 test("decodeContractEvent dispatches by contract name", () => {
