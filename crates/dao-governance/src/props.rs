@@ -48,14 +48,16 @@
 //! Four deterministic companion unit tests pin each boundary case explicitly
 //! (see end of file), complementing the randomized P3 suite.
 //!
+//! **P6 — Bond outcomes.** `Executed` and `Cancelled` refund the proposer;
+//! `Defeated`, `Vetoed` and `Expired` forfeit to the treasury. No bond is
+//! split, lost or left in the contract.
+//!
 //! All properties run against a real Stellar Asset Contract for bond custody.
 //! Runs are deterministic (fixed strategy bounds, proptest's default seed);
 //! a failure prints its case seed for replay. Override the case count with
 //! `PROPTEST_CASES=n cargo test -p soroban-forge-dao-governance props`.
 
-use crate::{
-    BondState, DaoGovernance, DaoGovernanceClient, ProposalState, SorobanForgeDaoGovernanceClient,
-};
+use crate::{BondState, DaoGovernance, ProposalState, SorobanForgeDaoGovernanceClient};
 use proptest::prelude::*;
 use soroban_forge_shared_utils::ForgeError;
 use soroban_forge_test_utils::{MockTarget, TestAccounts};
@@ -686,89 +688,170 @@ proptest! {
     }
 }
 
+/// Every way a proposal can end, and so every way its bond can be released.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Outcome {
+    Executed,
+    Cancelled,
+    Defeated,
+    Vetoed,
+    Expired,
+}
+
+impl Outcome {
+    fn state(self) -> ProposalState {
+        match self {
+            Outcome::Executed => ProposalState::Executed,
+            Outcome::Cancelled => ProposalState::Cancelled,
+            Outcome::Defeated => ProposalState::Defeated,
+            Outcome::Vetoed => ProposalState::Vetoed,
+            Outcome::Expired => ProposalState::Expired,
+        }
+    }
+
+    fn refunds(self) -> bool {
+        matches!(self, Outcome::Executed | Outcome::Cancelled)
+    }
+}
+
+fn outcomes() -> impl Strategy<Value = std::vec::Vec<Outcome>> {
+    prop::collection::vec(
+        prop::sample::select(std::vec![
+            Outcome::Executed,
+            Outcome::Cancelled,
+            Outcome::Defeated,
+            Outcome::Vetoed,
+            Outcome::Expired,
+        ]),
+        1..=4,
+    )
+}
+
+/// Drive one proposal per entry of `outcomes` to that terminal state, checking
+/// after each release that the contract holds exactly the unreleased bonds.
+fn check_bond_outcomes(bond: i128, outcomes: &[Outcome]) -> Result<(), TestCaseError> {
+    const GRACE: u64 = 3_600;
+
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().set_timestamp(START);
+
+    let token = env
+        .register_stellar_asset_contract_v2(Address::generate(&env))
+        .address();
+    let mint = StellarAssetClient::new(&env, &token);
+    let balances = soroban_sdk::token::Client::new(&env, &token);
+    let treasury = Address::generate(&env);
+    let voter = Address::generate(&env);
+    let target = env.register(MockTarget, ());
+    let contract_id = env.register(DaoGovernance, ());
+    let client = SorobanForgeDaoGovernanceClient::new(&env, &contract_id);
+
+    client.initialize(&token);
+    client.configure_bond(&token, &bond, &treasury);
+    client.set_guardian(&Some(Address::generate(&env)));
+    client.set_execution_grace_period(&GRACE);
+    mint.mint(&voter, &FUNDS);
+
+    let payload = Bytes::from_slice(&env, b"noop");
+    let no_deps = soroban_sdk::Vec::new(&env);
+    let mut proposals = std::vec::Vec::new();
+    for outcome in outcomes {
+        let proposer = Address::generate(&env);
+        mint.mint(&proposer, &bond);
+        let id = client.propose(&proposer, &target, &payload, &DURATION, &no_deps, &None);
+        prop_assert_eq!(balances.balance(&proposer), 0);
+        proposals.push((*outcome, proposer, id));
+    }
+
+    let mut held = bond * outcomes.len() as i128;
+    let mut forfeited = 0_i128;
+    prop_assert_eq!(balances.balance(&contract_id), held);
+
+    let mut settle = |outcome: Outcome, proposer: &Address, id: u64| {
+        held -= bond;
+        let (bond_state, returned) = if outcome.refunds() {
+            (BondState::Refunded, bond)
+        } else {
+            forfeited += bond;
+            (BondState::Forfeited, 0)
+        };
+        let proposal = client.get_proposal(&id);
+        prop_assert_eq!(proposal.state, outcome.state());
+        prop_assert_eq!(proposal.bond_state, bond_state);
+        prop_assert_eq!(balances.balance(proposer), returned);
+        prop_assert_eq!(balances.balance(&treasury), forfeited);
+        prop_assert_eq!(balances.balance(&contract_id), held);
+        Ok(())
+    };
+
+    for (outcome, proposer, id) in &proposals {
+        if *outcome == Outcome::Cancelled {
+            client.cancel_proposal(id, proposer);
+            settle(*outcome, proposer, *id)?;
+        } else {
+            client.vote(id, &voter, &(*outcome != Outcome::Defeated));
+        }
+    }
+
+    env.ledger().set_timestamp(START + DURATION + 1);
+    for (outcome, proposer, id) in &proposals {
+        match outcome {
+            Outcome::Cancelled => continue,
+            Outcome::Defeated => client.execute(id),
+            Outcome::Executed => {
+                client.execute(id);
+                client.execute(id);
+            }
+            Outcome::Vetoed => {
+                client.execute(id);
+                client.veto_proposal(id);
+            }
+            Outcome::Expired => {
+                client.execute(id);
+                continue;
+            }
+        }
+        settle(*outcome, proposer, *id)?;
+    }
+
+    env.ledger().set_timestamp(START + DURATION + GRACE + 2);
+    for (outcome, proposer, id) in &proposals {
+        if *outcome == Outcome::Expired {
+            client.expire_proposal(id);
+            settle(*outcome, proposer, *id)?;
+        }
+    }
+
+    prop_assert_eq!(balances.balance(&contract_id), 0);
+    prop_assert_eq!(balances.balance(&voter), FUNDS);
+    Ok(())
+}
+
 proptest! {
-    /// P6: Across randomized bond amounts and all terminal proposal outcomes
-    /// (Executed -> Refunded, Cancelled -> Refunded, Defeated -> Forfeited),
-    /// total token supply is conserved and bond custody returns to zero.
+    /// P6: over generated bond amounts and outcomes, each bond goes to exactly
+    /// one place and the contract never holds more or less than the live bonds.
     #[test]
     fn p6_terminal_bond_conservation_and_outcomes(
         bond in 1_i128..=1_000_000_i128,
-        funds_multiplier in 2_i128..=10_i128,
+        outcomes in outcomes(),
     ) {
-        let funds = bond.saturating_mul(funds_multiplier);
-        let env = Env::default();
-        env.mock_all_auths();
-
-        let admin = Address::generate(&env);
-        let treasury = Address::generate(&env);
-        let target = env.register(MockTarget, ());
-        let proposer_exec = Address::generate(&env);
-        let proposer_cancel = Address::generate(&env);
-        let proposer_defeat = Address::generate(&env);
-        let voter = Address::generate(&env);
-
-        let token_contract = env.register_stellar_asset_contract_v2(admin.clone());
-        let token_id = token_contract.address();
-        let token_admin = soroban_sdk::token::StellarAssetClient::new(&env, &token_id);
-        let token_client = soroban_sdk::token::Client::new(&env, &token_id);
-
-        let contract_id = env.register(DaoGovernance, ());
-        let client = DaoGovernanceClient::new(&env, &contract_id);
-
-        let voting_period = DURATION;
-        client.initialize(&token_id);
-        client.configure_bond(&token_id, &bond, &treasury);
-
-        let accounts = [&proposer_exec, &proposer_cancel, &proposer_defeat, &voter];
-        for acc in accounts {
-            token_admin.mint(acc, &funds);
-        }
-        let initial_total = funds * (accounts.len() as i128);
-
-        let payload = soroban_sdk::Bytes::from_slice(&env, b"noop");
-        let empty_deps = soroban_sdk::Vec::new(&env);
-
-        let p_exec = client.propose(&proposer_exec, &target, &payload, &voting_period, &empty_deps, &None);
-        let p_cancel = client.propose(&proposer_cancel, &target, &payload, &voting_period, &empty_deps, &None);
-        let p_defeat = client.propose(&proposer_defeat, &target, &payload, &voting_period, &empty_deps, &None);
-
-        // Cancel before voting -> Refunded.
-        client.cancel_proposal(&p_cancel, &proposer_cancel);
-        prop_assert_eq!(client.get_proposal(&p_cancel).state, ProposalState::Cancelled);
-        prop_assert_eq!(client.get_proposal(&p_cancel).bond_state, BondState::Refunded);
-
-        // Vote for p_exec, against p_defeat.
-        client.vote(&p_exec, &voter, &true);
-        client.vote(&p_defeat, &voter, &false);
-
-        // Advance past voting window and finalize.
-        env.ledger().set_timestamp(START);
-        let now = env.ledger().timestamp();
-        env.ledger().set_timestamp(now + voting_period + 1);
-
-        client.execute(&p_exec); // Active -> Succeeded
-        client.execute(&p_exec); // Succeeded -> Executed (Refunded)
-        client.execute(&p_defeat); // Active -> Defeated (Forfeited)
-
-        prop_assert_eq!(client.get_proposal(&p_exec).state, ProposalState::Executed);
-        prop_assert_eq!(client.get_proposal(&p_exec).bond_state, BondState::Refunded);
-        prop_assert_eq!(client.get_proposal(&p_defeat).state, ProposalState::Defeated);
-        prop_assert_eq!(client.get_proposal(&p_defeat).bond_state, BondState::Forfeited);
-
-        // Per-account bond outcomes.
-        prop_assert_eq!(token_client.balance(&proposer_exec), funds);
-        prop_assert_eq!(token_client.balance(&proposer_cancel), funds);
-        prop_assert_eq!(token_client.balance(&proposer_defeat), funds - bond);
-        prop_assert_eq!(token_client.balance(&treasury), bond);
-        prop_assert_eq!(token_client.balance(&contract_id), 0);
-
-        // Global conservation invariant.
-        let total_after = token_client.balance(&proposer_exec)
-            + token_client.balance(&proposer_cancel)
-            + token_client.balance(&proposer_defeat)
-            + token_client.balance(&voter)
-            + token_client.balance(&treasury)
-            + token_client.balance(&contract_id);
-        prop_assert_eq!(total_after, initial_total);
+        check_bond_outcomes(bond, &outcomes)?;
     }
+}
+
+/// Pins every terminal state in one run, whatever the generator picks.
+#[test]
+fn p6_covers_every_terminal_state() {
+    check_bond_outcomes(
+        BOND,
+        &[
+            Outcome::Executed,
+            Outcome::Cancelled,
+            Outcome::Defeated,
+            Outcome::Vetoed,
+            Outcome::Expired,
+        ],
+    )
+    .unwrap();
 }
