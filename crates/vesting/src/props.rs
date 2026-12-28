@@ -734,7 +734,7 @@ proptest! {
 fn mutate_vesting_record(w: &World, id: u64, kind: u8, delta: i128) {
     let key = crate::DataKey::Schedule(id);
     w.env.as_contract(&w.vesting, || {
-        if let Some(mut rec) = w.env.storage().instance().get::<_, VestingSchedule>(&key) {
+        if let Some(mut rec) = w.env.storage().persistent().get::<_, VestingSchedule>(&key) {
             match kind {
                 // Fuzz total_amount
                 0 => {
@@ -754,7 +754,7 @@ fn mutate_vesting_record(w: &World, id: u64, kind: u8, delta: i128) {
                 }
                 _ => {}
             }
-            w.env.storage().instance().set(&key, &rec);
+            w.env.storage().persistent().set(&key, &rec);
         }
     });
 }

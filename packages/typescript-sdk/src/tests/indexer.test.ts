@@ -222,6 +222,12 @@ test("ledger boundaries are inclusive and field filters compose independently", 
     "7003-1",
     "7004-1",
     "7005-1",
+    "8001-0",
+    "8002-1",
+    "8003-1",
+    "8004-1",
+    "8005-1",
+    "8005-2",
   ];
   const createdIds = [
     "1001-0",
@@ -231,6 +237,7 @@ test("ledger boundaries are inclusive and field filters compose independently", 
     "5001-0",
     "6001-0",
     "7001-0",
+    "8001-0",
   ];
 
   const independent: ReadonlyArray<{
@@ -260,8 +267,8 @@ test("ledger boundaries are inclusive and field filters compose independently", 
     },
     {
       field: "fromLedger",
-      filter: { fromLedger: 7005 },
-      expected: ["7005-0", "7005-1"],
+      filter: { fromLedger: 8005 },
+      expected: ["8005-0", "8005-1", "8005-2"],
     },
     {
       field: "toLedger",
@@ -344,7 +351,7 @@ test("event type derivation recognizes lifecycle event names", () => {
   assert.equal(
     filterEvents(loadFixtureEvents("escrow"), { eventType: "escrow_created" })
       .length,
-    7,
+    8,
   );
 });
 

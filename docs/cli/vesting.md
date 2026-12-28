@@ -1,6 +1,6 @@
 # `soroban-forge vesting`
 
-Read-only CLI subcommands for inspecting `soroban-forge-vesting` linear and tranche schedules.
+Read-only CLI subcommands for inspecting `soroban-forge-vesting` linear and tranche schedules (the CLI queries the linear and discrete-tranche record views; cliffed-tranche schedules are read through `get_tranche_vesting_schedule`).
 
 ## Subcommands
 

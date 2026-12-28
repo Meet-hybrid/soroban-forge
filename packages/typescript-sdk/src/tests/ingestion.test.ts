@@ -257,7 +257,7 @@ test("detects a reorg, rolls back to the common ancestor and replays the new bra
   const ingestor = env.make(env.store);
   await ingestor.tick();
   const before = await ingestor.events();
-  assert.equal(before.length, 45);
+  assert.equal(before.length, env.chain.events.length);
 
   // Ledgers 120+ are replaced: different hashes and different events.
   env.chain.reorgFrom(120, "b");
@@ -292,14 +292,14 @@ test("detects a reorg, rolls back to the common ancestor and replays the new bra
 test("a rewind of the chain tip is treated as a reorg", async () => {
   const env = build();
   env.chain.events = rehome("escrow", 100);
-  env.chain.latestLedger = 150;
+  env.chain.latestLedger = 160;
   const ingestor = env.make();
   await ingestor.tick();
 
-  env.chain.reorgFrom(140, "b");
+  env.chain.reorgFrom(150, "b");
   const result = await ingestor.tick();
   assert.ok(result.reorg);
-  assert.equal(ingestor.metrics().completedLedger, 150);
+  assert.equal(ingestor.metrics().completedLedger, 160);
 });
 
 test("a reorg deeper than the confirmation window halts ingestion with a critical alert", async () => {
@@ -314,7 +314,7 @@ test("a reorg deeper than the confirmation window halts ingestion with a critica
   const alert = env.alerts.find((entry) => entry.kind === "reorg_too_deep");
   assert.equal(alert?.severity, "critical");
   // State is untouched: nothing was rolled back or overwritten.
-  assert.equal((await ingestor.events()).length, 45);
+  assert.equal((await ingestor.events()).length, env.chain.events.length);
 });
 
 test("run loop backs off on RPC errors, alerts, recovers and stops on abort", async () => {

@@ -22,6 +22,15 @@ fn is_tx_live(tx_id: u64) -> bool
 fn add_owner(proposer: Address, new_owner: Address) -> Result<u64, ForgeError>
 fn remove_owner(proposer: Address, owner: Address) -> Result<u64, ForgeError>
 fn set_threshold(proposer: Address, new_threshold: u32) -> Result<u64, ForgeError>
+fn set_guardians(approvers: Vec<Address>, guardians: Vec<Address>, guardian_threshold: u32, delay_seconds: u64) -> Result<(), ForgeError>
+fn propose_recovery(guardian: Address, lost_owner: Address, new_owner: Address) -> Result<(), ForgeError>
+fn approve_recovery(guardian: Address, lost_owner: Address) -> Result<(), ForgeError>
+fn cancel_recovery(canceller: Address, lost_owner: Address) -> Result<(), ForgeError>
+fn execute_recovery(lost_owner: Address) -> Result<(), ForgeError>
+fn get_recovery(lost_owner: Address) -> Option<Recovery>
+fn get_guardians() -> Vec<Address>
+fn get_guardian_threshold() -> u32
+fn get_recovery_delay() -> u64
 ```
 
 The wallet is configured **once** via `initialize(owners, threshold)`
