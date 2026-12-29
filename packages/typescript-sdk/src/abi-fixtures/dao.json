@@ -219,6 +219,13 @@
       ]
     },
     {
+      "name": "get_max_open_proposals",
+      "inputs": [],
+      "outputs": [
+        "option<u32>"
+      ]
+    },
+    {
       "name": "get_min_proposer_voting_power",
       "inputs": [],
       "outputs": [
@@ -703,6 +710,18 @@
         {
           "name": "guardian",
           "type": "option<address>"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "set_max_open_proposals",
+      "inputs": [
+        {
+          "name": "maximum",
+          "type": "option<u32>"
         }
       ],
       "outputs": [

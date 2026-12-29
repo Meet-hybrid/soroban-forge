@@ -364,3 +364,70 @@ fn proposals_never_expire_by_default() {
         ProposalState::Executed
     );
 }
+
+// --- #847: open-proposal slots ---------------------------------------------
+
+/// `user1` has one passed proposal and one still open, under a cap of two.
+fn passed_and_open(dao: &Dao) -> u64 {
+    let client = dao.client();
+    client.set_execution_grace_period(&GRACE);
+    client.set_guardian(&Some(dao.accounts.arbiter.clone()));
+    client.set_max_open_proposals(&Some(2));
+    let passed = dao.propose();
+    dao.propose();
+    assert_eq!(dao.try_propose(), Err(ForgeError::ProposerCooldown));
+
+    client.vote(&passed, &dao.accounts.user2, &true);
+    dao.end_voting();
+    client.execute(&passed);
+    assert_eq!(client.get_proposal(&passed).state, ProposalState::Succeeded);
+    assert_eq!(client.get_active_proposal_count(&dao.accounts.user1), 1);
+    passed
+}
+
+/// The passed proposal freed its slot already, so only one more fits.
+fn assert_one_slot_left(dao: &Dao) {
+    assert_eq!(
+        dao.client().get_active_proposal_count(&dao.accounts.user1),
+        1
+    );
+    assert!(dao.try_propose().is_ok());
+    assert_eq!(dao.try_propose(), Err(ForgeError::ProposerCooldown));
+}
+
+#[test]
+fn expiring_a_passed_proposal_does_not_free_a_second_slot() {
+    let dao = Dao::new();
+    let passed = passed_and_open(&dao);
+    dao.env.ledger().set_timestamp(START + DURATION + GRACE + 1);
+    dao.client().expire_proposal(&passed);
+    assert_eq!(
+        dao.client().get_proposal(&passed).state,
+        ProposalState::Expired
+    );
+    assert_one_slot_left(&dao);
+}
+
+#[test]
+fn vetoing_a_passed_proposal_does_not_free_a_second_slot() {
+    let dao = Dao::new();
+    let passed = passed_and_open(&dao);
+    dao.client().veto_proposal(&passed);
+    assert_eq!(
+        dao.client().get_proposal(&passed).state,
+        ProposalState::Vetoed
+    );
+    assert_one_slot_left(&dao);
+}
+
+#[test]
+fn executing_a_passed_proposal_does_not_free_a_second_slot() {
+    let dao = Dao::new();
+    let passed = passed_and_open(&dao);
+    dao.client().execute(&passed);
+    assert_eq!(
+        dao.client().get_proposal(&passed).state,
+        ProposalState::Executed
+    );
+    assert_one_slot_left(&dao);
+}

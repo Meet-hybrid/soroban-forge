@@ -523,6 +523,16 @@ pub trait SorobanForgeDaoGovernance {
         governance: Address,
     ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
 
+    /// Set the maximum number of open proposals allowed per proposer.
+    /// `None` removes the limit. Requires governance authorization.
+    fn set_max_open_proposals(
+        env: Env,
+        maximum: Option<u32>,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// Read the configured per-proposer maximum; `None` means unlimited.
+    fn get_max_open_proposals(env: Env) -> Option<u32>;
+
     /// Accept a proposed governance address change.
     fn accept_governance_address(
         env: Env,
@@ -937,7 +947,7 @@ enum DataKey {
     BondHeld,
     /// Immutable SEP-41 governance token used to weight votes (instance storage).
     GovernanceToken,
-    /// Number of concurrent active proposals currently in flight for a proposer.
+    /// Number of `Active` proposals (not yet finalized or cancelled) for a proposer.
     ActiveProposalCount(Address),
     /// Exact direction and weight recorded for a voter's receipt.
     ///
@@ -992,6 +1002,9 @@ enum DataKey {
     ProposerProposal(Address, u64),
     /// Governance address awaiting acceptance by the proposed address.
     PendingGovernance,
+    /// Governance-set maximum open proposals per proposer; absent means unlimited.
+    /// Appended to preserve existing encoded key discriminants.
+    MaxOpenProposals,
 }
 
 /// Maximum number of ids returned by `proposals_for_voter` in one call.
@@ -1008,9 +1021,6 @@ pub struct VoterProposalsPage {
     /// Offset for the next page, or `None` at the end of the history.
     pub next_cursor: Option<u32>,
 }
-
-/// Maximum number of concurrent active proposals a single proposer may have by default.
-pub const DEFAULT_MAX_ACTIVE_PROPOSALS: u32 = 5;
 
 /// Maximum proposal IDs returned by one proposer-index query.
 pub const MAX_PROPOSALS_BY_PROPOSER_PAGE_SIZE: u32 = 50;
@@ -1178,9 +1188,15 @@ impl DaoGovernance {
                 return Err(ForgeError::InsufficientProposerPower);
             }
         }
-        let active_count = Self::active_proposal_count(&env, &proposer);
-        if active_count >= DEFAULT_MAX_ACTIVE_PROPOSALS {
-            return Err(ForgeError::ProposerCooldown);
+        let open_count = Self::active_proposal_count(&env, &proposer);
+        if let Some(maximum) = env
+            .storage()
+            .instance()
+            .get::<_, u32>(&DataKey::MaxOpenProposals)
+        {
+            if open_count >= maximum {
+                return Err(ForgeError::ProposerCooldown);
+            }
         }
         let bond = Self::bond_config_impl(&env)?;
 
@@ -1738,8 +1754,9 @@ impl DaoGovernance {
     ///
     /// - An `Active` proposal past deadline transitions to `Succeeded` on a
     ///   strict majority of `for` votes (the bond stays in custody until a
-    ///   terminal transition), or to `Defeated` otherwise — forfeiting the
-    ///   bond to the treasury **before** the state write.
+    ///   terminal transition), freeing the proposer's open-proposal slot; or
+    ///   to `Defeated` otherwise — forfeiting the bond to the treasury
+    ///   **before** the state write and freeing the slot.
     /// - A `Succeeded` proposal performs a real cross-contract call to `target`
     ///   with `action` (`target.execute(action)`). On successful invocation,
     ///   it refunds the bond to the proposer, then transitions to the
@@ -1828,6 +1845,7 @@ impl DaoGovernance {
                     proposal.state = ProposalState::Succeeded;
                     env.storage().persistent().set(&key, &proposal);
                     bump_entry(&env, &key);
+                    Self::dec_active_proposals(&env, &proposal.proposer);
                     let succeeded_key = DataKey::SucceededAt(proposal_id);
                     env.storage()
                         .persistent()
@@ -1940,7 +1958,6 @@ impl DaoGovernance {
                 env.storage().persistent().set(&key, &proposal);
                 bump_entry(&env, &key);
                 env.storage().instance().set(&DataKey::BondHeld, &next_held);
-                Self::dec_active_proposals(&env, &proposal.proposer);
                 events::finalised(
                     &env,
                     proposal_id,
@@ -1972,7 +1989,7 @@ impl DaoGovernance {
     /// Requires the original proposer. A proposal may be cancelled even after
     /// voting ends and quorum is met, as long as it has not been executed (or
     /// already cancelled). A cancelled proposal is terminal: further votes and
-    /// execution are rejected.
+    /// execution are rejected, and its open-proposal slot is freed.
     ///
     /// The bond is refunded to the proposer in this same call: transfer
     /// first, then the `Cancelled` state write — a failed refund surfaces
@@ -2465,7 +2482,7 @@ impl DaoGovernance {
         Ok(())
     }
 
-    /// Read how many active proposals `proposer` currently has in flight (read-only view).
+    /// Read how many proposals `proposer` has open (not yet finalized, cancelled, or defeated).
     pub fn get_active_proposal_count(env: Env, proposer: Address) -> u32 {
         Self::active_proposal_count(&env, &proposer)
     }
@@ -2954,6 +2971,30 @@ impl DaoGovernance {
         Ok(())
     }
 
+    /// Configure the maximum number of open proposals per proposer.
+    /// Passing `None` restores the default unlimited behavior.
+    pub fn set_max_open_proposals(env: Env, maximum: Option<u32>) -> Result<(), ForgeError> {
+        let governance: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Governance)
+            .unwrap_or_else(|| env.current_contract_address());
+        governance.require_auth();
+        match maximum {
+            Some(maximum) => env
+                .storage()
+                .instance()
+                .set(&DataKey::MaxOpenProposals, &maximum),
+            None => env.storage().instance().remove(&DataKey::MaxOpenProposals),
+        }
+        Ok(())
+    }
+
+    /// Read the configured maximum; an absent setting means unlimited.
+    pub fn get_max_open_proposals(env: Env) -> Option<u32> {
+        env.storage().instance().get(&DataKey::MaxOpenProposals)
+    }
+
     /// Return a read-only summary of token, governance address, policy, and bond config.
     ///
     /// Does not extend storage TTL or mutate contract state.
@@ -3132,7 +3173,7 @@ impl DaoGovernance {
         env.storage().persistent().set(&key, &proposal);
         bump_entry(&env, &key);
         env.storage().instance().set(&DataKey::BondHeld, &next_held);
-        Self::dec_active_proposals(&env, &proposal.proposer);
+        // The open-proposal slot was already freed when the proposal succeeded.
         events::finalised(
             &env,
             proposal_id,
@@ -6967,7 +7008,7 @@ mod tests {
             ids_by_status(&client, ProposalState::Active),
             std::vec::Vec::<u64>::new()
         );
-        for _ in 0..DEFAULT_MAX_ACTIVE_PROPOSALS {
+        for _ in 0..5 {
             client.propose(
                 &accounts.user1,
                 &target_id,
@@ -7168,11 +7209,12 @@ mod tests {
     }
 
     #[test]
-    fn proposer_cooldown_enforced_at_boundary() {
+    fn proposal_cap_is_unlimited_by_default_and_enforced_at_boundary() {
         let (env, _token, _tc, _contract_id, client, accounts, target_id) = fresh_bond!();
+        assert_eq!(client.get_max_open_proposals(), None);
         assert_eq!(client.get_active_proposal_count(&accounts.user1), 0);
 
-        for _ in 0..DEFAULT_MAX_ACTIVE_PROPOSALS {
+        for _ in 0..6 {
             client.propose(
                 &accounts.user1,
                 &target_id,
@@ -7182,12 +7224,22 @@ mod tests {
                 &None,
             );
         }
-        assert_eq!(
-            client.get_active_proposal_count(&accounts.user1),
-            DEFAULT_MAX_ACTIVE_PROPOSALS
-        );
+        assert_eq!(client.get_active_proposal_count(&accounts.user1), 6);
 
-        // Exceeding the concurrent active proposals limit is rejected with ProposerCooldown.
+        client.set_max_open_proposals(&Some(7));
+        assert_eq!(client.get_max_open_proposals(), Some(7));
+
+        client.propose(
+            &accounts.user1,
+            &target_id,
+            &payload(&env),
+            &DURATION,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+        );
+        assert_eq!(client.get_active_proposal_count(&accounts.user1), 7);
+
+        // The configured boundary allows exactly seven proposals and rejects the next.
         let err = client
             .try_propose(
                 &accounts.user1,
@@ -7213,36 +7265,28 @@ mod tests {
         );
         assert_eq!(client.get_active_proposal_count(&accounts.user2), 1);
         assert!(id_u2 > 0);
+
+        client.set_max_open_proposals(&None);
+        assert_eq!(client.get_max_open_proposals(), None);
+        let id_u1 = client.propose(
+            &accounts.user1,
+            &target_id,
+            &payload(&env),
+            &DURATION,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+        );
+        assert!(id_u1 > 0);
     }
 
     #[test]
-    fn proposer_cooldown_decrements_on_cancel_and_execute() {
+    fn finalized_cancelled_and_expired_proposals_release_slots() {
         let (env, _token, _tc, _contract_id, client, accounts, target_id) = fresh_bond!();
-        let mut ids = std::vec::Vec::new();
-        for _ in 0..DEFAULT_MAX_ACTIVE_PROPOSALS {
-            ids.push(client.propose(
-                &accounts.user1,
-                &target_id,
-                &payload(&env),
-                &DURATION,
-                &soroban_sdk::Vec::new(&env),
-                &None,
-            ));
-        }
-        assert_eq!(
-            client.get_active_proposal_count(&accounts.user1),
-            DEFAULT_MAX_ACTIVE_PROPOSALS
-        );
+        client.set_max_open_proposals(&Some(1));
 
-        // Cancel one proposal: active count decreases by 1.
-        client.cancel_proposal(&ids[0], &accounts.user1);
-        assert_eq!(
-            client.get_active_proposal_count(&accounts.user1),
-            DEFAULT_MAX_ACTIVE_PROPOSALS - 1
-        );
-
-        // Now proposer can create a new proposal.
-        let new_id = client.propose(
+        // A passed proposal is finalized on the first execute call; its slot
+        // is free and successful target dispatch must not decrement it twice.
+        let finalized = client.propose(
             &accounts.user1,
             &target_id,
             &payload(&env),
@@ -7250,23 +7294,23 @@ mod tests {
             &soroban_sdk::Vec::new(&env),
             &None,
         );
-        assert_eq!(
-            client.get_active_proposal_count(&accounts.user1),
-            DEFAULT_MAX_ACTIVE_PROPOSALS
-        );
-        client.vote(&new_id, &accounts.user2, &true);
-
-        // Defeat one proposal: vote against, advance past deadline, execute.
-        client.vote(&ids[1], &accounts.user2, &false);
+        client.vote(&finalized, &accounts.user2, &true);
         env.ledger().set_timestamp(START + DURATION + 1);
-        client.execute(&ids[1]); // becomes Defeated
+        client.execute(&finalized);
         assert_eq!(
-            client.get_active_proposal_count(&accounts.user1),
-            DEFAULT_MAX_ACTIVE_PROPOSALS - 1
+            client.get_proposal(&finalized).state,
+            ProposalState::Succeeded
         );
+        assert_eq!(client.get_active_proposal_count(&accounts.user1), 0);
+        client.execute(&finalized);
+        assert_eq!(
+            client.get_proposal(&finalized).state,
+            ProposalState::Executed
+        );
+        assert_eq!(client.get_active_proposal_count(&accounts.user1), 0);
 
-        // Proposer can create another proposal.
-        let _another_id = client.propose(
+        // Cancellation returns the slot immediately.
+        let cancelled = client.propose(
             &accounts.user1,
             &target_id,
             &payload(&env),
@@ -7274,18 +7318,38 @@ mod tests {
             &soroban_sdk::Vec::new(&env),
             &None,
         );
+        client.cancel_proposal(&cancelled, &accounts.user1);
         assert_eq!(
-            client.get_active_proposal_count(&accounts.user1),
-            DEFAULT_MAX_ACTIVE_PROPOSALS
+            client.get_proposal(&cancelled).state,
+            ProposalState::Cancelled
         );
+        assert_eq!(client.get_active_proposal_count(&accounts.user1), 0);
 
-        // Execute new_id: since vote was cast and deadline elapsed, finalize and dispatch.
-        client.execute(&new_id); // Active -> Succeeded
-        client.execute(&new_id); // Succeeded -> Executed
-        assert_eq!(
-            client.get_active_proposal_count(&accounts.user1),
-            DEFAULT_MAX_ACTIVE_PROPOSALS - 1
+        // A proposal that expires without a majority is finalized as Defeated
+        // and also releases the slot.
+        let expired = client.propose(
+            &accounts.user1,
+            &target_id,
+            &payload(&env),
+            &DURATION,
+            &soroban_sdk::Vec::new(&env),
+            &None,
         );
+        env.ledger().set_timestamp(START + 2 * DURATION + 2);
+        client.execute(&expired);
+        assert_eq!(client.get_proposal(&expired).state, ProposalState::Defeated);
+        assert_eq!(client.get_active_proposal_count(&accounts.user1), 0);
+
+        let next = client.propose(
+            &accounts.user1,
+            &target_id,
+            &payload(&env),
+            &DURATION,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+        );
+        assert!(next > expired);
+        assert_eq!(client.get_active_proposal_count(&accounts.user1), 1);
     }
 
     // ------------------------------------------------------------------

@@ -797,6 +797,51 @@ fn set_governance_policy_accepts_authorized_governance() {
 }
 
 #[test]
+fn set_max_open_proposals_requires_governance_authorization() {
+    let (env, _token, _tc, contract_id, client, accounts, _target_id) = setup!();
+    client.set_governance_address(&accounts.deployer);
+    client.accept_governance_address(&accounts.deployer);
+
+    env.mock_auths(&[MockAuth {
+        address: &accounts.user1,
+        invoke: &MockAuthInvoke {
+            contract: &contract_id,
+            fn_name: "set_max_open_proposals",
+            args: (Some(3_u32),).into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
+
+    assert_auth_abort!(client.try_set_max_open_proposals(&Some(3)));
+    env.mock_all_auths();
+    assert_eq!(client.get_max_open_proposals(), None);
+}
+
+#[test]
+fn set_max_open_proposals_accepts_governance_authorization() {
+    let (env, _token, _tc, contract_id, client, accounts, _target_id) = setup!();
+    let governance = &accounts.deployer;
+    client.set_governance_address(governance);
+    client.accept_governance_address(governance);
+
+    env.mock_auths(&[MockAuth {
+        address: governance,
+        invoke: &MockAuthInvoke {
+            contract: &contract_id,
+            fn_name: "set_max_open_proposals",
+            args: (Some(3_u32),).into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
+
+    client
+        .try_set_max_open_proposals(&Some(3))
+        .expect("outer ok")
+        .expect("cap update ok");
+    assert_eq!(client.get_max_open_proposals(), Some(3));
+}
+
+#[test]
 fn cancel_proposal_accepts_proposer_and_rejects_non_proposer() {
     let (env, _token, _tc, contract_id, client, accounts, target_id) = setup!();
     let proposer = &accounts.user1;

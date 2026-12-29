@@ -380,6 +380,18 @@
       ]
     },
     {
+      "name": "is_collection_paused",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "bool"
+      ]
+    },
+    {
       "name": "is_exempt_seller",
       "inputs": [
         {
@@ -492,6 +504,22 @@
         {
           "name": "seller",
           "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "set_collection_paused",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "paused",
+          "type": "bool"
         }
       ],
       "outputs": [
@@ -968,6 +996,10 @@
           "type": "i128"
         },
         {
+          "name": "is_paused",
+          "type": "bool"
+        },
+        {
           "name": "quotes",
           "type": "vec<udt:SaleQuote>"
         },
@@ -1192,6 +1224,10 @@
           "type": "i128"
         },
         {
+          "name": "is_paused",
+          "type": "bool"
+        },
+        {
           "name": "minimum_sale_amount",
           "type": "i128"
         },
@@ -1230,6 +1266,10 @@
         {
           "name": "gross",
           "type": "i128"
+        },
+        {
+          "name": "is_paused",
+          "type": "bool"
         },
         {
           "name": "recipients",

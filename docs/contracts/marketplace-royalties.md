@@ -169,11 +169,20 @@ Collections can configure sale-size brackets via `set_royalty_tiers(collection, 
 - **Unchanged default**: collections without tiers behave identically to flat-rate settlement.
 - **Query and clearing**: `get_royalty_tiers(collection)` is a pure read-only view returning the stored `Vec<(i128, u32)>` (or an empty vector when unset) with no authorization, events, storage writes, or TTL bumps. Clearing tiers is supported via either `set_royalty_tiers(collection, vec![])` or `clear_royalty_tiers(collection)` (both require `collection` authorization) and immediately restores flat-rate behavior.
 
+### Pausing a collection
+
+`set_collection_paused(collection, paused)` stops or resumes settlement for one
+collection. It requires the collection's authorization and an existing royalty
+configuration (`NotFound` otherwise). While paused, `distribute`, `settle_sale`
+and `settle_sales` return `InvalidState` before any transfer. Quotes and
+previews keep working and report the pause in `is_paused`, and
+`is_collection_paused(collection)` reads it directly.
+
 ### Sale quotes
 
 `quote_sale(collection, amount)` is a read-only view returning the exact
 split a settlement of `amount` would apply, as a `SaleQuote { gross,
-royalty_bps, royalty_amount, seller_net }`. Settle-parity guarantee: the
+royalty_bps, royalty_amount, seller_net, is_paused }`. Settle-parity guarantee: the
 quote runs the same validation order and the same derivation as the
 settlement entrypoints — configuration load (`NotFound` for an unregistered
 collection), `amount > 0` (`InvalidInput`, mirroring `distribute` and
@@ -188,7 +197,7 @@ quote never mutates storage, requires no authorization, and emits no events.
 `quote_sales(collection, sales)` is the read-only counterpart of
 `settle_sales`: it takes the same `sales` argument (up to `MAX_SETTLE_SALES`
 (20) `(seller, amount)` pairs) and returns a `BatchQuote { quotes, gross_total,
-royalty_total, seller_total }` — one `SaleQuote` per sale in order, plus the
+royalty_total, seller_total, is_paused }` — one `SaleQuote` per sale in order, plus the
 batch totals, with `royalty_total + seller_total == gross_total` exactly. It
 runs the same `validate_batch` and `plan_batch` code as `settle_sales`, so it
 fails with the same errors (`NotFound` for an unregistered collection,
@@ -396,7 +405,7 @@ the collection's and the payer's authorization, and emits the same
 
 `quote_sale(collection, amount)` is a read-only view returning the exact
 split a settlement of `amount` would apply, as a `SaleQuote { gross,
-royalty_bps, royalty_amount, seller_net }`. Settle-parity guarantee: the
+royalty_bps, royalty_amount, seller_net, is_paused }`. Settle-parity guarantee: the
 quote runs the same validation order and the same derivation as the
 settlement entrypoints — configuration load (`NotFound` for an unregistered
 collection), `amount > 0` (`InvalidInput`, mirroring `distribute` and

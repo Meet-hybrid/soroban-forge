@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Open proposal limit.** DAO governance can cap open proposals per proposer
+  with `set_max_open_proposals` (#847). The fixed limit of 5 is gone and the
+  default is unlimited. A proposal now frees its slot when voting is finalized.
+- **Collection pause.** A marketplace collection can block settlement with
+  `set_collection_paused` (#857). Quotes and previews report `is_paused`.
 - **Subscription plan tiers and proration.** Providers can publish reusable
   pricing and metering tiers; subscribers can join or switch active
   subscriptions between compatible tiers with unused-period base-price

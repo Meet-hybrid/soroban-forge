@@ -240,14 +240,15 @@ requires no authorization and makes no storage writes.
 The index records first votes cast after the feature is installed. Earlier
 votes remain accessible as before through `has_voted` and `get_vote_receipt`.
 
-## Proposer cooldown and active proposal limit
+## Open proposal limit per proposer
 
-To bound proposal creation rates and prevent spam, the contract enforces a concurrent active proposal limit:
+Governance can limit how many proposals one proposer has open at a time. There is no limit by default.
 
-- **Active limit**: Each proposer can have at most `DEFAULT_MAX_ACTIVE_PROPOSALS = 5` concurrent active proposals.
-- **Enforcement**: Calling `propose` when the proposer already has 5 active proposals returns `ForgeError::ProposerCooldown`.
-- **Accounting**: The active count increments on a successful `propose` and decrements when a proposal reaches a terminal state (`Cancelled` via `cancel_proposal`, or `Defeated` / `Executed` via `execute`).
-- **Read-only view**: `get_active_proposal_count(proposer: Address) -> u32` returns the current number of active proposals for `proposer` with zero auth requirements and no state mutations.
+- **Setting the limit**: `set_max_open_proposals(maximum: Option<u32>)` requires governance authorization. `None` removes the limit. `get_max_open_proposals()` returns the current setting.
+- **Enforcement**: Calling `propose` when the proposer is at the limit returns `ForgeError::ProposerCooldown`. A lower limit does not affect proposals that are already open.
+- **Accounting**: The open count increments on a successful `propose` and decrements once, when voting is finalized via `execute` (`Succeeded` or `Defeated`) or the proposal is cancelled. A passed proposal that is later executed, expired or vetoed does not decrement it again.
+- **Upgrading**: Earlier versions had a fixed limit of 5 and freed the slot on execution. A proposal that had already passed, but not been executed, when a contract was upgraded keeps its slot, so allow for those when setting a limit.
+- **Read-only view**: `get_active_proposal_count(proposer: Address) -> u32` returns the current number of open proposals for `proposer` with zero auth requirements and no state mutations.
 
 ## Proposal bonds
 
