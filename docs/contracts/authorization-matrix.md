@@ -247,7 +247,7 @@ The proposal bond is the only token custody in this contract.
 | `set_guardian` | governance address (the contract itself until one is set) | `Unauthorized` (host authorization failure for non-governance callers) | none; `None` clears the configured guardian |
 | `veto_proposal` | guardian address | `Unauthorized` (no guardian configured); `InvalidInput` (proposal not `Succeeded`); `ArithmeticOverflow`; `TokenTransferFailed` | contract -> treasury if a posted bond exists; moves proposal to `Vetoed` |
 | `set_supermajority_threshold` | governance address (the contract itself until one is set) | `InvalidInput` (threshold outside `5000..=10000` bps); authorization failure | none; `None` restores simple majority approval |
-| `set_max_open_proposals` | governance address (the contract itself until one is set) | authorization failure | none; `None` removes the limit |
+| `set_max_open_proposals` | governance address (the contract itself until one is set) | `Unauthorized` (host authorization failure for non-governance callers) | none; `None` removes the limit |
 | `set_min_proposer_voting_power` | governance address (the contract itself until one is set) | `InvalidInput` (negative minimum); authorization failure | none; applies to proposals created afterwards |
 | `set_execution_grace_period` | governance address (the contract itself until one is set) | host authorization failure for anyone else; returns no `ForgeError` of its own and never `InvalidInput`, since every value is accepted | none; applies to proposals created afterwards |
 | `propose` | proposer | `NotInitialized` (no bond or governance token configured when threshold is nonzero); `InsufficientProposerPower`; `InvalidInput` (zero duration or invalid dependency edge); `NotFound` (unknown dependency); `ProposerCooldown`; `ArithmeticOverflow`; `TokenTransferFailed` | proposer → contract, bond pulled before any state write |
@@ -294,6 +294,7 @@ The proposal bond is the only token custody in this contract.
 | `get_voting_start` | none | Voting start timestamp (`0` when not delayed); `NotFound` |
 | `get_governance_policy` | none | Currently configured governance policy |
 | `get_supermajority_threshold` | none | Configured supermajority threshold in basis points (`5000..=10000`), or `None` when unset |
+| `get_max_open_proposals` | none | Configured maximum open proposals per proposer, or `None` when unlimited |
 | `get_min_proposer_voting_power` | none | Minimum effective voting power; `0` when unset |
 | `get_execution_grace_period` | none | Grace period in seconds; `0` means unlimited |
 | `get_abstain_votes` | none | Total abstain weight; `NotFound` for an unknown proposal |
@@ -434,6 +435,7 @@ settlement. One payer signature covers every nested token transfer in a batch.
 | `preview_settlement` | none | `NotFound`; `InvalidInput` (non-positive amount) |
 | `get_minimum_sale_amount` | none | Returns `0` when no minimum is configured |
 | `get_minimum_sale` | none | Alias of `get_minimum_sale_amount` |
+| `is_collection_paused` | none | Returns `false` for an unknown collection |
 | `get_exempt_sellers` | none | Returns an empty list when none are exempt |
 | `is_exempt_seller` | none | Returns `false` for an unknown collection |
 | `get_recipient_collections` | none | `InvalidInput` (zero limit); at most 100 per page, order not guaranteed after removals |
