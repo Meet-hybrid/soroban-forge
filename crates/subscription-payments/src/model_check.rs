@@ -317,7 +317,7 @@ impl SubModelDriver {
         let accounts = TestAccounts::generate(env);
         StellarAssetClient::new(env, &token).mint(&accounts.user1, &INITIAL_MINT);
 
-        let contract_id = env.register(SubscriptionPayments, ());
+        let contract_id = env.register(SubscriptionPayments, (&Address::generate(env),));
         crate::approve_pulls(env, &token, &accounts.user1, &contract_id);
 
         Self {

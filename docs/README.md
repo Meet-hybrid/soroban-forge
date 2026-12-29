@@ -18,6 +18,7 @@ Soroban smart contracts and developer tooling for the Stellar ecosystem.
 - [Contracts](contracts/index.md)
 - [Contract API Reference](contracts/api-reference/README.md) - generated entrypoints, arguments, returns, and errors for all six contracts
 - [Authorization Matrix](contracts/authorization-matrix.md)
+- [Contract Upgrade and Migration Framework](contracts/upgrade-framework.md)
 - [Tutorials](tutorials/getting-started.md)
 - [Mainnet Deployment Verification](mainnet-deployment-verification.md)
 - [TypeScript client examples](sdk/examples/README.md)

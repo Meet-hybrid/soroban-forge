@@ -2600,6 +2600,7 @@ dependencies = [
  "soroban-forge-shared-utils",
  "soroban-forge-subscription-payments",
  "soroban-forge-test-utils",
+ "soroban-forge-upgrade-fixture",
  "soroban-forge-vesting",
  "soroban-sdk",
 ]
@@ -2673,6 +2674,14 @@ dependencies = [
 
 [[package]]
 name = "soroban-forge-test-utils"
+version = "0.2.1"
+dependencies = [
+ "soroban-forge-shared-utils",
+ "soroban-sdk",
+]
+
+[[package]]
+name = "soroban-forge-upgrade-fixture"
 version = "0.2.1"
 dependencies = [
  "soroban-forge-shared-utils",

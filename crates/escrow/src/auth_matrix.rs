@@ -65,7 +65,7 @@ macro_rules! setup {
         let accounts = soroban_forge_test_utils::TestAccounts::generate(&env);
         StellarAssetClient::new(&env, &token).mint(&accounts.user1, &AMOUNT);
 
-        let contract_id = env.register(Escrow, ());
+        let contract_id = env.register(Escrow, (&Address::generate(&env),));
         let client = SorobanForgeEscrowClient::new(&env, &contract_id);
 
         let buyer = accounts.user1.clone();
@@ -108,7 +108,7 @@ macro_rules! setup_basket {
         StellarAssetClient::new(&env, &token_a).mint(&accounts.user1, &AMOUNT);
         StellarAssetClient::new(&env, &token_b).mint(&accounts.user1, &AMOUNT);
 
-        let contract_id = env.register(Escrow, ());
+        let contract_id = env.register(Escrow, (&Address::generate(&env),));
         let client = SorobanForgeEscrowClient::new(&env, &contract_id);
 
         let buyer = accounts.user1.clone();

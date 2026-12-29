@@ -5,7 +5,7 @@ use soroban_sdk::{testutils::Address as _, Address, Env};
 fn resource_report_scenario() {
     let env = Env::default();
     env.mock_all_auths();
-    let contract_id = env.register(Escrow, ());
+    let contract_id = env.register(Escrow, (&Address::generate(&env),));
     let client = SorobanForgeEscrowClient::new(&env, &contract_id);
     let buyer = Address::generate(&env);
     let seller = Address::generate(&env);

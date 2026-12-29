@@ -3,6 +3,16 @@
   "contract": "soroban-forge-subscription-payments",
   "functions": [
     {
+      "name": "__constructor",
+      "inputs": [
+        {
+          "name": "admin",
+          "type": "address"
+        }
+      ],
+      "outputs": []
+    },
+    {
       "name": "accept_provider",
       "inputs": [
         {
@@ -59,11 +69,35 @@
       ]
     },
     {
+      "name": "cancel_plan",
+      "inputs": [
+        {
+          "name": "plan_id",
+          "type": "u64"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "cancel_provider_change",
       "inputs": [
         {
           "name": "id",
           "type": "u64"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "cancel_upgrade",
+      "inputs": [
+        {
+          "name": "admin",
+          "type": "address"
         }
       ],
       "outputs": [
@@ -80,6 +114,22 @@
         {
           "name": "new_amount",
           "type": "i128"
+        }
+      ],
+      "outputs": [
+        "result<i128,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "change_to_plan",
+      "inputs": [
+        {
+          "name": "subscription_id",
+          "type": "u64"
+        },
+        {
+          "name": "plan_id",
+          "type": "u64"
         }
       ],
       "outputs": [
@@ -135,6 +185,34 @@
       ]
     },
     {
+      "name": "create_plan",
+      "inputs": [
+        {
+          "name": "provider",
+          "type": "address"
+        },
+        {
+          "name": "token",
+          "type": "address"
+        },
+        {
+          "name": "amount",
+          "type": "i128"
+        },
+        {
+          "name": "period",
+          "type": "u64"
+        },
+        {
+          "name": "quotas",
+          "type": "vec<udt:MetricQuota>"
+        }
+      ],
+      "outputs": [
+        "result<u64,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "deposit",
       "inputs": [
         {
@@ -172,6 +250,18 @@
       ],
       "outputs": [
         "option<udt:AutoTopup>"
+      ]
+    },
+    {
+      "name": "get_plan",
+      "inputs": [
+        {
+          "name": "plan_id",
+          "type": "u64"
+        }
+      ],
+      "outputs": [
+        "result<udt:Plan,udt:ForgeError>"
       ]
     },
     {
@@ -250,6 +340,18 @@
       ]
     },
     {
+      "name": "migrate",
+      "inputs": [
+        {
+          "name": "admin",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "pause",
       "inputs": [
         {
@@ -271,6 +373,20 @@
       ],
       "outputs": [
         "result<option<address>,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "pending_upgrade",
+      "inputs": [],
+      "outputs": [
+        "option<u32>"
+      ]
+    },
+    {
+      "name": "plan_count",
+      "inputs": [],
+      "outputs": [
+        "u64"
       ]
     },
     {
@@ -458,6 +574,13 @@
       ]
     },
     {
+      "name": "storage_version",
+      "inputs": [],
+      "outputs": [
+        "u32"
+      ]
+    },
+    {
       "name": "subscribe",
       "inputs": [
         {
@@ -507,6 +630,22 @@
         {
           "name": "period",
           "type": "u64"
+        }
+      ],
+      "outputs": [
+        "result<u64,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "subscribe_to_plan",
+      "inputs": [
+        {
+          "name": "plan_id",
+          "type": "u64"
+        },
+        {
+          "name": "subscriber",
+          "type": "address"
         }
       ],
       "outputs": [
@@ -591,6 +730,26 @@
         {
           "name": "subscription_id",
           "type": "u64"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "upgrade",
+      "inputs": [
+        {
+          "name": "admin",
+          "type": "address"
+        },
+        {
+          "name": "wasm_hash",
+          "type": "bytesN"
+        },
+        {
+          "name": "target_version",
+          "type": "u32"
         }
       ],
       "outputs": [
@@ -724,6 +883,20 @@
       ]
     },
     {
+      "name": "PlanCancelled",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "plan_id",
+          "type": "u64"
+        },
+        {
+          "name": "provider",
+          "type": "address"
+        }
+      ]
+    },
+    {
       "name": "PlanChanged",
       "dataFormat": "scSpecEventDataFormatMap",
       "params": [
@@ -746,6 +919,54 @@
       ]
     },
     {
+      "name": "PlanCreated",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "plan_id",
+          "type": "u64"
+        },
+        {
+          "name": "provider",
+          "type": "address"
+        },
+        {
+          "name": "token",
+          "type": "address"
+        },
+        {
+          "name": "amount",
+          "type": "i128"
+        },
+        {
+          "name": "period",
+          "type": "u64"
+        },
+        {
+          "name": "quotas",
+          "type": "vec<udt:MetricQuota>"
+        }
+      ]
+    },
+    {
+      "name": "PlanSubscribed",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "subscription_id",
+          "type": "u64"
+        },
+        {
+          "name": "plan_id",
+          "type": "u64"
+        },
+        {
+          "name": "amount",
+          "type": "i128"
+        }
+      ]
+    },
+    {
       "name": "QuotasSet",
       "dataFormat": "scSpecEventDataFormatMap",
       "params": [
@@ -756,6 +977,32 @@
         {
           "name": "quotas",
           "type": "vec<udt:MetricQuota>"
+        }
+      ]
+    },
+    {
+      "name": "TierChanged",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "subscription_id",
+          "type": "u64"
+        },
+        {
+          "name": "plan_id",
+          "type": "u64"
+        },
+        {
+          "name": "old_amount",
+          "type": "i128"
+        },
+        {
+          "name": "new_amount",
+          "type": "i128"
+        },
+        {
+          "name": "credit",
+          "type": "i128"
         }
       ]
     },
@@ -922,6 +1169,26 @@
         {
           "name": "InvalidState",
           "value": 17
+        },
+        {
+          "name": "TrancheIndexOutOfRange",
+          "value": 18
+        },
+        {
+          "name": "ArbiterNotRegistered",
+          "value": 19
+        },
+        {
+          "name": "ArbiterAlreadyRegistered",
+          "value": 20
+        },
+        {
+          "name": "InsufficientProposerPower",
+          "value": 21
+        },
+        {
+          "name": "ProposalExpired",
+          "value": 22
         }
       ]
     },
@@ -948,6 +1215,40 @@
         {
           "name": "overage_price",
           "type": "i128"
+        }
+      ]
+    },
+    {
+      "kind": "struct",
+      "name": "Plan",
+      "fields": [
+        {
+          "name": "active",
+          "type": "bool"
+        },
+        {
+          "name": "amount",
+          "type": "i128"
+        },
+        {
+          "name": "period",
+          "type": "u64"
+        },
+        {
+          "name": "plan_id",
+          "type": "u64"
+        },
+        {
+          "name": "provider",
+          "type": "address"
+        },
+        {
+          "name": "quotas",
+          "type": "vec<udt:MetricQuota>"
+        },
+        {
+          "name": "token",
+          "type": "address"
         }
       ]
     },
@@ -1122,6 +1423,26 @@
     {
       "name": "InvalidState",
       "code": 17
+    },
+    {
+      "name": "TrancheIndexOutOfRange",
+      "code": 18
+    },
+    {
+      "name": "ArbiterNotRegistered",
+      "code": 19
+    },
+    {
+      "name": "ArbiterAlreadyRegistered",
+      "code": 20
+    },
+    {
+      "name": "InsufficientProposerPower",
+      "code": 21
+    },
+    {
+      "name": "ProposalExpired",
+      "code": 22
     }
   ]
 }

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { multisig } from "@soroban-forge/escrow-client";
+import { contract } from "@stellar/stellar-sdk";
 import {
   ActivityLog,
   CONTRACTS,
@@ -167,10 +168,11 @@ export default function MultisigPage() {
     setBusy(true);
     try {
       // Two transactions: deploy a new instance of the installed code, then
-      // set its owners. The contract has no constructor, so initialize is a
-      // separate call; the page reads the owners back to confirm it took.
+      // set its owners. The installed v0.2.1 code has no constructor, unlike
+      // the current contract, so deploy it with the generic client and no
+      // arguments. The page reads the owners back to confirm it took.
       const { contractId: _unused, ...options } = clientOptions("", account);
-      const deployTx = await multisig.Client.deploy({ ...options, wasmHash: WASM_HASH, format: "hex" });
+      const deployTx = await contract.Client.deploy(null, { ...options, wasmHash: WASM_HASH, format: "hex" });
       const deployed = await deployTx.signAndSend();
       const id = deployed.result.options.contractId;
       push(`Deployed a new multi-sig wallet ${id}. Tx ${txHash(deployed)}`);

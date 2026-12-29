@@ -397,6 +397,8 @@ type EscrowMethods = Omit<EscrowClient, keyof ContractClient | "fromJSON" | "opt
 export interface Client extends EscrowMethods {}
 export class Client extends ContractClient {
   static async deploy<T = Client>(
+    /** Constructor arguments; `admin` becomes the upgrade admin and must sign. */
+    { admin }: { admin: string },
     /** Options for initializing a Client as well as for calling a method, with extras specific to deploying. */
     options: MethodOptions &
       Omit<ContractClientOptions, "contractId"> & {
@@ -408,7 +410,7 @@ export class Client extends ContractClient {
         format?: "hex" | "base64";
       },
   ): Promise<AssembledTransaction<T>> {
-    return ContractClient.deploy(null, options);
+    return ContractClient.deploy({ admin }, options);
   }
   /** `fromJSON` decoders for every method, as on `escrow.Client`. */
   public readonly fromJSON: EscrowClient["fromJSON"];

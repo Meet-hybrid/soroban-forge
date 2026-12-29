@@ -89,7 +89,7 @@ fn setup() -> World {
     let seller = Address::generate(&env);
     StellarAssetClient::new(&env, &token).mint(&payer, &1_000_000_i128);
 
-    let contract_id = env.register(MarketplaceRoyalties, ());
+    let contract_id = env.register(MarketplaceRoyalties, (&Address::generate(&env),));
     let client = SorobanForgeMarketplaceRoyaltiesClient::new(&env, &contract_id);
     client.set_royalty(&collection, &recipient, &500_u32);
     client.set_max_royalty_cap(&collection, &600_u32);
@@ -398,4 +398,24 @@ fn distribution_across_long_gaps_keeps_the_max_cap_alive() {
             assert_eq!(ttl, BUMP_AMOUNT, "round {round}: after distribution");
         }
     }
+}
+
+#[test]
+fn settlement_token_allowlist_is_kept_alive_by_settlement_and_keeper() {
+    let w = setup();
+    let client = w.client();
+    let tokens = soroban_sdk::vec![&w.env, w.token.clone()];
+    client.set_settlement_tokens(&w.collection, &tokens);
+    let key = DataKey::SettlementTokens(w.collection.clone());
+    assert_eq!(entry_ttl(&w.env, &w.contract_id, &key), BUMP_AMOUNT);
+    advance_ledger(&w.env, BUMP_AMOUNT - BUMP_THRESHOLD);
+    w.settle(false);
+    assert_eq!(entry_ttl(&w.env, &w.contract_id, &key), BUMP_AMOUNT);
+    advance_ledger(&w.env, BUMP_AMOUNT - BUMP_THRESHOLD);
+    w.settle(true);
+    assert_eq!(entry_ttl(&w.env, &w.contract_id, &key), BUMP_AMOUNT);
+    advance_ledger(&w.env, BUMP_AMOUNT - BUMP_THRESHOLD);
+    client.touch_ttl(&w.collection);
+    assert_eq!(entry_ttl(&w.env, &w.contract_id, &key), BUMP_AMOUNT);
+    assert_eq!(client.get_settlement_tokens(&w.collection), tokens);
 }

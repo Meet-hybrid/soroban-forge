@@ -31,9 +31,11 @@ fn get_usage(subscription_id, metric: Symbol) -> Result<UsageRecord, ForgeError>
 fn get_subscription_count() -> u64
 fn subscriptions_for_subscriber(subscriber, offset, limit) -> Result<Vec<Subscription>, ForgeError>
 fn subscriptions_for_provider(provider, offset, limit) -> Result<Vec<Subscription>, ForgeError>
-// Plan registry (issue #116)
+// Reusable plan tiers
 fn create_plan(provider, token, amount, period, quotas: Vec<MetricQuota>) -> Result<u64, ForgeError>
 fn subscribe_to_plan(plan_id, subscriber) -> Result<u64, ForgeError>
+fn change_to_plan(subscription_id, plan_id) -> Result<i128, ForgeError>
+fn cancel_plan(plan_id) -> Result<(), ForgeError>
 fn get_plan(plan_id) -> Result<Plan, ForgeError>
 fn plan_count() -> u64
 ```
@@ -453,7 +455,9 @@ same `last_charged` value, preventing double settlement.
 
 A provider can publish a reusable billing plan once and share its `plan_id`
 with subscribers, who then self-serve without needing the token, amount, and
-period out-of-band.
+period out-of-band. Each published plan is a tier: its base price, period,
+token, and included/overage quota terms are copied into a subscription when a
+subscriber joins or switches tiers.
 
 ### Creating a plan
 
@@ -507,6 +511,37 @@ fn plan_count() -> u64                            // no auth required
 - `plan_count` returns the total number of plans created (the monotonic counter;
   it never decreases). No authorization required.
 
+### Changing tiers and cancellation
+
+```rust
+fn change_to_plan(subscription_id, plan_id) -> Result<i128, ForgeError>
+fn cancel_plan(plan_id) -> Result<(), ForgeError>
+fn cancel(subscription_id) -> Result<(), ForgeError> // end an individual subscription
+```
+
+- `change_to_plan` requires the **subscriber and the provider** (each switch
+  grants credit, so neither can switch alone) and an active subscription with
+  no usage recorded for the open period. The target tier must be active and
+  match the existing provider, token, and period; this keeps billing cadence
+  and settlement asset stable. The tier's base amount and quotas replace the
+  current terms together.
+- Mid-period changes grant a prorated credit from the old **base** amount for
+  the unused portion of the period, rounded down. The credit offsets the next
+  derived bill and carries forward if it exceeds that bill. Overage is still
+  calculated from the selected tier's quota and the current period's units;
+  recorded usage blocks a tier switch so it cannot be repriced retroactively.
+  Both `quote_period` and successful `charge` use the same available-credit
+  balance, preserving the existing metering and settlement math.
+- `cancel_plan` requires the plan's provider and withdraws the catalog offer
+  from future subscriptions and switches. It does **not** rewrite or terminate
+  existing subscriptions: they retain their snapshotted terms and can still
+  be charged, changed to another active tier, or ended by their subscriber with
+  `cancel(subscription_id)`. Cancellation refunds any remaining prepaid
+  balance under the existing subscription cancellation rules.
+- `PlanCreated`, `PlanSubscribed`, `TierChanged`, and `PlanCancelled` events
+  expose catalog publication, enrollment, subscriber tier selection/proration,
+  and offer withdrawal.
+
 ### Plan struct
 
 ```rust
@@ -517,6 +552,7 @@ struct Plan {
     amount:   i128,
     period:   u64,
     quotas:   Vec<MetricQuota>,  // empty = flat pricing
+  active:   bool,              // false after provider withdrawal
 }
 ```
 
@@ -526,6 +562,8 @@ struct Plan {
 | ------------------- | ---------------------- |
 | `create_plan`       | provider               |
 | `subscribe_to_plan` | subscriber             |
+| `change_to_plan`    | subscriber and provider |
+| `cancel_plan`       | provider               |
 | `get_plan`          | none                   |
 | `plan_count`        | none                   |
 

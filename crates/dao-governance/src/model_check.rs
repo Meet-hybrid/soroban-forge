@@ -419,7 +419,7 @@ impl DaoModelDriver {
         }
 
         let target = env.register(MockTarget, ());
-        let contract_id = env.register(DaoGovernance, ());
+        let contract_id = env.register(DaoGovernance, (&Address::generate(env),));
         let client = SorobanForgeDaoGovernanceClient::new(env, &contract_id);
 
         client.initialize(&gov_token);

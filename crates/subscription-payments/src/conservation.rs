@@ -27,7 +27,7 @@ fn fixture() -> (
     let subscriber = Address::generate(&env);
     let provider = Address::generate(&env);
     StellarAssetClient::new(&env, &token).mint(&subscriber, &10_000);
-    let contract = env.register(SubscriptionPayments, ());
+    let contract = env.register(SubscriptionPayments, (&Address::generate(&env),));
     let client = SorobanForgeSubscriptionPaymentsClient::new(&env, &contract);
     let id = client.subscribe(&subscriber, &provider, &token, &AMOUNT, &PERIOD);
     (env, token, subscriber, provider, contract, id, client)

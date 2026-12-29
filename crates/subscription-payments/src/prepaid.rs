@@ -23,7 +23,7 @@ fn setup() -> (Env, Address, Address, Address, Address, u64) {
     let subscriber = Address::generate(&env);
     let provider = Address::generate(&env);
     StellarAssetClient::new(&env, &token).mint(&subscriber, &10_000);
-    let contract_id = env.register(SubscriptionPayments, ());
+    let contract_id = env.register(SubscriptionPayments, (&Address::generate(&env),));
     let client = SorobanForgeSubscriptionPaymentsClient::new(&env, &contract_id);
     let id = client.subscribe(&subscriber, &provider, &token, &AMOUNT, &PERIOD);
     (env, token, subscriber, provider, contract_id, id)

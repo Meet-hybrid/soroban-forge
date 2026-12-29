@@ -27,9 +27,9 @@ fn dao_proposal_resolves_disputed_escrow() {
         .address();
     let token_admin = StellarAssetClient::new(&env, &token_id);
     let token = TokenClient::new(&env, &token_id);
-    let escrow_id = env.register(Escrow, ());
+    let escrow_id = env.register(Escrow, (&Address::generate(&env),));
     let escrow = SorobanForgeEscrowClient::new(&env, &escrow_id);
-    let dao_id = env.register(DaoGovernance, ());
+    let dao_id = env.register(DaoGovernance, (&Address::generate(&env),));
     let dao = SorobanForgeDaoGovernanceClient::new(&env, &dao_id);
     let resolver_id = env.register(EscrowDaoResolver, ());
     let resolver = EscrowDaoResolverClient::new(&env, &resolver_id);

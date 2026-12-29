@@ -34,7 +34,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 stellar contract deploy \
   --wasm target/wasm32v1-none/release/soroban_forge_escrow.wasm \
   --source-account GD... \
-  --network testnet
+  --network testnet \
+  -- --admin GD...
 ```
 
 ## Next Steps

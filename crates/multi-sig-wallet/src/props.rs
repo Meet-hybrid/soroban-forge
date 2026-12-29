@@ -109,7 +109,10 @@ fn setup_world() -> World {
     let env = Env::default();
     env.mock_all_auths();
 
-    let contract_id = env.register(MultiSigWallet, ());
+    let contract_id = env.register(
+        MultiSigWallet,
+        (&soroban_sdk::Vec::<soroban_sdk::Address>::new(&env), &0_u32),
+    );
     let client = SorobanForgeMultiSigWalletClient::new(&env, &contract_id);
     let accounts = TestAccounts::generate(&env);
 

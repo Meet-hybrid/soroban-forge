@@ -3,6 +3,16 @@
   "contract": "soroban-forge-escrow",
   "functions": [
     {
+      "name": "__constructor",
+      "inputs": [
+        {
+          "name": "admin",
+          "type": "address"
+        }
+      ],
+      "outputs": []
+    },
+    {
       "name": "approve_milestone",
       "inputs": [
         {
@@ -48,6 +58,18 @@
         {
           "name": "escrow_id",
           "type": "u64"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "cancel_upgrade",
+      "inputs": [
+        {
+          "name": "admin",
+          "type": "address"
         }
       ],
       "outputs": [
@@ -151,6 +173,38 @@
       ]
     },
     {
+      "name": "create_escrow_with_registry",
+      "inputs": [
+        {
+          "name": "buyer",
+          "type": "address"
+        },
+        {
+          "name": "seller",
+          "type": "address"
+        },
+        {
+          "name": "arbiter",
+          "type": "address"
+        },
+        {
+          "name": "token",
+          "type": "address"
+        },
+        {
+          "name": "amount",
+          "type": "i128"
+        },
+        {
+          "name": "timeout",
+          "type": "u64"
+        }
+      ],
+      "outputs": [
+        "result<u64,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "create_escrow_with_review",
       "inputs": [
         {
@@ -208,6 +262,42 @@
         {
           "name": "amounts",
           "type": "vec<i128>"
+        },
+        {
+          "name": "timeout",
+          "type": "u64"
+        }
+      ],
+      "outputs": [
+        "result<u64,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "create_milestone_escrow_v2",
+      "inputs": [
+        {
+          "name": "buyer",
+          "type": "address"
+        },
+        {
+          "name": "seller",
+          "type": "address"
+        },
+        {
+          "name": "arbiter",
+          "type": "address"
+        },
+        {
+          "name": "token",
+          "type": "address"
+        },
+        {
+          "name": "amounts",
+          "type": "vec<i128>"
+        },
+        {
+          "name": "deadlines",
+          "type": "vec<u64>"
         },
         {
           "name": "timeout",
@@ -292,6 +382,22 @@
       ],
       "outputs": [
         "udt:ParticipantEscrowsPage"
+      ]
+    },
+    {
+      "name": "execute_milestone",
+      "inputs": [
+        {
+          "name": "escrow_id",
+          "type": "u64"
+        },
+        {
+          "name": "index",
+          "type": "u32"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
       ]
     },
     {
@@ -443,6 +549,37 @@
       ]
     },
     {
+      "name": "is_arbiter_registered",
+      "inputs": [
+        {
+          "name": "arbiter",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "bool"
+      ]
+    },
+    {
+      "name": "migrate",
+      "inputs": [
+        {
+          "name": "admin",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "pending_upgrade",
+      "inputs": [],
+      "outputs": [
+        "option<u32>"
+      ]
+    },
+    {
       "name": "preflight_deposit",
       "inputs": [
         {
@@ -484,6 +621,18 @@
         {
           "name": "escrow_id",
           "type": "u64"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "register_arbiter",
+      "inputs": [
+        {
+          "name": "arbiter",
+          "type": "address"
         }
       ],
       "outputs": [
@@ -544,6 +693,18 @@
         {
           "name": "amount",
           "type": "i128"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "remove_arbiter",
+      "inputs": [
+        {
+          "name": "arbiter",
+          "type": "address"
         }
       ],
       "outputs": [
@@ -671,6 +832,13 @@
       ]
     },
     {
+      "name": "storage_version",
+      "inputs": [],
+      "outputs": [
+        "u32"
+      ]
+    },
+    {
       "name": "touch_ttl",
       "inputs": [
         {
@@ -693,9 +861,49 @@
       "outputs": [
         "result<u32,udt:ForgeError>"
       ]
+    },
+    {
+      "name": "upgrade",
+      "inputs": [
+        {
+          "name": "admin",
+          "type": "address"
+        },
+        {
+          "name": "wasm_hash",
+          "type": "bytesN"
+        },
+        {
+          "name": "target_version",
+          "type": "u32"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
     }
   ],
   "events": [
+    {
+      "name": "ArbiterRegistered",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "arbiter",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "name": "ArbiterRemoved",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "arbiter",
+          "type": "address"
+        }
+      ]
+    },
     {
       "name": "ArbiterReplaced",
       "dataFormat": "scSpecEventDataFormatMap",
@@ -710,6 +918,20 @@
         },
         {
           "name": "new_arbiter",
+          "type": "address"
+        }
+      ]
+    },
+    {
+      "name": "ArbiterSelected",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "escrow_id",
+          "type": "u64"
+        },
+        {
+          "name": "arbiter",
           "type": "address"
         }
       ]
@@ -931,6 +1153,24 @@
         {
           "name": "data",
           "type": "udt:EscrowData"
+        }
+      ]
+    },
+    {
+      "name": "MilestoneExecuted",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "escrow_id",
+          "type": "u64"
+        },
+        {
+          "name": "index",
+          "type": "u32"
+        },
+        {
+          "name": "amount",
+          "type": "i128"
         }
       ]
     },
@@ -1527,6 +1767,26 @@
         {
           "name": "InvalidState",
           "value": 17
+        },
+        {
+          "name": "TrancheIndexOutOfRange",
+          "value": 18
+        },
+        {
+          "name": "ArbiterNotRegistered",
+          "value": 19
+        },
+        {
+          "name": "ArbiterAlreadyRegistered",
+          "value": 20
+        },
+        {
+          "name": "InsufficientProposerPower",
+          "value": 21
+        },
+        {
+          "name": "ProposalExpired",
+          "value": 22
         }
       ]
     },
@@ -1537,6 +1797,10 @@
         {
           "name": "amount",
           "type": "i128"
+        },
+        {
+          "name": "deadline",
+          "type": "u64"
         },
         {
           "name": "index",
@@ -1679,6 +1943,26 @@
     {
       "name": "InvalidState",
       "code": 17
+    },
+    {
+      "name": "TrancheIndexOutOfRange",
+      "code": 18
+    },
+    {
+      "name": "ArbiterNotRegistered",
+      "code": 19
+    },
+    {
+      "name": "ArbiterAlreadyRegistered",
+      "code": 20
+    },
+    {
+      "name": "InsufficientProposerPower",
+      "code": 21
+    },
+    {
+      "name": "ProposalExpired",
+      "code": 22
     }
   ]
 }

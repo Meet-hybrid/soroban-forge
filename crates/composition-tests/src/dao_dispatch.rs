@@ -38,7 +38,7 @@ fn dao_dispatch_failure_rolls_back_and_retry_composes_successfully() {
         .address();
     let token_admin = StellarAssetClient::new(&env, &token);
     let token_client = TokenClient::new(&env, &token);
-    let dao_id = env.register(DaoGovernance, ());
+    let dao_id = env.register(DaoGovernance, (&Address::generate(&env),));
     let dao = SorobanForgeDaoGovernanceClient::new(&env, &dao_id);
     let target_id = env.register(MockTarget, ());
     let target = MockTargetClient::new(&env, &target_id);

@@ -20,7 +20,7 @@ impl Fixture {
     fn new(basket: bool) -> Self {
         let env = Env::default();
         env.mock_all_auths();
-        let contract = env.register(Escrow, ());
+        let contract = env.register(Escrow, (&Address::generate(&env),));
         let buyer = Address::generate(&env);
         let token = env
             .register_stellar_asset_contract_v2(buyer.clone())

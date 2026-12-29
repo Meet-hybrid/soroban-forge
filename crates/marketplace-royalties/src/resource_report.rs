@@ -5,7 +5,7 @@ use soroban_sdk::{testutils::Address as _, Address, Env};
 fn resource_report_scenario() {
     let env = Env::default();
     env.mock_all_auths();
-    let contract_id = env.register(MarketplaceRoyalties, ());
+    let contract_id = env.register(MarketplaceRoyalties, (&Address::generate(&env),));
     let client = SorobanForgeMarketplaceRoyaltiesClient::new(&env, &contract_id);
     let collection = Address::generate(&env);
     let recipient = Address::generate(&env);

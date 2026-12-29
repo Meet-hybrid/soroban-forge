@@ -25,7 +25,7 @@ impl World {
         if funded {
             StellarAssetClient::new(&env, &token).mint(&subscriber, &10000);
         }
-        let contract = env.register(SubscriptionPayments, ());
+        let contract = env.register(SubscriptionPayments, (&Address::generate(&env),));
         crate::approve_pulls(&env, &token, &subscriber, &contract);
         let client = SorobanForgeSubscriptionPaymentsClient::new(&env, &contract);
         let id = client.subscribe(&subscriber, &provider, &token, &100, &100);

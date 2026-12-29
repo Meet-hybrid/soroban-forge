@@ -15,7 +15,7 @@ fn setup() -> (
 ) {
     let env = Env::default();
     env.mock_all_auths();
-    let id = env.register(MarketplaceRoyalties, ());
+    let id = env.register(MarketplaceRoyalties, (&Address::generate(&env),));
     let client = SorobanForgeMarketplaceRoyaltiesClient::new(&env, &id);
     let collection = Address::generate(&env);
     (env, client, collection)
@@ -65,6 +65,37 @@ fn rejects_each_invalid_shape() {
             "{rates:?}"
         );
     }
+}
+
+#[test]
+fn recipient_limit_is_readable_and_enforced_at_boundary() {
+    let (env, client, collection) = setup();
+    let limit = client.get_max_royalty_recipients();
+    assert_eq!(limit, crate::MAX_ROYALTY_RECIPIENTS);
+    let mut recipients = soroban_sdk::Vec::new(&env);
+    for _ in 0..limit {
+        recipients.push_back(RoyaltyShare {
+            recipient: Address::generate(&env),
+            bps: 100,
+        });
+    }
+    assert_eq!(validate(&client, &collection, &recipients), Ok(()));
+    assert_eq!(set(&client, &collection, &recipients), Ok(()));
+    assert_eq!(client.get_royalty_splits(&collection), recipients);
+    let mut oversized = recipients.clone();
+    oversized.push_back(RoyaltyShare {
+        recipient: Address::generate(&env),
+        bps: 0,
+    });
+    assert_eq!(
+        validate(&client, &collection, &oversized),
+        Err(ForgeError::InvalidInput)
+    );
+    assert_eq!(
+        set(&client, &collection, &oversized),
+        Err(ForgeError::InvalidInput)
+    );
+    assert_eq!(client.get_royalty_splits(&collection), recipients);
 }
 
 #[test]

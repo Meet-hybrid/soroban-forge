@@ -104,7 +104,8 @@ token = token.splitlines()[-1]
 receipt["openzeppelin"].update(token=token, wasm_sha256=sha256(args.oz_wasm))
 step("deploy OpenZeppelin fungible-pausable token", hash=h, token=token, supply=SUPPLY)
 
-ok, vesting, h, _ = cli(["stellar", "contract", "deploy", "--wasm", args.vesting_wasm, "--source", ident["issuer"], *NET])
+ok, vesting, h, _ = cli(["stellar", "contract", "deploy", "--wasm", args.vesting_wasm, "--source", ident["issuer"], *NET,
+                         "--", "--admin", addr["issuer"]])
 vesting = vesting.splitlines()[-1]
 receipt["vesting"] = {"contract": vesting, "wasm_sha256": sha256(args.vesting_wasm)}
 step("deploy Forge vesting", hash=h, contract=vesting)

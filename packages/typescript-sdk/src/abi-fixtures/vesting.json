@@ -3,6 +3,16 @@
   "contract": "soroban-forge-vesting",
   "functions": [
     {
+      "name": "__constructor",
+      "inputs": [
+        {
+          "name": "admin",
+          "type": "address"
+        }
+      ],
+      "outputs": []
+    },
+    {
       "name": "accept_reassignment",
       "inputs": [
         {
@@ -20,6 +30,18 @@
         {
           "name": "schedule_id",
           "type": "u64"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "cancel_upgrade",
+      "inputs": [
+        {
+          "name": "admin",
+          "type": "address"
         }
       ],
       "outputs": [
@@ -55,6 +77,22 @@
       ]
     },
     {
+      "name": "claim_tranche",
+      "inputs": [
+        {
+          "name": "schedule_id",
+          "type": "u64"
+        },
+        {
+          "name": "tranche_index",
+          "type": "u32"
+        }
+      ],
+      "outputs": [
+        "result<i128,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "claimable",
       "inputs": [
         {
@@ -76,6 +114,22 @@
         {
           "name": "beneficiary",
           "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<i128,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "claimable_tranche",
+      "inputs": [
+        {
+          "name": "schedule_id",
+          "type": "u64"
+        },
+        {
+          "name": "tranche_index",
+          "type": "u32"
         }
       ],
       "outputs": [
@@ -155,6 +209,30 @@
       ]
     },
     {
+      "name": "create_tranche_vesting_schedule",
+      "inputs": [
+        {
+          "name": "funder",
+          "type": "address"
+        },
+        {
+          "name": "beneficiary",
+          "type": "address"
+        },
+        {
+          "name": "token",
+          "type": "address"
+        },
+        {
+          "name": "tranches",
+          "type": "vec<udt:VestingTranche>"
+        }
+      ],
+      "outputs": [
+        "result<u64,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "get_schedule",
       "inputs": [
         {
@@ -203,6 +281,30 @@
       ]
     },
     {
+      "name": "get_tranche_vesting_schedule",
+      "inputs": [
+        {
+          "name": "schedule_id",
+          "type": "u64"
+        }
+      ],
+      "outputs": [
+        "result<udt:TrancheVestingSchedule,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "migrate",
+      "inputs": [
+        {
+          "name": "admin",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "pending_beneficiary",
       "inputs": [
         {
@@ -212,6 +314,13 @@
       ],
       "outputs": [
         "result<option<address>,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "pending_upgrade",
+      "inputs": [],
+      "outputs": [
+        "option<u32>"
       ]
     },
     {
@@ -344,6 +453,45 @@
       ],
       "outputs": [
         "result<vec<u64>,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "storage_version",
+      "inputs": [],
+      "outputs": [
+        "u32"
+      ]
+    },
+    {
+      "name": "touch_ttl",
+      "inputs": [
+        {
+          "name": "schedule_id",
+          "type": "u64"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "upgrade",
+      "inputs": [
+        {
+          "name": "admin",
+          "type": "address"
+        },
+        {
+          "name": "wasm_hash",
+          "type": "bytesN"
+        },
+        {
+          "name": "target_version",
+          "type": "u32"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
       ]
     }
   ],
@@ -485,6 +633,28 @@
       ]
     },
     {
+      "name": "TrancheClaimed",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "schedule_id",
+          "type": "u64"
+        },
+        {
+          "name": "tranche_index",
+          "type": "u32"
+        },
+        {
+          "name": "beneficiary",
+          "type": "address"
+        },
+        {
+          "name": "amount",
+          "type": "i128"
+        }
+      ]
+    },
+    {
       "name": "TrancheRevoked",
       "dataFormat": "scSpecEventDataFormatMap",
       "params": [
@@ -503,6 +673,28 @@
         {
           "name": "refunded_to_funder",
           "type": "i128"
+        }
+      ]
+    },
+    {
+      "name": "TrancheVestingCreated",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "schedule_id",
+          "type": "u64"
+        },
+        {
+          "name": "beneficiary",
+          "type": "address"
+        },
+        {
+          "name": "total_amount",
+          "type": "i128"
+        },
+        {
+          "name": "tranche_count",
+          "type": "u32"
         }
       ]
     }
@@ -605,6 +797,26 @@
         {
           "name": "InvalidState",
           "value": 17
+        },
+        {
+          "name": "TrancheIndexOutOfRange",
+          "value": 18
+        },
+        {
+          "name": "ArbiterNotRegistered",
+          "value": 19
+        },
+        {
+          "name": "ArbiterAlreadyRegistered",
+          "value": 20
+        },
+        {
+          "name": "InsufficientProposerPower",
+          "value": 21
+        },
+        {
+          "name": "ProposalExpired",
+          "value": 22
         }
       ]
     },
@@ -726,6 +938,52 @@
     },
     {
       "kind": "struct",
+      "name": "TrancheVestingSchedule",
+      "fields": [
+        {
+          "name": "beneficiary",
+          "type": "address"
+        },
+        {
+          "name": "claimed",
+          "type": "i128"
+        },
+        {
+          "name": "funder",
+          "type": "address"
+        },
+        {
+          "name": "revoked_vested",
+          "type": "option<i128>"
+        },
+        {
+          "name": "start",
+          "type": "u64"
+        },
+        {
+          "name": "status",
+          "type": "udt:VestingStatus"
+        },
+        {
+          "name": "token",
+          "type": "address"
+        },
+        {
+          "name": "total_amount",
+          "type": "i128"
+        },
+        {
+          "name": "tranche_claimed",
+          "type": "vec<i128>"
+        },
+        {
+          "name": "tranches",
+          "type": "vec<udt:VestingTranche>"
+        }
+      ]
+    },
+    {
+      "kind": "struct",
       "name": "VestingSchedule",
       "fields": [
         {
@@ -803,6 +1061,24 @@
           "types": []
         }
       ]
+    },
+    {
+      "kind": "struct",
+      "name": "VestingTranche",
+      "fields": [
+        {
+          "name": "amount",
+          "type": "i128"
+        },
+        {
+          "name": "cliff",
+          "type": "u64"
+        },
+        {
+          "name": "duration",
+          "type": "u64"
+        }
+      ]
     }
   ],
   "errors": [
@@ -873,6 +1149,26 @@
     {
       "name": "InvalidState",
       "code": 17
+    },
+    {
+      "name": "TrancheIndexOutOfRange",
+      "code": 18
+    },
+    {
+      "name": "ArbiterNotRegistered",
+      "code": 19
+    },
+    {
+      "name": "ArbiterAlreadyRegistered",
+      "code": 20
+    },
+    {
+      "name": "InsufficientProposerPower",
+      "code": 21
+    },
+    {
+      "name": "ProposalExpired",
+      "code": 22
     }
   ]
 }

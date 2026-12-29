@@ -16,7 +16,10 @@ impl Wallet {
     fn new() -> Self {
         let env = Env::default();
         env.mock_all_auths_allowing_non_root_auth();
-        let contract = env.register(MultiSigWallet, ());
+        let contract = env.register(
+            MultiSigWallet,
+            (&soroban_sdk::Vec::<soroban_sdk::Address>::new(&env), &0_u32),
+        );
         let owners = core::array::from_fn(|_| Address::generate(&env));
         let target = env.register(MockTarget, ());
         let w = Self {

@@ -273,7 +273,10 @@ impl MultiSigModelDriver {
         let accounts = TestAccounts::generate(env);
         StellarAssetClient::new(env, &token).mint(&accounts.user1, &INITIAL_MINT);
 
-        let contract_id = env.register(MultiSigWallet, ());
+        let contract_id = env.register(
+            MultiSigWallet,
+            (&soroban_sdk::Vec::<soroban_sdk::Address>::new(env), &0_u32),
+        );
         let client = SorobanForgeMultiSigWalletClient::new(env, &contract_id);
 
         let owners = std::vec![

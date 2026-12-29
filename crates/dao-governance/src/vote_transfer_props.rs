@@ -52,7 +52,7 @@ proptest! {
         for voter in &voters {
             mint.mint(voter, &INITIAL_BALANCE);
         }
-        let dao = env.register(DaoGovernance, ());
+        let dao = env.register(DaoGovernance, (&Address::generate(&env),));
         let client = SorobanForgeDaoGovernanceClient::new(&env, &dao);
         client.configure_bond(&token, &1, &treasury);
         client.initialize(&token);

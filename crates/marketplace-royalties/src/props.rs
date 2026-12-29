@@ -90,7 +90,7 @@ fn setup_world(bps: u32, mint_amount: i128) -> World {
 
     StellarAssetClient::new(&env, &token).mint(&payer, &mint_amount);
 
-    let contract_id = env.register(MarketplaceRoyalties, ());
+    let contract_id = env.register(MarketplaceRoyalties, (&Address::generate(&env),));
     let client = SorobanForgeMarketplaceRoyaltiesClient::new(&env, &contract_id);
     client.set_royalty(&collection, &recipient, &bps);
 
@@ -224,7 +224,7 @@ fn setup_batch_world(bps: u32, amounts: Vec<i128>) -> BatchWorld {
         .map(|_| Address::generate(&env))
         .collect();
 
-    let contract_id = env.register(MarketplaceRoyalties, ());
+    let contract_id = env.register(MarketplaceRoyalties, (&Address::generate(&env),));
     let client = SorobanForgeMarketplaceRoyaltiesClient::new(&env, &contract_id);
     client.set_royalty(&collection, &recipient, &bps);
 
@@ -373,7 +373,7 @@ proptest! {
         // Mint only one sale's worth — the batch has two sales so the second transfer fails.
         StellarAssetClient::new(&env, &token).mint(&payer, &1_000_000_000_000_000_i128);
 
-        let contract_id = env.register(MarketplaceRoyalties, ());
+        let contract_id = env.register(MarketplaceRoyalties, (&Address::generate(&env),));
         let client = SorobanForgeMarketplaceRoyaltiesClient::new(&env, &contract_id);
         client.set_royalty(&collection, &recipient, &bps);
 
@@ -705,7 +705,7 @@ fn setup_split_world(bps: &[u32], mint_amount: i128) -> SplitWorld {
         StellarAssetClient::new(&env, &token).mint(&payer, &mint_amount);
     }
 
-    let contract_id = env.register(MarketplaceRoyalties, ());
+    let contract_id = env.register(MarketplaceRoyalties, (&Address::generate(&env),));
     let mut shares = soroban_sdk::Vec::new(&env);
     for (recipient, bps) in recipients.iter().zip(bps) {
         shares.push_back(RoyaltyShare {

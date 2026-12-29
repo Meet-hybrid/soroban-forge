@@ -362,7 +362,7 @@ impl VestingModelDriver {
         let accounts = TestAccounts::generate(env);
         StellarAssetClient::new(env, &token).mint(&accounts.user1, &INITIAL_MINT);
 
-        let contract_id = env.register(Vesting, ());
+        let contract_id = env.register(Vesting, (&Address::generate(env),));
 
         Self {
             contract_id,

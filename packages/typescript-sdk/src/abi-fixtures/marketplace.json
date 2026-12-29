@@ -3,6 +3,16 @@
   "contract": "soroban-forge-marketplace-royalties",
   "functions": [
     {
+      "name": "__constructor",
+      "inputs": [
+        {
+          "name": "admin",
+          "type": "address"
+        }
+      ],
+      "outputs": []
+    },
+    {
       "name": "accept_recipient_rotation",
       "inputs": [
         {
@@ -19,6 +29,22 @@
       ]
     },
     {
+      "name": "add_exempt_seller",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "seller",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "cancel_recipient_rotation",
       "inputs": [
         {
@@ -27,6 +53,18 @@
         },
         {
           "name": "current",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "cancel_upgrade",
+      "inputs": [
+        {
+          "name": "admin",
           "type": "address"
         }
       ],
@@ -87,6 +125,54 @@
       ]
     },
     {
+      "name": "get_collections_for_recipient",
+      "inputs": [
+        {
+          "name": "recipient",
+          "type": "address"
+        },
+        {
+          "name": "offset",
+          "type": "u32"
+        },
+        {
+          "name": "limit",
+          "type": "u32"
+        }
+      ],
+      "outputs": [
+        "result<vec<address>,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "get_configured_collections",
+      "inputs": [
+        {
+          "name": "cursor",
+          "type": "u32"
+        },
+        {
+          "name": "limit",
+          "type": "u32"
+        }
+      ],
+      "outputs": [
+        "result<udt:CollectionPage,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "get_exempt_sellers",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "vec<address>"
+      ]
+    },
+    {
       "name": "get_max_royalty_cap",
       "inputs": [
         {
@@ -96,6 +182,37 @@
       ],
       "outputs": [
         "u32"
+      ]
+    },
+    {
+      "name": "get_max_royalty_recipients",
+      "inputs": [],
+      "outputs": [
+        "u32"
+      ]
+    },
+    {
+      "name": "get_minimum_sale",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "i128"
+      ]
+    },
+    {
+      "name": "get_minimum_sale_amount",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "i128"
       ]
     },
     {
@@ -112,6 +229,38 @@
       ],
       "outputs": [
         "option<address>"
+      ]
+    },
+    {
+      "name": "get_pending_royalty",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "option<udt:PendingRoyalty>"
+      ]
+    },
+    {
+      "name": "get_recipient_collections",
+      "inputs": [
+        {
+          "name": "recipient",
+          "type": "address"
+        },
+        {
+          "name": "offset",
+          "type": "u32"
+        },
+        {
+          "name": "limit",
+          "type": "u32"
+        }
+      ],
+      "outputs": [
+        "result<vec<address>,udt:ForgeError>"
       ]
     },
     {
@@ -140,6 +289,30 @@
       ],
       "outputs": [
         "result<udt:Royalty,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "get_royalty_expiry",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "option<u64>"
+      ]
+    },
+    {
+      "name": "get_royalty_increase_delay",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "u64"
       ]
     },
     {
@@ -179,6 +352,34 @@
       ]
     },
     {
+      "name": "get_settlement_summary_for_token",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "token",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<udt:TokenSettlementSummary,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "get_settlement_tokens",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "vec<address>"
+      ]
+    },
+    {
       "name": "is_collection_paused",
       "inputs": [
         {
@@ -188,6 +389,41 @@
       ],
       "outputs": [
         "bool"
+      ]
+    },
+    {
+      "name": "is_exempt_seller",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "seller",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "bool"
+      ]
+    },
+    {
+      "name": "migrate",
+      "inputs": [
+        {
+          "name": "admin",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "pending_upgrade",
+      "inputs": [],
+      "outputs": [
+        "option<u32>"
       ]
     },
     {
@@ -259,6 +495,22 @@
       ]
     },
     {
+      "name": "remove_exempt_seller",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "seller",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "set_collection_paused",
       "inputs": [
         {
@@ -268,6 +520,22 @@
         {
           "name": "paused",
           "type": "bool"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "set_exempt_sellers",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "sellers",
+          "type": "vec<address>"
         }
       ],
       "outputs": [
@@ -291,6 +559,38 @@
       ]
     },
     {
+      "name": "set_minimum_sale",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "minimum",
+          "type": "i128"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "set_minimum_sale_amount",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "minimum",
+          "type": "i128"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "set_royalty",
       "inputs": [
         {
@@ -304,6 +604,38 @@
         {
           "name": "bps",
           "type": "u32"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "set_royalty_expiry",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "expires_at",
+          "type": "option<u64>"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "set_royalty_increase_delay",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "delay_secs",
+          "type": "u64"
         }
       ],
       "outputs": [
@@ -336,6 +668,22 @@
         {
           "name": "tiers",
           "type": "vec<tuple<i128,u32>>"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "set_settlement_tokens",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "tokens",
+          "type": "vec<address>"
         }
       ],
       "outputs": [
@@ -395,11 +743,38 @@
       ]
     },
     {
+      "name": "storage_version",
+      "inputs": [],
+      "outputs": [
+        "u32"
+      ]
+    },
+    {
       "name": "touch_ttl",
       "inputs": [
         {
           "name": "collection",
           "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "upgrade",
+      "inputs": [
+        {
+          "name": "admin",
+          "type": "address"
+        },
+        {
+          "name": "wasm_hash",
+          "type": "bytesN"
+        },
+        {
+          "name": "target_version",
+          "type": "u32"
         }
       ],
       "outputs": [
@@ -511,6 +886,28 @@
         {
           "name": "bps",
           "type": "u32"
+        }
+      ]
+    },
+    {
+      "name": "RoyaltyIncreaseScheduled",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "recipient",
+          "type": "address"
+        },
+        {
+          "name": "bps",
+          "type": "u32"
+        },
+        {
+          "name": "effective_at",
+          "type": "u64"
         }
       ]
     },
@@ -643,6 +1040,20 @@
       ]
     },
     {
+      "kind": "struct",
+      "name": "CollectionPage",
+      "fields": [
+        {
+          "name": "collections",
+          "type": "vec<address>"
+        },
+        {
+          "name": "next_cursor",
+          "type": "option<u32>"
+        }
+      ]
+    },
+    {
       "kind": "error-enum",
       "name": "ForgeError",
       "variants": [
@@ -713,6 +1124,44 @@
         {
           "name": "InvalidState",
           "value": 17
+        },
+        {
+          "name": "TrancheIndexOutOfRange",
+          "value": 18
+        },
+        {
+          "name": "ArbiterNotRegistered",
+          "value": 19
+        },
+        {
+          "name": "ArbiterAlreadyRegistered",
+          "value": 20
+        },
+        {
+          "name": "InsufficientProposerPower",
+          "value": 21
+        },
+        {
+          "name": "ProposalExpired",
+          "value": 22
+        }
+      ]
+    },
+    {
+      "kind": "struct",
+      "name": "PendingRoyalty",
+      "fields": [
+        {
+          "name": "bps",
+          "type": "u32"
+        },
+        {
+          "name": "effective_at",
+          "type": "u64"
+        },
+        {
+          "name": "recipients",
+          "type": "vec<udt:RoyaltyShare>"
         }
       ]
     },
@@ -777,6 +1226,10 @@
         {
           "name": "is_paused",
           "type": "bool"
+        },
+        {
+          "name": "minimum_sale_amount",
+          "type": "i128"
         },
         {
           "name": "royalty_amount",
@@ -853,6 +1306,28 @@
           "type": "u32"
         }
       ]
+    },
+    {
+      "kind": "struct",
+      "name": "TokenSettlementSummary",
+      "fields": [
+        {
+          "name": "gross_volume",
+          "type": "i128"
+        },
+        {
+          "name": "royalties_paid",
+          "type": "i128"
+        },
+        {
+          "name": "sales",
+          "type": "u32"
+        },
+        {
+          "name": "token",
+          "type": "address"
+        }
+      ]
     }
   ],
   "errors": [
@@ -923,6 +1398,26 @@
     {
       "name": "InvalidState",
       "code": 17
+    },
+    {
+      "name": "TrancheIndexOutOfRange",
+      "code": 18
+    },
+    {
+      "name": "ArbiterNotRegistered",
+      "code": 19
+    },
+    {
+      "name": "ArbiterAlreadyRegistered",
+      "code": 20
+    },
+    {
+      "name": "InsufficientProposerPower",
+      "code": 21
+    },
+    {
+      "name": "ProposalExpired",
+      "code": 22
     }
   ]
 }

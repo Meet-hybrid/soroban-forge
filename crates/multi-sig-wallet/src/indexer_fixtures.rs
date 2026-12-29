@@ -47,7 +47,10 @@ fn capture(env: &Env, contract: &Address, events: &mut Vec<Value>) {
 fn generate() -> Value {
     let env = Env::default();
     env.mock_all_auths();
-    let contract = env.register(MultiSigWallet, ());
+    let contract = env.register(
+        MultiSigWallet,
+        (&soroban_sdk::Vec::<soroban_sdk::Address>::new(&env), &0_u32),
+    );
     let target = Address::generate(&env);
     env.register_at(&target, MockTarget, ());
     let client = SorobanForgeMultiSigWalletClient::new(&env, &contract);

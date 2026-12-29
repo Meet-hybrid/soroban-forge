@@ -1212,7 +1212,7 @@ impl World {
 
         let admin = Address::generate(&env);
         let token = env.register_stellar_asset_contract_v2(admin).address();
-        let contract = env.register(Escrow, ());
+        let contract = env.register(Escrow, (&Address::generate(&env),));
         let buyer = Address::generate(&env);
         let seller = Address::generate(&env);
         let arbiter = Address::generate(&env);

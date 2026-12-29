@@ -1,0 +1,18 @@
+[package]
+name = "soroban-forge-upgrade-fixture"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Test-only next version of the escrow, used to prove WASM upgrades"
+publish = false
+
+# Deliberately not a cdylib: `stellar contract build` treats every cdylib in the
+# workspace as a release contract. The upgrade test asks for one explicitly.
+[lib]
+doctest = false
+
+[dependencies]
+soroban-sdk.workspace = true
+soroban-forge-shared-utils = { path = "../shared-utils", version = "0.2.1" }

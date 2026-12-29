@@ -26,7 +26,7 @@ impl Case {
         let token = env
             .register_stellar_asset_contract_v2(Address::generate(&env))
             .address();
-        let contract = env.register(SubscriptionPayments, ());
+        let contract = env.register(SubscriptionPayments, (&Address::generate(&env),));
         StellarAssetClient::new(&env, &token).mint(&payer, &funds);
         crate::approve_pulls(&env, &token, &payer, &contract);
         let c = SorobanForgeSubscriptionPaymentsClient::new(&env, &contract);

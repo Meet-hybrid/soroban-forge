@@ -130,7 +130,8 @@ def wait_until(t):
 
 
 # ------------------------------------------------------------------ deploy
-ok, out, h, _ = cli(["stellar", "contract", "deploy", "--wasm", args.wasm, "--source", ident["buyer"], *NET])
+ok, out, h, _ = cli(["stellar", "contract", "deploy", "--wasm", args.wasm, "--source", ident["buyer"], *NET,
+                     "--", "--admin", addr["buyer"]])
 escrow = out.splitlines()[-1]
 receipt["escrow"] = escrow
 step("deploy the escrow with review windows", contract=escrow, tx=tx(h))

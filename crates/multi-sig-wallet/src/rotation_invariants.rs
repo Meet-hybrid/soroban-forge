@@ -75,7 +75,10 @@ fn assert_tx_state(client: &SorobanForgeMultiSigWalletClient<'_>, tx_id: u64, ex
 }
 
 fn new_wallet<'a>(env: &'a Env, accounts: &TestAccounts) -> SorobanForgeMultiSigWalletClient<'a> {
-    let contract_id = env.register(MultiSigWallet, ());
+    let contract_id = env.register(
+        MultiSigWallet,
+        (&soroban_sdk::Vec::<soroban_sdk::Address>::new(env), &0_u32),
+    );
     let client = SorobanForgeMultiSigWalletClient::new(env, &contract_id);
     client.initialize(&standard_owners(env, accounts), &2_u32);
     client
@@ -186,7 +189,10 @@ fn single_owner_rotation_rejects_invalid_changes_and_allows_valid_ones() {
     let env = Env::default();
     env.mock_all_auths();
     let accounts = TestAccounts::generate(&env);
-    let contract_id = env.register(MultiSigWallet, ());
+    let contract_id = env.register(
+        MultiSigWallet,
+        (&soroban_sdk::Vec::<soroban_sdk::Address>::new(&env), &0_u32),
+    );
     let client = SorobanForgeMultiSigWalletClient::new(&env, &contract_id);
     let owners = soroban_sdk::vec![&env, accounts.user1.clone()];
     client.initialize(&owners, &1_u32);
@@ -410,7 +416,10 @@ fn threshold_decreases_apply_to_in_flight_transactions() {
     let env = Env::default();
     env.mock_all_auths();
     let accounts = TestAccounts::generate(&env);
-    let contract_id = env.register(MultiSigWallet, ());
+    let contract_id = env.register(
+        MultiSigWallet,
+        (&soroban_sdk::Vec::<soroban_sdk::Address>::new(&env), &0_u32),
+    );
     let client = SorobanForgeMultiSigWalletClient::new(&env, &contract_id);
     client.initialize(&standard_owners(&env, &accounts), &3_u32);
 
@@ -526,7 +535,10 @@ fn rotation_matrix_preserves_threshold_owner_invariant() {
             let env = Env::default();
             env.mock_all_auths();
             let accounts = TestAccounts::generate(&env);
-            let contract_id = env.register(MultiSigWallet, ());
+            let contract_id = env.register(
+                MultiSigWallet,
+                (&soroban_sdk::Vec::<soroban_sdk::Address>::new(&env), &0_u32),
+            );
             let client = SorobanForgeMultiSigWalletClient::new(&env, &contract_id);
             let owners = first_n_owners(&env, &accounts, owner_count);
             client.initialize(&owners, &threshold);

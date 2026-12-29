@@ -18,6 +18,8 @@ const XDR_LIMITS: xdr::Limits = xdr::Limits {
     depth: 500,
     len: 0x1_000_000,
 };
+/// Fixed, so it does not shift the generated addresses in the fixture.
+const UPGRADE_ADMIN: &str = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
 const FIXTURE_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../indexer/fixtures");
 const FIXTURE_FILE: &str = "vesting-events.json";
 
@@ -48,7 +50,7 @@ fn capture(env: &Env, contract: &Address, events: &mut Vec<Value>) {
 fn generate() -> Value {
     let env = Env::default();
     env.mock_all_auths();
-    let contract = env.register(Vesting, ());
+    let contract = env.register(Vesting, (&Address::from_str(&env, UPGRADE_ADMIN),));
     let client = SorobanForgeVestingClient::new(&env, &contract);
     let accounts = TestAccounts::generate(&env);
     let funder = accounts.user1;
@@ -96,7 +98,10 @@ fn indexer_fixtures_regenerate_and_are_stable() {
     let path = Path::new(FIXTURE_DIR).join(FIXTURE_FILE);
     std::fs::create_dir_all(FIXTURE_DIR).unwrap();
     let pretty = format!("{}\n", serde_json::to_string_pretty(&fixture).unwrap());
-    if std::fs::read_to_string(&path).ok().as_deref() != Some(pretty.as_str()) {
+    let existing = std::fs::read_to_string(&path)
+        .ok()
+        .map(|text| text.replace("\r\n", "\n"));
+    if existing.as_deref() != Some(pretty.as_str()) {
         std::fs::write(&path, pretty).unwrap();
         panic!("fixture changed; review and commit {}", path.display());
     }

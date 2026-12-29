@@ -78,7 +78,7 @@ fn revise_for_to_against() {
     let sac = env.register_stellar_asset_contract_v2(admin);
     let token = sac.address();
     let token_admin = StellarAssetClient::new(&env, &token);
-    let contract_id = env.register(DaoGovernance, ());
+    let contract_id = env.register(DaoGovernance, (&Address::generate(&env),));
     let client = SorobanForgeDaoGovernanceClient::new(&env, &contract_id);
     let accounts = TestAccounts::generate(&env);
     client.initialize(&token);
@@ -123,7 +123,7 @@ fn revise_against_to_for() {
     let sac = env.register_stellar_asset_contract_v2(admin);
     let token = sac.address();
     let token_admin = StellarAssetClient::new(&env, &token);
-    let contract_id = env.register(DaoGovernance, ());
+    let contract_id = env.register(DaoGovernance, (&Address::generate(&env),));
     let client = SorobanForgeDaoGovernanceClient::new(&env, &contract_id);
     let accounts = TestAccounts::generate(&env);
     client.initialize(&token);
@@ -171,7 +171,7 @@ fn repeated_revisions_track_count_and_tally() {
     let sac = env.register_stellar_asset_contract_v2(admin);
     let token = sac.address();
     let token_admin = StellarAssetClient::new(&env, &token);
-    let contract_id = env.register(DaoGovernance, ());
+    let contract_id = env.register(DaoGovernance, (&Address::generate(&env),));
     let client = SorobanForgeDaoGovernanceClient::new(&env, &contract_id);
     let accounts = TestAccounts::generate(&env);
     client.initialize(&token);
@@ -224,7 +224,7 @@ fn revisions_never_change_total_voted_weight() {
     let sac = env.register_stellar_asset_contract_v2(admin);
     let token = sac.address();
     let token_admin = StellarAssetClient::new(&env, &token);
-    let contract_id = env.register(DaoGovernance, ());
+    let contract_id = env.register(DaoGovernance, (&Address::generate(&env),));
     let client = SorobanForgeDaoGovernanceClient::new(&env, &contract_id);
     let accounts = TestAccounts::generate(&env);
     client.initialize(&token);
@@ -274,7 +274,7 @@ fn revise_non_voter_returns_invalid_input() {
     let sac = env.register_stellar_asset_contract_v2(admin);
     let token = sac.address();
     let token_admin = StellarAssetClient::new(&env, &token);
-    let contract_id = env.register(DaoGovernance, ());
+    let contract_id = env.register(DaoGovernance, (&Address::generate(&env),));
     let client = SorobanForgeDaoGovernanceClient::new(&env, &contract_id);
     let accounts = TestAccounts::generate(&env);
     client.initialize(&token);
@@ -307,7 +307,7 @@ fn revise_unchanged_direction_returns_invalid_input() {
     let sac = env.register_stellar_asset_contract_v2(admin);
     let token = sac.address();
     let token_admin = StellarAssetClient::new(&env, &token);
-    let contract_id = env.register(DaoGovernance, ());
+    let contract_id = env.register(DaoGovernance, (&Address::generate(&env),));
     let client = SorobanForgeDaoGovernanceClient::new(&env, &contract_id);
     let accounts = TestAccounts::generate(&env);
     client.initialize(&token);
@@ -342,7 +342,7 @@ fn revise_at_deadline_returns_deadline_reached() {
     let sac = env.register_stellar_asset_contract_v2(admin);
     let token = sac.address();
     let token_admin = StellarAssetClient::new(&env, &token);
-    let contract_id = env.register(DaoGovernance, ());
+    let contract_id = env.register(DaoGovernance, (&Address::generate(&env),));
     let client = SorobanForgeDaoGovernanceClient::new(&env, &contract_id);
     let accounts = TestAccounts::generate(&env);
     client.initialize(&token);
@@ -384,7 +384,7 @@ fn revise_one_second_before_deadline_succeeds() {
     let sac = env.register_stellar_asset_contract_v2(admin);
     let token = sac.address();
     let token_admin = StellarAssetClient::new(&env, &token);
-    let contract_id = env.register(DaoGovernance, ());
+    let contract_id = env.register(DaoGovernance, (&Address::generate(&env),));
     let client = SorobanForgeDaoGovernanceClient::new(&env, &contract_id);
     let accounts = TestAccounts::generate(&env);
     client.initialize(&token);
@@ -427,7 +427,7 @@ fn revise_on_cancelled_proposal_returns_invalid_state() {
     let sac = env.register_stellar_asset_contract_v2(admin);
     let token = sac.address();
     let token_admin = StellarAssetClient::new(&env, &token);
-    let contract_id = env.register(DaoGovernance, ());
+    let contract_id = env.register(DaoGovernance, (&Address::generate(&env),));
     let client = SorobanForgeDaoGovernanceClient::new(&env, &contract_id);
     let accounts = TestAccounts::generate(&env);
     client.initialize(&token);
@@ -463,7 +463,7 @@ fn revise_on_defeated_proposal_returns_invalid_state() {
     let sac = env.register_stellar_asset_contract_v2(admin);
     let token = sac.address();
     let token_admin = StellarAssetClient::new(&env, &token);
-    let contract_id = env.register(DaoGovernance, ());
+    let contract_id = env.register(DaoGovernance, (&Address::generate(&env),));
     let client = SorobanForgeDaoGovernanceClient::new(&env, &contract_id);
     let accounts = TestAccounts::generate(&env);
     client.initialize(&token);
@@ -502,7 +502,7 @@ fn revise_on_executed_proposal_returns_invalid_state() {
     let sac = env.register_stellar_asset_contract_v2(admin);
     let token = sac.address();
     let token_admin = StellarAssetClient::new(&env, &token);
-    let contract_id = env.register(DaoGovernance, ());
+    let contract_id = env.register(DaoGovernance, (&Address::generate(&env),));
     let client = SorobanForgeDaoGovernanceClient::new(&env, &contract_id);
     let accounts = TestAccounts::generate(&env);
     client.initialize(&token);
@@ -542,7 +542,7 @@ fn revise_on_succeeded_proposal_returns_invalid_state() {
     let sac = env.register_stellar_asset_contract_v2(admin);
     let token = sac.address();
     let token_admin = StellarAssetClient::new(&env, &token);
-    let contract_id = env.register(DaoGovernance, ());
+    let contract_id = env.register(DaoGovernance, (&Address::generate(&env),));
     let client = SorobanForgeDaoGovernanceClient::new(&env, &contract_id);
     let accounts = TestAccounts::generate(&env);
     client.initialize(&token);
@@ -586,7 +586,7 @@ fn token_transfer_after_vote_does_not_change_revision_weight() {
     let token = sac.address();
     let token_admin = StellarAssetClient::new(&env, &token);
     let token_client = TokenClient::new(&env, &token);
-    let contract_id = env.register(DaoGovernance, ());
+    let contract_id = env.register(DaoGovernance, (&Address::generate(&env),));
     let client = SorobanForgeDaoGovernanceClient::new(&env, &contract_id);
     let accounts = TestAccounts::generate(&env);
     client.initialize(&token);
@@ -641,7 +641,7 @@ fn revision_can_flip_outcome_from_passing_to_defeated() {
     let sac = env.register_stellar_asset_contract_v2(admin);
     let token = sac.address();
     let token_admin = StellarAssetClient::new(&env, &token);
-    let contract_id = env.register(DaoGovernance, ());
+    let contract_id = env.register(DaoGovernance, (&Address::generate(&env),));
     let client = SorobanForgeDaoGovernanceClient::new(&env, &contract_id);
     let accounts = TestAccounts::generate(&env);
     client.initialize(&token);
@@ -712,7 +712,7 @@ fn revision_atomicity_leaves_tally_unchanged_on_error() {
     let sac = env.register_stellar_asset_contract_v2(admin);
     let token = sac.address();
     let token_admin = StellarAssetClient::new(&env, &token);
-    let contract_id = env.register(DaoGovernance, ());
+    let contract_id = env.register(DaoGovernance, (&Address::generate(&env),));
     let client = SorobanForgeDaoGovernanceClient::new(&env, &contract_id);
     let accounts = TestAccounts::generate(&env);
     client.initialize(&token);
@@ -762,7 +762,7 @@ fn revise_vote_emits_vote_revised_event() {
     let sac = env.register_stellar_asset_contract_v2(admin);
     let token = sac.address();
     let token_admin = StellarAssetClient::new(&env, &token);
-    let contract_id = env.register(DaoGovernance, ());
+    let contract_id = env.register(DaoGovernance, (&Address::generate(&env),));
     let client = SorobanForgeDaoGovernanceClient::new(&env, &contract_id);
     let accounts = TestAccounts::generate(&env);
     client.initialize(&token);
@@ -824,7 +824,7 @@ fn multi_voter_tally_correct_after_all_revise() {
     let sac = env.register_stellar_asset_contract_v2(admin);
     let token = sac.address();
     let token_admin = StellarAssetClient::new(&env, &token);
-    let contract_id = env.register(DaoGovernance, ());
+    let contract_id = env.register(DaoGovernance, (&Address::generate(&env),));
     let client = SorobanForgeDaoGovernanceClient::new(&env, &contract_id);
     let accounts = TestAccounts::generate(&env);
     client.initialize(&token);
@@ -879,7 +879,7 @@ fn receipt_initial_state_is_zero_revisions() {
     let sac = env.register_stellar_asset_contract_v2(admin);
     let token = sac.address();
     let token_admin = StellarAssetClient::new(&env, &token);
-    let contract_id = env.register(DaoGovernance, ());
+    let contract_id = env.register(DaoGovernance, (&Address::generate(&env),));
     let client = SorobanForgeDaoGovernanceClient::new(&env, &contract_id);
     let accounts = TestAccounts::generate(&env);
     client.initialize(&token);

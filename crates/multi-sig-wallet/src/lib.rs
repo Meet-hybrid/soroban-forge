@@ -314,8 +314,40 @@ pub const MAX_CONFIRM_BATCH: u32 = 16;
 pub const MIN_RECOVERY_DELAY_SECONDS: u64 = 48 * 60 * 60;
 
 /// Public interface for the Soroban Forge multi-signature wallet contract.
+mod migrations;
+
 #[contractclient(name = "SorobanForgeMultiSigWalletClient")]
 pub trait SorobanForgeMultiSigWallet {
+    /// Replace this contract's WASM and record `target_version` as pending.
+    ///
+    /// No migration runs here: the new code runs its own through `migrate`.
+    ///
+    /// `approvers` must be distinct current owners meeting the threshold; the
+    /// same rule applies to `migrate` and `cancel_upgrade`.
+    fn upgrade(
+        env: Env,
+        approvers: Vec<Address>,
+        wasm_hash: soroban_sdk::BytesN<32>,
+        target_version: u32,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+    /// Run the migrations compiled into the current code up to the pending
+    /// target version, then clear it. A failed step rolls the call back.
+    fn migrate(
+        env: Env,
+        approvers: Vec<Address>,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+    /// Abandon the pending migration, keeping the current code and storage.
+    ///
+    /// The WASM is not reverted; call `upgrade` with the old hash for that.
+    fn cancel_upgrade(
+        env: Env,
+        approvers: Vec<Address>,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+    /// Return the target version of an upgrade that has not been migrated yet.
+    fn pending_upgrade(env: Env) -> Option<u32>;
+    /// Return the current storage schema version (zero before setup).
+    fn storage_version(env: Env) -> u32;
+
     /// Configure the wallet with the given set of `owners` and an approval
     /// `threshold`. May only be called once.
     fn initialize(
@@ -1159,6 +1191,51 @@ pub struct MultiSigWallet;
 
 #[contractimpl]
 impl MultiSigWallet {
+    pub fn __constructor(env: Env, owners: Vec<Address>, threshold: u32) {
+        // Only the explicit empty form defers setup to `initialize`. Any other
+        // invalid input must fail, not leave a claimable wallet behind.
+        if owners.is_empty() && threshold == 0 {
+            soroban_forge_shared_utils::initialize_storage(&env).unwrap();
+            return;
+        }
+        Self::initialize(env.clone(), owners, threshold).unwrap();
+        soroban_forge_shared_utils::initialize_storage(&env).unwrap();
+    }
+
+    pub fn migrate(env: Env, approvers: Vec<Address>) -> Result<(), ForgeError> {
+        if !Self::is_initialized(&env) {
+            return Err(ForgeError::NotInitialized);
+        }
+        Self::require_owner_threshold(&env, &approvers)?;
+        soroban_forge_shared_utils::migrate_scheduled(&env, migrations::migrate)
+    }
+
+    pub fn upgrade(
+        env: Env,
+        approvers: Vec<Address>,
+        wasm_hash: soroban_sdk::BytesN<32>,
+        target_version: u32,
+    ) -> Result<(), ForgeError> {
+        if !Self::is_initialized(&env) {
+            return Err(ForgeError::NotInitialized);
+        }
+        Self::require_owner_threshold(&env, &approvers)?;
+        soroban_forge_shared_utils::schedule_upgrade(&env, &wasm_hash, target_version)
+    }
+
+    pub fn cancel_upgrade(env: Env, approvers: Vec<Address>) -> Result<(), ForgeError> {
+        Self::require_owner_threshold(&env, &approvers)?;
+        soroban_forge_shared_utils::cancel_scheduled_upgrade(&env)
+    }
+
+    pub fn storage_version(env: Env) -> u32 {
+        soroban_forge_shared_utils::storage_version(&env)
+    }
+
+    pub fn pending_upgrade(env: Env) -> Option<u32> {
+        soroban_forge_shared_utils::pending_target_version(&env)
+    }
+
     /// Configure the wallet for the first and only time.
     ///
     /// Requires a non-empty owner set with no duplicates and
@@ -1166,6 +1243,19 @@ impl MultiSigWallet {
     /// initialises it in the same transaction. New wallets start unpaused.
     pub fn initialize(env: Env, owners: Vec<Address>, threshold: u32) -> Result<(), ForgeError> {
         if env.storage().instance().has(&DataKey::Threshold) {
+            let existing_owners: Vec<Address> = env
+                .storage()
+                .instance()
+                .get(&DataKey::Owners)
+                .ok_or(ForgeError::NotInitialized)?;
+            let existing_threshold: u32 = env
+                .storage()
+                .instance()
+                .get(&DataKey::Threshold)
+                .ok_or(ForgeError::NotInitialized)?;
+            if existing_owners == owners && existing_threshold == threshold {
+                return Ok(());
+            }
             return Err(ForgeError::AlreadyInitialized);
         }
         if owners.is_empty() {
@@ -3261,7 +3351,10 @@ mod tests {
         () => {{
             let env = Env::default();
             env.mock_all_auths();
-            let contract_id = env.register(MultiSigWallet, ());
+            let contract_id = env.register(
+                MultiSigWallet,
+                (&soroban_sdk::Vec::<soroban_sdk::Address>::new(&env), &0_u32),
+            );
             let client = SorobanForgeMultiSigWalletClient::new(&env, &contract_id);
             let accounts = TestAccounts::generate(&env);
             let owners = owner_vec(&env, &accounts);
@@ -3277,7 +3370,10 @@ mod tests {
         () => {{
             let env = Env::default();
             env.mock_all_auths();
-            let contract_id = env.register(MultiSigWallet, ());
+            let contract_id = env.register(
+                MultiSigWallet,
+                (&soroban_sdk::Vec::<soroban_sdk::Address>::new(&env), &0_u32),
+            );
             let client = SorobanForgeMultiSigWalletClient::new(&env, &contract_id);
             let accounts = TestAccounts::generate(&env);
             let owners = owner_vec(&env, &accounts);
@@ -3506,7 +3602,10 @@ mod tests {
         () => {{
             let env = Env::default();
             env.mock_all_auths();
-            let contract_id = env.register(MultiSigWallet, ());
+            let contract_id = env.register(
+                MultiSigWallet,
+                (&soroban_sdk::Vec::<soroban_sdk::Address>::new(&env), &0_u32),
+            );
             let client = SorobanForgeMultiSigWalletClient::new(&env, &contract_id);
             let accounts = TestAccounts::generate(&env);
             (env, client, accounts)
@@ -3894,7 +3993,10 @@ mod tests {
     fn submit_before_initialize_is_not_initialized() {
         let env = Env::default();
         env.mock_all_auths();
-        let contract_id = env.register(MultiSigWallet, ());
+        let contract_id = env.register(
+            MultiSigWallet,
+            (&soroban_sdk::Vec::<soroban_sdk::Address>::new(&env), &0_u32),
+        );
         let client = SorobanForgeMultiSigWalletClient::new(&env, &contract_id);
         let accounts = TestAccounts::generate(&env);
         let err = client
@@ -4010,7 +4112,10 @@ mod tests {
     fn threshold_one_single_rejection_rejects() {
         let env = Env::default();
         env.mock_all_auths();
-        let contract_id = env.register(MultiSigWallet, ());
+        let contract_id = env.register(
+            MultiSigWallet,
+            (&soroban_sdk::Vec::<soroban_sdk::Address>::new(&env), &0_u32),
+        );
         let client = SorobanForgeMultiSigWalletClient::new(&env, &contract_id);
         let accounts = TestAccounts::generate(&env);
         let owners = owner_vec(&env, &accounts);
@@ -4269,7 +4374,10 @@ mod tests {
     fn cancel_tx_on_expired_tx_is_invalid() {
         let env = Env::default();
         env.mock_all_auths();
-        let contract_id = env.register(MultiSigWallet, ());
+        let contract_id = env.register(
+            MultiSigWallet,
+            (&soroban_sdk::Vec::<soroban_sdk::Address>::new(&env), &0_u32),
+        );
         let client = SorobanForgeMultiSigWalletClient::new(&env, &contract_id);
         let accounts = TestAccounts::generate(&env);
         client.initialize(&owner_vec(&env, &accounts), &2_u32);
@@ -4517,7 +4625,10 @@ mod tests {
     fn get_tx_preview_handles_single_approval_threshold_and_expiry_read_only() {
         let env = Env::default();
         env.mock_all_auths();
-        let contract_id = env.register(MultiSigWallet, ());
+        let contract_id = env.register(
+            MultiSigWallet,
+            (&soroban_sdk::Vec::<soroban_sdk::Address>::new(&env), &0_u32),
+        );
         let client = SorobanForgeMultiSigWalletClient::new(&env, &contract_id);
         let owner = Address::generate(&env);
         let owners = soroban_sdk::vec![&env, owner.clone()];
@@ -4728,7 +4839,10 @@ mod tests {
     fn execute_failure_after_nested_auth_and_on_result_decoding_is_retryable() {
         let env = Env::default();
         env.mock_all_auths_allowing_non_root_auth();
-        let contract_id = env.register(MultiSigWallet, ());
+        let contract_id = env.register(
+            MultiSigWallet,
+            (&soroban_sdk::Vec::<soroban_sdk::Address>::new(&env), &0_u32),
+        );
         let client = SorobanForgeMultiSigWalletClient::new(&env, &contract_id);
         let accounts = TestAccounts::generate(&env);
         let owners = owner_vec(&env, &accounts);
@@ -4828,7 +4942,10 @@ mod tests {
     fn deposit_before_initialize_is_not_initialized() {
         let env = Env::default();
         env.mock_all_auths();
-        let contract_id = env.register(MultiSigWallet, ());
+        let contract_id = env.register(
+            MultiSigWallet,
+            (&soroban_sdk::Vec::<soroban_sdk::Address>::new(&env), &0_u32),
+        );
         let client = SorobanForgeMultiSigWalletClient::new(&env, &contract_id);
         let admin = Address::generate(&env);
         let sac = env.register_stellar_asset_contract_v2(admin);
@@ -4994,7 +5111,10 @@ mod tests {
     fn submit_withdrawal_before_initialize_is_not_initialized() {
         let env = Env::default();
         env.mock_all_auths();
-        let contract_id = env.register(MultiSigWallet, ());
+        let contract_id = env.register(
+            MultiSigWallet,
+            (&soroban_sdk::Vec::<soroban_sdk::Address>::new(&env), &0_u32),
+        );
         let client = SorobanForgeMultiSigWalletClient::new(&env, &contract_id);
         let accounts = TestAccounts::generate(&env);
         let token = Address::generate(&env);
@@ -5255,7 +5375,10 @@ mod tests {
     #[test]
     fn withdrawal_window_is_empty_when_uninitialized_or_limit_removed() {
         let env = Env::default();
-        let contract_id = env.register(MultiSigWallet, ());
+        let contract_id = env.register(
+            MultiSigWallet,
+            (&soroban_sdk::Vec::<soroban_sdk::Address>::new(&env), &0_u32),
+        );
         let client = SorobanForgeMultiSigWalletClient::new(&env, &contract_id);
         let token = Address::generate(&env);
         assert_eq!(client.get_withdrawal_limit(&token), None);
@@ -5290,7 +5413,10 @@ mod tests {
     fn check_withdrawal_matches_submission_policy_without_mutating_storage() {
         let env = Env::default();
         env.mock_all_auths();
-        let contract_id = env.register(MultiSigWallet, ());
+        let contract_id = env.register(
+            MultiSigWallet,
+            (&soroban_sdk::Vec::<soroban_sdk::Address>::new(&env), &0_u32),
+        );
         let client = SorobanForgeMultiSigWalletClient::new(&env, &contract_id);
         let accounts = TestAccounts::generate(&env);
         let owners = owner_vec(&env, &accounts);
@@ -5367,7 +5493,10 @@ mod tests {
     #[test]
     fn check_withdrawal_reports_uninitialized_wallet() {
         let env = Env::default();
-        let contract_id = env.register(MultiSigWallet, ());
+        let contract_id = env.register(
+            MultiSigWallet,
+            (&soroban_sdk::Vec::<soroban_sdk::Address>::new(&env), &0_u32),
+        );
         let client = SorobanForgeMultiSigWalletClient::new(&env, &contract_id);
         let token = Address::generate(&env);
         assert_eq!(
@@ -5719,7 +5848,10 @@ mod tests {
     fn limit_entrypoints_before_initialize_are_not_initialized() {
         let env = Env::default();
         env.mock_all_auths();
-        let contract_id = env.register(MultiSigWallet, ());
+        let contract_id = env.register(
+            MultiSigWallet,
+            (&soroban_sdk::Vec::<soroban_sdk::Address>::new(&env), &0_u32),
+        );
         let client = SorobanForgeMultiSigWalletClient::new(&env, &contract_id);
         let accounts = TestAccounts::generate(&env);
         let token = Address::generate(&env);
@@ -5841,7 +5973,10 @@ mod tests {
         // submission, and the owner set stays intact.
         let env = Env::default();
         env.mock_all_auths();
-        let contract_id = env.register(MultiSigWallet, ());
+        let contract_id = env.register(
+            MultiSigWallet,
+            (&soroban_sdk::Vec::<soroban_sdk::Address>::new(&env), &0_u32),
+        );
         let solo = SorobanForgeMultiSigWalletClient::new(&env, &contract_id);
         let accounts_solo = TestAccounts::generate(&env);
         let solo_owners = soroban_sdk::vec![&env, accounts_solo.user1.clone()];
@@ -5860,7 +5995,10 @@ mod tests {
     fn execution_refuses_removal_that_would_break_the_threshold() {
         let env = Env::default();
         env.mock_all_auths();
-        let contract_id = env.register(MultiSigWallet, ());
+        let contract_id = env.register(
+            MultiSigWallet,
+            (&soroban_sdk::Vec::<soroban_sdk::Address>::new(&env), &0_u32),
+        );
         let client = SorobanForgeMultiSigWalletClient::new(&env, &contract_id);
         let accounts = TestAccounts::generate(&env);
         client.initialize(&owner_vec(&env, &accounts), &2_u32);
@@ -6027,7 +6165,10 @@ mod tests {
     fn governance_entrypoints_before_initialize_are_not_initialized() {
         let env = Env::default();
         env.mock_all_auths();
-        let contract_id = env.register(MultiSigWallet, ());
+        let contract_id = env.register(
+            MultiSigWallet,
+            (&soroban_sdk::Vec::<soroban_sdk::Address>::new(&env), &0_u32),
+        );
         let client = SorobanForgeMultiSigWalletClient::new(&env, &contract_id);
         let accounts = TestAccounts::generate(&env);
         let newbie = Address::generate(&env);
@@ -6308,7 +6449,10 @@ mod call_tests {
         let accounts = TestAccounts::generate(&env);
 
         // Deploy contract
-        let contract_id = env.register(MultiSigWallet, ());
+        let contract_id = env.register(
+            MultiSigWallet,
+            (&soroban_sdk::Vec::<soroban_sdk::Address>::new(&env), &0_u32),
+        );
         let client = SorobanForgeMultiSigWalletClient::new(&env, &contract_id);
 
         // Initialize with simple 1-of-2 setup for testing
@@ -6347,7 +6491,10 @@ mod call_tests {
         let accounts = TestAccounts::generate(&env);
 
         // Deploy contract
-        let contract_id = env.register(MultiSigWallet, ());
+        let contract_id = env.register(
+            MultiSigWallet,
+            (&soroban_sdk::Vec::<soroban_sdk::Address>::new(&env), &0_u32),
+        );
         let client = SorobanForgeMultiSigWalletClient::new(&env, &contract_id);
 
         // Initialize with owners

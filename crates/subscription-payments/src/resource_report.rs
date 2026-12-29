@@ -5,7 +5,7 @@ use soroban_sdk::{testutils::Address as _, Address, Env};
 fn resource_report_scenario() {
     let env = Env::default();
     env.mock_all_auths();
-    let contract_id = env.register(SubscriptionPayments, ());
+    let contract_id = env.register(SubscriptionPayments, (&Address::generate(&env),));
     let client = SorobanForgeSubscriptionPaymentsClient::new(&env, &contract_id);
     let subscriber = Address::generate(&env);
     let provider = Address::generate(&env);
