@@ -60,6 +60,23 @@
     },
     {
       "contractId": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M",
+      "eventIndex": 3,
+      "id": "0-3",
+      "inSuccessfulContractCall": true,
+      "ledger": 3,
+      "ledgerClosedAt": "2026-09-23T00:00:00.000Z",
+      "operationIndex": 0,
+      "pagingToken": "0-3",
+      "topic": [
+        "AAAADwAAABFzbmFwc2hvdF9yZWNvcmRlZAAAAA==",
+        "AAAABQAAAAAAAAAB"
+      ],
+      "transactionHash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "type": "contract",
+      "value": "AAAAEQAAAAEAAAABAAAADwAAAA9zbmFwc2hvdF9sZWRnZXIAAAAAAwAAAAE="
+    },
+    {
+      "contractId": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M",
       "eventIndex": 0,
       "id": "0-0",
       "inSuccessfulContractCall": true,

@@ -112,6 +112,22 @@
       ]
     },
     {
+      "name": "deposit_votes",
+      "inputs": [
+        {
+          "name": "account",
+          "type": "address"
+        },
+        {
+          "name": "amount",
+          "type": "i128"
+        }
+      ],
+      "outputs": [
+        "result<i128,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "execute",
       "inputs": [
         {
@@ -195,6 +211,18 @@
       ],
       "outputs": [
         "result<udt:DependencyView,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "get_deposit",
+      "inputs": [
+        {
+          "name": "account",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "i128"
       ]
     },
     {
@@ -363,10 +391,33 @@
       ]
     },
     {
+      "name": "get_snapshot_balance",
+      "inputs": [
+        {
+          "name": "proposal_id",
+          "type": "u64"
+        },
+        {
+          "name": "account",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<i128,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "get_supermajority_threshold",
       "inputs": [],
       "outputs": [
         "result<option<u32>,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "get_total_deposits",
+      "inputs": [],
+      "outputs": [
+        "i128"
       ]
     },
     {
@@ -459,6 +510,22 @@
       ],
       "outputs": [
         "i128"
+      ]
+    },
+    {
+      "name": "get_voting_power_at",
+      "inputs": [
+        {
+          "name": "proposal_id",
+          "type": "u64"
+        },
+        {
+          "name": "account",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<i128,udt:ForgeError>"
       ]
     },
     {
@@ -870,6 +937,22 @@
       "outputs": [
         "result<void,udt:ForgeError>"
       ]
+    },
+    {
+      "name": "withdraw_votes",
+      "inputs": [
+        {
+          "name": "account",
+          "type": "address"
+        },
+        {
+          "name": "amount",
+          "type": "i128"
+        }
+      ],
+      "outputs": [
+        "result<i128,udt:ForgeError>"
+      ]
     }
   ],
   "events": [
@@ -1052,6 +1135,20 @@
       ]
     },
     {
+      "name": "SnapshotRecorded",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "proposal_id",
+          "type": "u64"
+        },
+        {
+          "name": "snapshot_ledger",
+          "type": "u32"
+        }
+      ]
+    },
+    {
       "name": "SupermajorityThresholdUpdated",
       "dataFormat": "scSpecEventDataFormatMap",
       "params": [
@@ -1147,6 +1244,42 @@
         },
         {
           "name": "weight",
+          "type": "i128"
+        }
+      ]
+    },
+    {
+      "name": "VotesDeposited",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "account",
+          "type": "address"
+        },
+        {
+          "name": "amount",
+          "type": "i128"
+        },
+        {
+          "name": "balance",
+          "type": "i128"
+        }
+      ]
+    },
+    {
+      "name": "VotesWithdrawn",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "account",
+          "type": "address"
+        },
+        {
+          "name": "amount",
+          "type": "i128"
+        },
+        {
+          "name": "balance",
           "type": "i128"
         }
       ]

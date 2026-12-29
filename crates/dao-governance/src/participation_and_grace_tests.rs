@@ -51,7 +51,10 @@ impl Dao {
             &dao.accounts.user3,
         ] {
             StellarAssetClient::new(&dao.env, &dao.token).mint(who, &FUNDS);
+            crate::vote_fixtures::lock_votes(&dao.client(), who);
         }
+        // Checkpoints only count for proposals created in a later ledger.
+        dao.env.ledger().with_mut(|l| l.sequence_number += 1);
         dao
     }
 
@@ -170,9 +173,11 @@ fn abstain_weight_meets_participation_without_diluting_quorum() {
 #[test]
 fn abstain_does_not_break_a_tie() {
     let dao = Dao::new();
-    let id = dao.propose();
     let voter = Address::generate(&dao.env);
     StellarAssetClient::new(&dao.env, &dao.token).mint(&voter, &FUNDS);
+    crate::vote_fixtures::lock_votes(&dao.client(), &voter);
+    dao.env.ledger().with_mut(|l| l.sequence_number += 1);
+    let id = dao.propose();
     dao.client().vote(&id, &dao.accounts.user2, &true);
     dao.client().vote(&id, &dao.accounts.user3, &false);
     dao.client().vote_abstain(&id, &voter);
@@ -236,8 +241,9 @@ fn proposer_threshold_defaults_to_zero_and_checks_the_boundary() {
     assert_eq!(dao.client().get_min_proposer_voting_power(), 0);
     assert!(dao.try_propose().is_ok());
 
-    // The bond has already left the proposer's balance.
-    let power = dao.balance(&dao.accounts.user1);
+    // Only locked tokens count, so the bond payment does not lower it.
+    let power = dao.client().get_deposit(&dao.accounts.user1);
+    assert_eq!(power, FUNDS);
     dao.client().set_min_proposer_voting_power(&(power + 1));
     assert_eq!(
         dao.try_propose(),
@@ -331,14 +337,20 @@ fn expired_proposals_cannot_execute_and_their_bond_reaches_the_treasury() {
         Err(Ok(ForgeError::ProposalExpired))
     );
     // The rejected call must not have touched the bond.
-    assert_eq!(dao.balance(&dao.contract), BOND);
+    assert_eq!(
+        (dao.balance(&dao.contract) - dao.client().get_total_deposits()),
+        BOND
+    );
     assert_eq!(dao.client().get_proposal(&id).bond_state, BondState::Posted);
 
     dao.client().expire_proposal(&id);
     let proposal = dao.client().get_proposal(&id);
     assert_eq!(proposal.state, ProposalState::Expired);
     assert_eq!(proposal.bond_state, BondState::Forfeited);
-    assert_eq!(dao.balance(&dao.contract), 0);
+    assert_eq!(
+        (dao.balance(&dao.contract) - dao.client().get_total_deposits()),
+        0
+    );
     assert_eq!(dao.balance(&dao.accounts.deployer), BOND);
     for result in [
         dao.client().try_execute(&id),

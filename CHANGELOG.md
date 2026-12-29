@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **DAO snapshot voting with delegation.** Governance tokens are locked with
+  `deposit_votes` and vote weight is the balance locked before the proposal was
+  created (`get_snapshot_balance`, `get_voting_power_at`), so the same tokens
+  cannot be counted twice. Delegated weight is spent at most once per proposal.
+  **Behaviour change:** wallet balances no longer carry votes; holders must
+  deposit first and can take tokens back with `withdraw_votes` (#1002).
 - **Open proposal limit.** DAO governance can cap open proposals per proposer
   with `set_max_open_proposals` (#847). The fixed limit of 5 is gone and the
   default is unlimited. A proposal now frees its slot when voting is finalized.

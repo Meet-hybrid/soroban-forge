@@ -43,15 +43,14 @@ path for prepaid funds; subscribers can withdraw surplus or cancel to receive
 the remainder. Prepaid `charge_catchup` is rejected; subscribers use the
 single-period retry path so insufficient balance follows `PastDue` semantics.
 
-### 2. DAO voting uses the balance at vote time
+### 2. DAO voting needs tokens locked in advance
 
-DAO governance weights each vote by the voter's current balance of its
-configured SEP-41 governance token. The balance is read when `vote` runs; no
-snapshot is kept at proposal creation or at a common voting block. A holder
-can therefore move tokens between accounts and cast votes from each account
-while a proposal is open, changing the influence represented by those
-accounts. This is a simple stake-weighted foundation, not a manipulation-
-resistant snapshot or delegation system.
+DAO voting weight is the governance-token balance an account locked with
+`deposit_votes` before the proposal was created. Wallet balances carry no
+votes, because SEP-41 transfers do not notify the contract. Holders who have
+not deposited in time cannot vote on that proposal. The walk over an
+account's delegators is not limited in number, so a delegate with very many
+delegators may not fit a vote into one transaction.
 
 ### 3. Persistent records still require TTL keepers
 

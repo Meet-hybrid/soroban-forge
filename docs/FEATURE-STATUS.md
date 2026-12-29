@@ -91,7 +91,8 @@ machine.
 | `initialize` | ✅ Implemented | One-time permissionless configuration of the SEP-41 governance token used to weight votes |
 | `configure_bond` | ✅ Implemented | One-time permissionless config (token, amount, treasury); first caller wins; `propose` is rejected with `NotInitialized` while unconfigured |
 | `propose` | ✅ Implemented | Stores target, action, deadline, `requires` and one optional `conflicts_with`; validates dependencies and cycles; enforces the proposer active-proposal limit of 5; bond transfer before writes |
-| `vote` | ✅ Implemented | One-vote-per-voter; adds the voter's current governance-token balance to the selected tally; zero-balance votes rejected |
+| `vote` | ✅ Implemented | One-vote-per-voter; adds the balance the voter locked before the proposal was created, plus unspent delegated weight; zero-weight votes rejected |
+| `deposit_votes` / `withdraw_votes` | ✅ Implemented | Lock governance tokens as voting weight and take them back; authorized by the account; separate from bond custody |
 | `execute` | ✅ Implemented | Permissionless majority finalisation and dependency-gated dispatch; unmet requirements return `DeadlineReached`, executed conflicts return `InvalidInput`, and cancelled/defeated requirements permanently strand dependents in `Succeeded`; target failure remains retryable; terminal transitions decrement proposer active count |
 | `cancel_proposal` | ✅ Implemented | Proposer-authorized revocation; bond refund; decrements proposer active count |
 | `get_proposal` / `get_dependencies` / `get_proposal_count` / `get_proposals` / `has_voted` / `get_vote_receipt` / `get_active_proposal_count` | ✅ Implemented | Read-only proposal, dependency-edge and vote-receipt views; pagination with bounds clamping and proposer active count |
@@ -100,7 +101,7 @@ machine.
 | Events | ✅ Implemented | `Proposed` data includes dependency edges; event names/topics otherwise stable; `VoteCast`, `Finalised`, `BondPosted`, `BondReleased` |
 | Storage | ✅ Persistent + TTL | Dependencies live on persistent proposal records; count, config, custody, vote markers, proposer active counts, and vote receipts remain in instance storage. `DataKey::VoteReceipt` was appended last so existing key discriminants are unchanged |
 | Tests | ✅ 85+ | Bond custody, weighted voting and cooldown coverage; dependency ordering/conflicts/cancellation, malformed graph validation, dependency view/events, randomized execution-order mirror property; negative-auth suite retained |
-| Weighted voting | ✅ Implemented | Balance-weighted voting powered by immutable SEP-41 governance token configured at `initialize` |
+| Weighted voting | ✅ Implemented | Weight comes from governance tokens locked in the contract, fixed at proposal creation; token configured at `initialize` |
 
 ## Subscription Payments (`crates/subscription-payments`)
 

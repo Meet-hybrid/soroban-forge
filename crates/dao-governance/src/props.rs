@@ -106,13 +106,16 @@ fn setup_world() -> World {
     client.configure_bond(&token, &BOND, &accounts.deployer);
     client.initialize(&token);
     token_admin.mint(&accounts.user1, &FUNDS);
+    crate::vote_fixtures::lock_votes(&client, &accounts.user1);
 
     let mut voters = std::vec::Vec::with_capacity(VOTER_POOL_SIZE);
     for _ in 0..VOTER_POOL_SIZE {
         let voter = Address::generate(&env);
         token_admin.mint(&voter, &FUNDS);
+        crate::vote_fixtures::lock_votes(&client, &voter);
         voters.push(voter);
     }
+    env.ledger().with_mut(|l| l.sequence_number += 1);
 
     let target = env.register(MockTarget, ());
 
@@ -752,6 +755,8 @@ fn check_bond_outcomes(bond: i128, outcomes: &[Outcome]) -> Result<(), TestCaseE
     client.set_guardian(&Some(Address::generate(&env)));
     client.set_execution_grace_period(&GRACE);
     mint.mint(&voter, &FUNDS);
+    crate::vote_fixtures::lock_votes(&client, &voter);
+    env.ledger().with_mut(|l| l.sequence_number += 1);
 
     let payload = Bytes::from_slice(&env, b"noop");
     let no_deps = soroban_sdk::Vec::new(&env);
@@ -766,7 +771,10 @@ fn check_bond_outcomes(bond: i128, outcomes: &[Outcome]) -> Result<(), TestCaseE
 
     let mut held = bond * outcomes.len() as i128;
     let mut forfeited = 0_i128;
-    prop_assert_eq!(balances.balance(&contract_id), held);
+    prop_assert_eq!(
+        crate::vote_fixtures::bond_custody(&balances, &contract_id),
+        held
+    );
 
     let mut settle = |outcome: Outcome, proposer: &Address, id: u64| {
         held -= bond;
@@ -781,7 +789,10 @@ fn check_bond_outcomes(bond: i128, outcomes: &[Outcome]) -> Result<(), TestCaseE
         prop_assert_eq!(proposal.bond_state, bond_state);
         prop_assert_eq!(balances.balance(proposer), returned);
         prop_assert_eq!(balances.balance(&treasury), forfeited);
-        prop_assert_eq!(balances.balance(&contract_id), held);
+        prop_assert_eq!(
+            crate::vote_fixtures::bond_custody(&balances, &contract_id),
+            held
+        );
         Ok(())
     };
 
@@ -823,7 +834,10 @@ fn check_bond_outcomes(bond: i128, outcomes: &[Outcome]) -> Result<(), TestCaseE
         }
     }
 
-    prop_assert_eq!(balances.balance(&contract_id), 0);
+    prop_assert_eq!(
+        crate::vote_fixtures::bond_custody(&balances, &contract_id),
+        0
+    );
     prop_assert_eq!(balances.balance(&voter), FUNDS);
     Ok(())
 }

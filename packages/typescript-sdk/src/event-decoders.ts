@@ -511,6 +511,10 @@ export const DAO_EVENT_SPECS = {
     topics: 1,
     fields: { proposal_id: "u64", guardian: "address" },
   },
+  SnapshotRecorded: {
+    topics: 1,
+    fields: { proposal_id: "u64", snapshot_ledger: "u32" },
+  },
   SupermajorityThresholdUpdated: {
     topics: 0,
     fields: { threshold_bps: "option<u32>" },
@@ -544,6 +548,14 @@ export const DAO_EVENT_SPECS = {
       new_support: "bool",
       weight: "i128",
     },
+  },
+  VotesDeposited: {
+    topics: 1,
+    fields: { account: "address", amount: "i128", balance: "i128" },
+  },
+  VotesWithdrawn: {
+    topics: 1,
+    fields: { account: "address", amount: "i128", balance: "i128" },
   },
 } as const;
 

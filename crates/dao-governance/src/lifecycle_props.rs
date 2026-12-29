@@ -248,7 +248,9 @@ impl<'a> EnvHarness<'a> {
         token_admin.mint(&accounts.user1, &INITIAL_PROPOSER_MINT);
         for who in [&accounts.user2, &accounts.user3, &accounts.validator] {
             token_admin.mint(who, &VOTER_WEIGHT);
+            crate::vote_fixtures::lock_votes(&client, who);
         }
+        env.ledger().with_mut(|l| l.sequence_number += 1);
 
         let target = env.register(MockTarget, ());
 
@@ -319,7 +321,8 @@ impl<'a> EnvHarness<'a> {
     pub fn assert_matches_model(&self, model: &Model) -> Result<(), String> {
         // Assert bond balances match model exactly
         let proposer_bal = self.token_client.balance(&self.accounts.user1);
-        let contract_bal = self.token_client.balance(&self.client.address);
+        let contract_bal =
+            crate::vote_fixtures::bond_custody(&self.token_client, &self.client.address);
         let treasury_bal = self.token_client.balance(&self.accounts.deployer);
 
         if proposer_bal != model.proposer_balance {

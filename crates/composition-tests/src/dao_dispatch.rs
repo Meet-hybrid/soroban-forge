@@ -15,6 +15,7 @@ use std::vec::Vec;
 const START: u64 = 1_000_000;
 const VOTING_DURATION: u64 = 100;
 const PROPOSAL_BOND: i128 = 100;
+const VOTES: i128 = 500;
 
 /// Test scenario: DAO dispatches an approved action to a downstream target.
 ///
@@ -46,7 +47,7 @@ fn dao_dispatch_failure_rolls_back_and_retry_composes_successfully() {
     dao.initialize(&token);
     dao.configure_bond(&token, &PROPOSAL_BOND, &accounts.deployer);
     token_admin.mint(&accounts.user1, &1_000);
-    token_admin.mint(&accounts.user2, &500);
+    token_admin.mint(&accounts.user2, &VOTES);
 
     let balance_holders = [
         accounts.user1.clone(),
@@ -60,6 +61,10 @@ fn dao_dispatch_failure_rolls_back_and_retry_composes_successfully() {
         .map(|holder| token_client.balance(holder))
         .sum::<i128>();
 
+    // Vote weight is snapshotted at proposal creation, so the voter locks
+    // tokens in an earlier ledger.
+    dao.deposit_votes(&accounts.user2, &VOTES);
+    env.ledger().with_mut(|l| l.sequence_number += 1);
     let action = Bytes::from_slice(&env, b"settle-royalties");
     let proposal_id = dao.propose(
         &accounts.user1,
@@ -82,7 +87,7 @@ fn dao_dispatch_failure_rolls_back_and_retry_composes_successfully() {
         dao.get_proposal(&proposal_id).state,
         ProposalState::Succeeded
     );
-    assert_eq!(token_client.balance(&dao_id), PROPOSAL_BOND);
+    assert_eq!(token_client.balance(&dao_id), PROPOSAL_BOND + VOTES);
 
     target.set_fail_at(&1);
     let dao_events_before_failure = dao_event_names(&env, &dao_id);
@@ -106,7 +111,7 @@ fn dao_dispatch_failure_rolls_back_and_retry_composes_successfully() {
         proposer_balance_before_failure
     );
     assert_eq!(token_client.balance(&dao_id), dao_balance_before_failure);
-    assert_eq!(token_client.balance(&dao_id), PROPOSAL_BOND);
+    assert_eq!(token_client.balance(&dao_id), PROPOSAL_BOND + VOTES);
     assert_eq!(target.count(), 0);
     assert_eq!(target.last_payload(), None);
     assert_eq!(
@@ -131,7 +136,11 @@ fn dao_dispatch_failure_rolls_back_and_retry_composes_successfully() {
     assert_eq!(executed.bond_state, BondState::Refunded);
     assert_eq!(target.count(), 1);
     assert_eq!(target.last_payload(), Some(action));
+    // The bond is refunded; the voter's locked tokens stay until withdrawn.
+    assert_eq!(token_client.balance(&dao_id), VOTES);
+    dao.withdraw_votes(&accounts.user2, &VOTES);
     assert_eq!(token_client.balance(&dao_id), 0);
+    assert_eq!(token_client.balance(&accounts.user2), VOTES);
     assert_eq!(token_client.balance(&accounts.user1), 1_000);
     assert_eq!(
         balance_holders
