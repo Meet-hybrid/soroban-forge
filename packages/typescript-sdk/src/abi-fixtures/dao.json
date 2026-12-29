@@ -117,6 +117,13 @@
       ]
     },
     {
+      "name": "get_max_open_proposals",
+      "inputs": [],
+      "outputs": [
+        "option<u32>"
+      ]
+    },
+    {
       "name": "get_proposal",
       "inputs": [
         {
@@ -449,6 +456,18 @@
         {
           "name": "voting_period",
           "type": "u64"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "set_max_open_proposals",
+      "inputs": [
+        {
+          "name": "maximum",
+          "type": "option<u32>"
         }
       ],
       "outputs": [

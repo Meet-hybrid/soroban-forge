@@ -179,6 +179,18 @@
       ]
     },
     {
+      "name": "is_collection_paused",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "bool"
+      ]
+    },
+    {
       "name": "preview_settlement",
       "inputs": [
         {
@@ -244,6 +256,22 @@
       ],
       "outputs": [
         "result<udt:BatchQuote,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "set_collection_paused",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "paused",
+          "type": "bool"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
       ]
     },
     {
@@ -571,6 +599,10 @@
           "type": "i128"
         },
         {
+          "name": "is_paused",
+          "type": "bool"
+        },
+        {
           "name": "quotes",
           "type": "vec<udt:SaleQuote>"
         },
@@ -743,6 +775,10 @@
           "type": "i128"
         },
         {
+          "name": "is_paused",
+          "type": "bool"
+        },
+        {
           "name": "royalty_amount",
           "type": "i128"
         },
@@ -777,6 +813,10 @@
         {
           "name": "gross",
           "type": "i128"
+        },
+        {
+          "name": "is_paused",
+          "type": "bool"
         },
         {
           "name": "recipients",

@@ -101,6 +101,48 @@ fn set_royalty_rejects_signature_from_non_collection() {
 }
 
 #[test]
+fn set_collection_paused_requires_collection_authorization() {
+    let (env, _token, contract_id, client, collection, recipient, _seller, _payer) = setup!();
+    client.set_royalty(&collection, &recipient, &BPS);
+
+    env.mock_auths(&[MockAuth {
+        address: &recipient,
+        invoke: &MockAuthInvoke {
+            contract: &contract_id,
+            fn_name: "set_collection_paused",
+            args: (&collection, true).into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
+
+    assert_auth_abort!(client.try_set_collection_paused(&collection, &true));
+    env.mock_all_auths();
+    assert!(!client.is_collection_paused(&collection));
+}
+
+#[test]
+fn set_collection_paused_accepts_collection_authorization() {
+    let (env, _token, contract_id, client, collection, recipient, _seller, _payer) = setup!();
+    client.set_royalty(&collection, &recipient, &BPS);
+
+    env.mock_auths(&[MockAuth {
+        address: &collection,
+        invoke: &MockAuthInvoke {
+            contract: &contract_id,
+            fn_name: "set_collection_paused",
+            args: (&collection, true).into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
+
+    client
+        .try_set_collection_paused(&collection, &true)
+        .expect("outer ok")
+        .expect("pause update ok");
+    assert!(client.is_collection_paused(&collection));
+}
+
+#[test]
 fn distribute_accepts_collection_and_payer_signatures() {
     let (env, token, contract_id, client, collection, recipient, seller, payer) = setup!();
 
