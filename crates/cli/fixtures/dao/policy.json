@@ -1,0 +1,5 @@
+{
+  "min_participation": "100",
+  "quorum_bps": 6000,
+  "voting_period": 86400
+}
