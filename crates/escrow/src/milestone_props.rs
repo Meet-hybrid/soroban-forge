@@ -202,7 +202,7 @@ fn run_case(plan: &[i128], ops: &[Op]) -> Result<(), TestCaseError> {
     env.ledger().set_timestamp(START);
     let admin = Address::generate(&env);
     let token = env.register_stellar_asset_contract_v2(admin).address();
-    let contract = env.register(Escrow, ());
+    let contract = env.register(Escrow, (&Address::generate(&env),));
     let client = SorobanForgeEscrowClient::new(&env, &contract);
     let tc = TokenClient::new(&env, &token);
     let (buyer, seller, arbiter) = (

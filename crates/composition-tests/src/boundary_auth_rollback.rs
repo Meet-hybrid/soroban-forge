@@ -25,7 +25,7 @@ use soroban_forge_subscription_payments::{
 use soroban_forge_vesting::{
     CreateScheduleArgs, SorobanForgeVestingClient, Vesting, VestingStatus,
 };
-use soroban_sdk::testutils::{Ledger as _, MockAuth, MockAuthInvoke};
+use soroban_sdk::testutils::{Address as _, Ledger as _, MockAuth, MockAuthInvoke};
 use soroban_sdk::{contract, contractimpl, contracttype, Address, Bytes, Env, IntoVal, Symbol};
 
 const START: u64 = 6_000_000;
@@ -170,7 +170,10 @@ fn wallet_boundary_auth_failures_and_downstream_rollback() {
     let (env, actors) = setup_composition_env(START);
     let (token_admin_id, token_id, token_admin, _token) = deploy_sac_token(&env);
 
-    let wallet_id = env.register(MultiSigWallet, ());
+    let wallet_id = env.register(
+        MultiSigWallet,
+        (&soroban_sdk::Vec::<soroban_sdk::Address>::new(&env), &0_u32),
+    );
     let wallet = SorobanForgeMultiSigWalletClient::new(&env, &wallet_id);
     let target_id = env.register(AuthGatedWalletTarget, ());
     let target = AuthGatedWalletTargetClient::new(&env, &target_id);
@@ -317,9 +320,9 @@ fn escrow_boundary_auth_failures_and_settlement_rollback() {
     let (env, actors) = setup_composition_env(START);
     let (token_admin_id, token_id, token_admin, _token) = deploy_sac_token(&env);
 
-    let escrow_id = env.register(Escrow, ());
+    let escrow_id = env.register(Escrow, (&Address::generate(&env),));
     let escrow = SorobanForgeEscrowClient::new(&env, &escrow_id);
-    let royalties_id = env.register(MarketplaceRoyalties, ());
+    let royalties_id = env.register(MarketplaceRoyalties, (&Address::generate(&env),));
     let royalties = SorobanForgeMarketplaceRoyaltiesClient::new(&env, &royalties_id);
     let bridge_id = env.register(AtomicEscrowRoyaltyBridge, ());
     let bridge = AtomicEscrowRoyaltyBridgeClient::new(&env, &bridge_id);
@@ -603,9 +606,9 @@ fn vesting_boundary_auth_failures_and_subscription_funding_rollback() {
     let (env, actors) = setup_composition_env(START);
     let (token_admin_id, token_id, token_admin, _token) = deploy_sac_token(&env);
 
-    let vesting_id = env.register(Vesting, ());
+    let vesting_id = env.register(Vesting, (&Address::generate(&env),));
     let vesting = SorobanForgeVestingClient::new(&env, &vesting_id);
-    let sub_addr = env.register(SubscriptionPayments, ());
+    let sub_addr = env.register(SubscriptionPayments, (&Address::generate(&env),));
     let subscriptions = SorobanForgeSubscriptionPaymentsClient::new(&env, &sub_addr);
     let bridge_id = env.register(AtomicVestingToSubBridge, ());
     let bridge = AtomicVestingToSubBridgeClient::new(&env, &bridge_id);
@@ -832,9 +835,9 @@ fn vesting_claim_rolls_back_when_subscription_deposit_exceeds_claimed_proceeds()
     let (env, actors) = setup_composition_env(START);
     let (token_admin_id, token_id, token_admin, _token) = deploy_sac_token(&env);
 
-    let vesting_id = env.register(Vesting, ());
+    let vesting_id = env.register(Vesting, (&Address::generate(&env),));
     let vesting = SorobanForgeVestingClient::new(&env, &vesting_id);
-    let sub_addr = env.register(SubscriptionPayments, ());
+    let sub_addr = env.register(SubscriptionPayments, (&Address::generate(&env),));
     let subscriptions = SorobanForgeSubscriptionPaymentsClient::new(&env, &sub_addr);
     let bridge_id = env.register(AtomicVestingToSubBridge, ());
     let bridge = AtomicVestingToSubBridgeClient::new(&env, &bridge_id);
@@ -941,9 +944,9 @@ fn subscription_boundary_auth_failures_and_escrow_settlement_rollback() {
     let (env, actors) = setup_composition_env(START);
     let (token_admin_id, token_id, token_admin, _token) = deploy_sac_token(&env);
 
-    let sub_addr = env.register(SubscriptionPayments, ());
+    let sub_addr = env.register(SubscriptionPayments, (&Address::generate(&env),));
     let subscriptions = SorobanForgeSubscriptionPaymentsClient::new(&env, &sub_addr);
-    let escrow_id = env.register(Escrow, ());
+    let escrow_id = env.register(Escrow, (&Address::generate(&env),));
     let escrow = SorobanForgeEscrowClient::new(&env, &escrow_id);
     let bridge_id = env.register(AtomicSubToEscrowBridge, ());
     let bridge = AtomicSubToEscrowBridgeClient::new(&env, &bridge_id);

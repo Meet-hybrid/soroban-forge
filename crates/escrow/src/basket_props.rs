@@ -60,7 +60,7 @@ fn setup_world(amounts: &[i128]) -> BasketWorld {
     }
 
     BasketWorld {
-        escrow: env.register(Escrow, ()),
+        escrow: env.register(Escrow, (&Address::generate(&env),)),
         buyer: Address::generate(&env),
         seller: Address::generate(&env),
         arbiter: Address::generate(&env),

@@ -451,7 +451,7 @@ impl EscrowModelDriver {
         let accounts = TestAccounts::generate(env);
         StellarAssetClient::new(env, &token).mint(&accounts.user1, &INITIAL_MINT);
 
-        let contract_id = env.register(Escrow, ());
+        let contract_id = env.register(Escrow, (&Address::generate(env),));
 
         Self {
             contract_id,

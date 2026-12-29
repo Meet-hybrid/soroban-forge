@@ -50,6 +50,7 @@ ALL_WORKSPACE_PACKAGES = sorted(
         "soroban-forge-docs",
         "soroban-forge-shared-utils",
         "soroban-forge-test-utils",
+        "soroban-forge-upgrade-fixture",
     ]
 )
 
@@ -119,6 +120,7 @@ class PathMatrixTests(unittest.TestCase):
                         "soroban-forge-composition-tests",
                         "soroban-forge-shared-utils",
                         "soroban-forge-test-utils",
+                        "soroban-forge-upgrade-fixture",
                     ]
                 )
                 expected_matrix = [

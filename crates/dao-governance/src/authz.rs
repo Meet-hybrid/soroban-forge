@@ -70,7 +70,7 @@ macro_rules! setup {
         let token_admin = StellarAssetClient::new(&env, &token);
         let token_client = TokenClient::new(&env, &token);
 
-        let contract_id = env.register(DaoGovernance, ());
+        let contract_id = env.register(DaoGovernance, (&Address::generate(&env),));
         let client = SorobanForgeDaoGovernanceClient::new(&env, &contract_id);
         let accounts = TestAccounts::generate(&env);
         client.initialize(&token);
@@ -82,7 +82,7 @@ macro_rules! setup {
             &accounts.validator,
         ] {
             token_admin.mint(who, &FUNDS);
-            client.checkpoint(who);
+            crate::vote_fixtures::lock_votes(&client, who);
         }
         env.ledger().with_mut(|l| l.sequence_number += 1);
         let target_id = env.register(MockTarget, ());
@@ -172,7 +172,7 @@ fn propose_accepts_the_proposer_signature_with_the_bond_pull() {
         .expect("contract ok");
     assert_eq!(client.get_proposal_count(), 1);
     assert_eq!(tc.balance(proposer), FUNDS - BOND);
-    assert_eq!(tc.balance(&contract_id), BOND);
+    assert_eq!(crate::vote_fixtures::bond_custody(&tc, &contract_id), BOND);
     assert_eq!(client.get_proposal(&id).bond_amount, BOND);
 }
 
@@ -258,7 +258,7 @@ fn propose_rejects_signature_from_a_non_proposer() {
     assert_auth_abort!(res);
     assert_eq!(client.get_proposal_count(), 0);
     assert_eq!(tc.balance(&accounts.user1), FUNDS);
-    assert_eq!(tc.balance(&contract_id), 0);
+    assert_eq!(crate::vote_fixtures::bond_custody(&tc, &contract_id), 0);
 }
 
 #[test]
@@ -330,7 +330,7 @@ fn propose_without_nested_token_authorization_buckets_the_token_error() {
         ForgeError::NotFound
     );
     assert_eq!(tc.balance(&accounts.user1), FUNDS);
-    assert_eq!(tc.balance(&contract_id), 0);
+    assert_eq!(crate::vote_fixtures::bond_custody(&tc, &contract_id), 0);
 }
 
 #[test]
@@ -373,7 +373,7 @@ fn propose_rejects_token_authorization_over_a_different_bond_amount() {
     assert!(matches!(res, Err(Ok(ForgeError::TokenTransferFailed))));
     assert_eq!(client.get_proposal_count(), 0);
     assert_eq!(tc.balance(&accounts.user1), FUNDS);
-    assert_eq!(tc.balance(&contract_id), 0);
+    assert_eq!(crate::vote_fixtures::bond_custody(&tc, &contract_id), 0);
 }
 
 #[test]
@@ -422,7 +422,7 @@ fn cancel_accepts_the_proposer_signature_and_pays_the_refund() {
         &soroban_sdk::Vec::new(&env),
         &None,
     );
-    assert_eq!(tc.balance(&contract_id), BOND);
+    assert_eq!(crate::vote_fixtures::bond_custody(&tc, &contract_id), BOND);
 
     // The proposer's entrypoint signature alone completes the cancellation:
     // the refund out of the contract needs no external signer (contract
@@ -442,7 +442,7 @@ fn cancel_accepts_the_proposer_signature_and_pays_the_refund() {
         .expect("outer ok")
         .unwrap();
     assert_eq!(tc.balance(proposer), FUNDS);
-    assert_eq!(tc.balance(&contract_id), 0);
+    assert_eq!(crate::vote_fixtures::bond_custody(&tc, &contract_id), 0);
     assert_eq!(
         client.get_proposal(&id).bond_state,
         crate::BondState::Refunded
@@ -477,7 +477,7 @@ fn cancel_rejects_a_non_proposer_signature_even_when_armed() {
 
     let res = client.try_cancel_proposal(&id, &accounts.user2);
     assert!(matches!(res, Err(Ok(ForgeError::Unauthorized))));
-    assert_eq!(tc.balance(&contract_id), BOND);
+    assert_eq!(crate::vote_fixtures::bond_custody(&tc, &contract_id), BOND);
     assert_eq!(tc.balance(&accounts.user2), FUNDS);
     assert_eq!(
         client.get_proposal(&id).bond_state,
@@ -549,7 +549,7 @@ fn execute_refunds_the_bond_under_a_blank_envelope() {
         crate::BondState::Refunded
     );
     assert_eq!(tc.balance(proposer), FUNDS);
-    assert_eq!(tc.balance(&contract_id), 0);
+    assert_eq!(crate::vote_fixtures::bond_custody(&tc, &contract_id), 0);
     assert_eq!(env.auths().len(), 0);
 }
 
@@ -796,6 +796,51 @@ fn set_governance_policy_accepts_authorized_governance() {
         .expect("policy update ok");
     let policy = client.get_governance_policy();
     assert_eq!(policy.quorum_bps, 6_000);
+}
+
+#[test]
+fn set_max_open_proposals_requires_governance_authorization() {
+    let (env, _token, _tc, contract_id, client, accounts, _target_id) = setup!();
+    client.set_governance_address(&accounts.deployer);
+    client.accept_governance_address(&accounts.deployer);
+
+    env.mock_auths(&[MockAuth {
+        address: &accounts.user1,
+        invoke: &MockAuthInvoke {
+            contract: &contract_id,
+            fn_name: "set_max_open_proposals",
+            args: (Some(3_u32),).into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
+
+    assert_auth_abort!(client.try_set_max_open_proposals(&Some(3)));
+    env.mock_all_auths();
+    assert_eq!(client.get_max_open_proposals(), None);
+}
+
+#[test]
+fn set_max_open_proposals_accepts_governance_authorization() {
+    let (env, _token, _tc, contract_id, client, accounts, _target_id) = setup!();
+    let governance = &accounts.deployer;
+    client.set_governance_address(governance);
+    client.accept_governance_address(governance);
+
+    env.mock_auths(&[MockAuth {
+        address: governance,
+        invoke: &MockAuthInvoke {
+            contract: &contract_id,
+            fn_name: "set_max_open_proposals",
+            args: (Some(3_u32),).into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
+
+    client
+        .try_set_max_open_proposals(&Some(3))
+        .expect("outer ok")
+        .expect("cap update ok");
+    assert_eq!(client.get_max_open_proposals(), Some(3));
 }
 
 #[test]

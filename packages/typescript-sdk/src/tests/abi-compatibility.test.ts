@@ -378,6 +378,7 @@ test("marketplace settlement preview decodes ordered royalty payments and conser
     royalty_amount: 66n,
     seller_net: 35n,
     rounding_residue: 1n,
+    is_paused: false,
   };
   const [output] = client.spec.getFunc(method).outputs();
   assert.ok(output);

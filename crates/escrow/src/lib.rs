@@ -252,6 +252,16 @@
 //! `touch_ttl` is a permissionless keeper entrypoint for escrows that sit
 //! idle near expiry.
 //!
+//! A persistent escrow that has already expired is an **archived ledger
+//! entry**, not an invitation to recreate the record from defaults. The
+//! transaction that needs the escrow must first include a Soroban
+//! `RestoreFootprint` operation for `DataKey::Escrow(id)` (and any related
+//! schedule entry), extending the entry's TTL. Once restored, the normal
+//! lifecycle methods resume from the exact stored state. The token balance
+//! remains at the escrow contract address while the record is archived; no
+//! payout or refund is attempted by a failed read, and no contract method can
+//! manufacture a replacement record with different parties or terms.
+//!
 //! The participant index contains every non-cancelled escrow for each
 //! distinct buyer, seller, or arbiter. A successful `cancel` removes its id
 //! from each distinct party's list after state and authorization checks,
@@ -327,8 +337,34 @@ pub const MAX_PARTICIPANT_PAGE_SIZE: u32 = 100;
 pub const MAX_ARBITER_FEE_BPS: u32 = 1_000;
 
 /// Public interface for the Soroban Forge escrow contract.
+mod migrations;
+
 #[contractclient(name = "SorobanForgeEscrowClient")]
 pub trait SorobanForgeEscrow {
+    /// Replace this contract's WASM and record `target_version` as pending.
+    ///
+    /// No migration runs here: the new code runs its own through `migrate`.
+    fn upgrade(
+        env: Env,
+        admin: Address,
+        wasm_hash: soroban_sdk::BytesN<32>,
+        target_version: u32,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+    /// Run the migrations compiled into the current code up to the pending
+    /// target version, then clear it. A failed step rolls the call back.
+    fn migrate(env: Env, admin: Address) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+    /// Abandon the pending migration, keeping the current code and storage.
+    ///
+    /// The WASM is not reverted; call `upgrade` with the old hash for that.
+    fn cancel_upgrade(
+        env: Env,
+        admin: Address,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+    /// Return the target version of an upgrade that has not been migrated yet.
+    fn pending_upgrade(env: Env) -> Option<u32>;
+    /// Return the current storage schema version (zero before setup).
+    fn storage_version(env: Env) -> u32;
+
     /// Minimum TTL (in ledgers) below which a persistent entry is bumped.
     ///
     /// Re-exported from [`soroban_forge_shared_utils::ttl::BUMP_THRESHOLD`]
@@ -1451,6 +1487,35 @@ pub struct Escrow;
 
 #[contractimpl]
 impl Escrow {
+    pub fn __constructor(env: Env, admin: Address) {
+        soroban_forge_shared_utils::initialize_upgrade_admin(&env, &admin).unwrap();
+    }
+
+    pub fn migrate(env: Env, admin: Address) -> Result<(), ForgeError> {
+        soroban_forge_shared_utils::migrate_contract(&env, &admin, migrations::migrate)
+    }
+
+    pub fn upgrade(
+        env: Env,
+        admin: Address,
+        wasm_hash: soroban_sdk::BytesN<32>,
+        target_version: u32,
+    ) -> Result<(), ForgeError> {
+        soroban_forge_shared_utils::upgrade_contract(&env, &admin, &wasm_hash, target_version)
+    }
+
+    pub fn cancel_upgrade(env: Env, admin: Address) -> Result<(), ForgeError> {
+        soroban_forge_shared_utils::cancel_pending_upgrade(&env, &admin)
+    }
+
+    pub fn storage_version(env: Env) -> u32 {
+        soroban_forge_shared_utils::storage_version(&env)
+    }
+
+    pub fn pending_upgrade(env: Env) -> Option<u32> {
+        soroban_forge_shared_utils::pending_target_version(&env)
+    }
+
     /// Read-only deposit preflight; this function performs no storage writes.
     pub fn preflight_deposit(env: Env, escrow_id: u64) -> DepositPreflight {
         let escrow = match Self::load_escrow(&env, escrow_id) {
@@ -2964,13 +3029,33 @@ impl Escrow {
     /// id must fail loudly so a keeper can distinguish "extended" from
     /// "no such escrow".
     pub fn touch_ttl(env: Env, escrow_id: u64) -> Result<(), ForgeError> {
-        // The id belongs to exactly one record kind; bump whichever key holds
-        // it. A basket is a single entry, so it is extended as a unit and can
-        // never expire leg-by-leg.
+        // Request the extension before reading the record. On Protocol 23+
+        // this puts the persistent key in the transaction's write footprint,
+        // allowing an archived entry to be restored before the subsequent
+        // load. Reading first would fail before the host had a chance to
+        // restore the key.
+        let single_key = DataKey::Escrow(escrow_id);
+        let basket_key = DataKey::Basket(escrow_id);
+        // `has` is safe for an archived ledger entry and lets us select the
+        // one record kind without attempting an extension on an absent key
+        // (which the host rejects with MissingValue).
+        let single_present = env.storage().persistent().has(&single_key);
+        let basket_present = env.storage().persistent().has(&basket_key);
+        if single_present {
+            raw_bump_entry(&env, &single_key);
+        }
+        if basket_present {
+            raw_bump_entry(&env, &basket_key);
+        }
+
+        // The id belongs to exactly one record kind; finalise the mirror and
+        // any companion entries only after the record has been restored and
+        // identified. A basket is a single entry, so it is extended as a unit
+        // and can never expire leg-by-leg.
         if let Ok(_basket) = Self::load_basket(&env, escrow_id) {
-            bump_entry(&env, &DataKey::Basket(escrow_id));
+            bump_entry(&env, &basket_key);
         } else if let Ok(_single) = Self::load_escrow(&env, escrow_id) {
-            bump_entry(&env, &DataKey::Escrow(escrow_id));
+            bump_entry(&env, &single_key);
             // A milestone escrow's schedule must live exactly as long as the
             // record it belongs to.
             if is_milestone_escrow(&env, escrow_id) {
@@ -3886,7 +3971,7 @@ fn split_amount(amount: i128, seller_bps: u32) -> Result<(i128, i128), ForgeErro
 /// Thin wrapper over [`soroban_forge_shared_utils::bump_entry`] — the
 /// canonical helper (issue #127); the policy lives there.
 fn bump_entry(env: &Env, key: &DataKey) {
-    shared_bump_entry(env, key);
+    raw_bump_entry(env, key);
     // Mirror the escrow record's expiration ledger for `ttl_info`: SDK 27
     // exposes TTL introspection to test utilities but not contract code, so
     // the contract keeps its own copy in lockstep with every bump.
@@ -3908,18 +3993,20 @@ fn bump_entry(env: &Env, key: &DataKey) {
             crate::ttl::BUMP_AMOUNT,
         );
     }
-    // Route through the shared `TTLHelper` so every contract in the
-    // workspace uses the exact same threshold/extend-to policy. The
-    // helper is constructed per call because `Storage` is a cheap handle
-    // and the threshold is a compile-time constant.
+}
+
+/// Extend a persistent key without consulting its value first.
+///
+/// This deliberately does not update the escrow expiration mirror. It is the
+/// first half of `touch_ttl`: calling it before the record is loaded is what
+/// places an archived key in the write footprint so Protocol 23+ can restore
+/// it. The mirror is updated by [`bump_entry`] once the record is confirmed.
+fn raw_bump_entry(env: &Env, key: &DataKey) {
+    shared_bump_entry(env, key);
     let helper = TTLHelper::new(
         env.storage(),
         soroban_forge_shared_utils::ttl::BUMP_THRESHOLD,
     );
-    // `bump` is infallible for a well-formed key; the escrow contract
-    // never constructs a malformed `DataKey`, so the `Result` is
-    // discarded here. Callers that need the error surface (e.g. the
-    // keeper entrypoint) can use `TTLHelper::touch` directly.
     let _ = helper.bump(key);
 }
 

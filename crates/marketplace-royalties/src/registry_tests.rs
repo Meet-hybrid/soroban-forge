@@ -8,7 +8,7 @@ use soroban_sdk::testutils::Address as _;
 fn setup() -> (Env, SorobanForgeMarketplaceRoyaltiesClient<'static>) {
     let env = Env::default();
     env.mock_all_auths();
-    let contract_id = env.register(MarketplaceRoyalties, ());
+    let contract_id = env.register(MarketplaceRoyalties, (&Address::generate(&env),));
     let client = SorobanForgeMarketplaceRoyaltiesClient::new(&env, &contract_id);
     (env, client)
 }

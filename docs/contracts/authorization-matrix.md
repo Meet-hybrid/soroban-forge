@@ -86,6 +86,9 @@ creation so they can act later.
 | `touch_ttl` | none (keeper) | `NotFound` (no escrow record) | none; extends the persistent entry TTL only |
 | `create_milestone_escrow_v2` | buyer | `InvalidInput` (zero timeout, no milestones, more than `MAX_MILESTONES`, a non-positive milestone amount, or `deadlines` length differing from `amounts`); `ArithmeticOverflow` (milestone total or id counter) | none at creation; the total is funded separately |
 | `execute_milestone` | none (permissionless after the milestone deadline) | `NotFound` (no milestone escrow); `InvalidInput` (not `Funded`, not the next unpaid milestone, or no deadline set); `DeadlineReached` (milestone deadline has not passed yet); `TokenTransferFailed` | contract → seller, exactly that milestone's amount; the last execution completes the escrow |
+| `upgrade` | recorded upgrade admin | `NotInitialized`; `Unauthorized` (not the recorded admin); `InvalidInput` (target below the current version or more than 32 steps ahead) | none directly; the new code controls contract custody |
+| `migrate` | recorded upgrade admin | `NotInitialized`; `Unauthorized` (not the recorded admin); `InvalidInput` (no migration for a step); `InvalidState` (no upgrade pending) | none directly; runs the migrations in the current code |
+| `cancel_upgrade` | recorded upgrade admin | `NotInitialized`; `Unauthorized` (not the recorded admin); `InvalidState` (no upgrade pending) | none; keeps the current code and storage version |
 
 ### Read-only queries
 
@@ -104,6 +107,8 @@ creation so they can act later.
 | `get_basket` | none | `NotFound` for an unknown id or a single-token id |
 | `escrows_for_participant` | none | Paged creation-order ids; unknown participants read as an empty page |
 | `ttl_info` | none | `NotFound` for an unknown or archived id; no TTL extension |
+| `storage_version` | none | Returns the storage schema version; `1` after deployment |
+| `pending_upgrade` | none | Returns the target version of an upgrade awaiting `migrate`, or none |
 
 ## Vesting
 
@@ -130,6 +135,9 @@ funder sign and pulls the schedule's total into custody before recording it.
 | `claim` | current beneficiary | `NotFound`; `TokenTransferFailed`; `ArithmeticOverflow`; a zero claim returns before any transfer | contract → current beneficiary |
 | `claim_for` | explicitly named beneficiary, including a former beneficiary | `NotFound`; `TokenTransferFailed`; `ArithmeticOverflow` | contract → named beneficiary |
 | `touch_ttl` | none (permissionless keeper) | `NotFound` (unknown or archived schedule id) | none; extends persistent schedule and companion entry TTLs only |
+| `upgrade` | recorded upgrade admin | `NotInitialized`; `Unauthorized` (not the recorded admin); `InvalidInput` (target below the current version or more than 32 steps ahead) | none directly; the new code controls contract custody |
+| `migrate` | recorded upgrade admin | `NotInitialized`; `Unauthorized` (not the recorded admin); `InvalidInput` (no migration for a step); `InvalidState` (no upgrade pending) | none directly; runs the migrations in the current code |
+| `cancel_upgrade` | recorded upgrade admin | `NotInitialized`; `Unauthorized` (not the recorded admin); `InvalidState` (no upgrade pending) | none; keeps the current code and storage version |
 
 ### Read-only queries
 
@@ -148,6 +156,8 @@ funder sign and pulls the schedule's total into custody before recording it.
 | `preview_tranche` | none | Alias of `preview_claimable` |
 | `claimable_tranche` | none | Claimable amount of one tranche of a cliffed-tranche schedule; `NotFound` for any other id; `TrancheIndexOutOfRange` |
 | `get_tranche_vesting_schedule` | none | `NotFound` for an unknown id or an id of another schedule kind |
+| `storage_version` | none | Returns the storage schema version; `1` after deployment |
+| `pending_upgrade` | none | Returns the target version of an upgrade awaiting `migrate`, or none |
 
 ## Multi-Sig Wallet
 
@@ -185,6 +195,9 @@ current threshold of distinct owners has approved and with no rejection.
 | `approve_recovery` | `guardian` (a configured guardian who has not approved) | `Unauthorized` (paused, not a guardian, already approved); `NotFound` (no active recovery) | none; the approval that meets the guardian threshold starts the delay |
 | `cancel_recovery` | `canceller` (any current owner) | `Unauthorized` (not an owner); `NotFound` (no active recovery) | none |
 | `execute_recovery` | none (permissionless once the delay has elapsed, while unpaused) | `Unauthorized` (paused); `NotFound`; `InvalidInput` (threshold never met, delay not elapsed, too few approvals from the current guardian set for the current guardian threshold, `lost_owner` no longer an owner or `new_owner` already one) | none; swaps the owner and scrubs the replaced owner's confirmations from pending txs |
+| `upgrade` | threshold of distinct owners in `approvers` | `NotInitialized`; `Unauthorized` (an approver is not an owner); `InvalidInput` (threshold not met or duplicate approvers; target below the current version or more than 32 steps ahead) | none directly; the new code controls contract custody |
+| `migrate` | threshold of distinct owners in `approvers` | `NotInitialized`; `Unauthorized` (an approver is not an owner); `InvalidInput` (threshold not met or duplicate approvers; no migration for a step); `InvalidState` (no upgrade pending) | none directly; runs the migrations in the current code |
+| `cancel_upgrade` | threshold of distinct owners in `approvers` | `NotInitialized`; `Unauthorized` (an approver is not an owner); `InvalidInput` (threshold not met or duplicate approvers); `InvalidState` (no upgrade pending) | none; keeps the current code and storage version |
 
 ### Read-only queries
 
@@ -213,6 +226,8 @@ current threshold of distinct owners has approved and with no rejection.
 | `get_guardians` | none | Empty when guardians were never configured |
 | `get_guardian_threshold` | none | `0` when guardians were never configured |
 | `get_recovery_delay` | none | `0` when guardians were never configured |
+| `storage_version` | none | Returns the storage schema version; `1` after deployment |
+| `pending_upgrade` | none | Returns the target version of an upgrade awaiting `migrate`, or none |
 
 ## DAO Governance
 
@@ -232,32 +247,38 @@ The proposal bond is the only token custody in this contract.
 | `set_guardian` | governance address (the contract itself until one is set) | `Unauthorized` (host authorization failure for non-governance callers) | none; `None` clears the configured guardian |
 | `veto_proposal` | guardian address | `Unauthorized` (no guardian configured); `InvalidInput` (proposal not `Succeeded`); `ArithmeticOverflow`; `TokenTransferFailed` | contract -> treasury if a posted bond exists; moves proposal to `Vetoed` |
 | `set_supermajority_threshold` | governance address (the contract itself until one is set) | `InvalidInput` (threshold outside `5000..=10000` bps); authorization failure | none; `None` restores simple majority approval |
+| `set_max_open_proposals` | governance address (the contract itself until one is set) | `Unauthorized` (host authorization failure for non-governance callers) | none; `None` removes the limit |
 | `set_min_proposer_voting_power` | governance address (the contract itself until one is set) | `InvalidInput` (negative minimum); authorization failure | none; applies to proposals created afterwards |
 | `set_execution_grace_period` | governance address (the contract itself until one is set) | host authorization failure for anyone else; returns no `ForgeError` of its own and never `InvalidInput`, since every value is accepted | none; applies to proposals created afterwards |
 | `propose` | proposer | `NotInitialized` (no bond or governance token configured when threshold is nonzero); `InsufficientProposerPower`; `InvalidInput` (zero duration or invalid dependency edge); `NotFound` (unknown dependency); `ProposerCooldown`; `ArithmeticOverflow`; `TokenTransferFailed` | proposer → contract, bond pulled before any state write |
 | `propose_with_delay` | proposer | Same failures as `propose`, plus `InvalidInput` for an invalid voting delay | proposer → contract, bond pulled before the proposal is stored |
-| `vote` | voter | `NotInitialized`; `InvalidInput` (inactive proposal, duplicate vote, weight already spent, zero snapshot weight); `DeadlineReached`; `ArithmeticOverflow` | none; weight is the creation-time snapshot plus unspent delegated snapshot weight; checkpoints the voter |
-| `vote_abstain` | voter | `NotInitialized`; `NotFound`; `InvalidInput` (inactive proposal, duplicate vote, zero token balance); `DeadlineReached`; `ArithmeticOverflow` | none; abstain weight counts toward participation only |
-| `abstain_vote` | voter | `NotInitialized`; `NotFound`; `InvalidInput` (inactive proposal, duplicate vote, zero token balance); `DeadlineReached`; `ArithmeticOverflow` | none; compatibility alias for `vote_abstain` |
+| `vote` | voter | `NotInitialized`; `InvalidInput` (inactive proposal, duplicate vote, weight already spent, zero snapshot weight); `DeadlineReached`; `ArithmeticOverflow` | none; weight is the creation-time snapshot plus unspent delegated snapshot weight |
+| `vote_abstain` | voter | `NotInitialized`; `NotFound`; `InvalidInput` (inactive proposal, duplicate vote, weight already spent, zero snapshot weight); `DeadlineReached`; `ArithmeticOverflow` | none; abstain weight counts toward participation only |
+| `abstain_vote` | voter | `NotInitialized`; `NotFound`; `InvalidInput` (inactive proposal, duplicate vote, weight already spent, zero snapshot weight); `DeadlineReached`; `ArithmeticOverflow` | none; compatibility alias for `vote_abstain` |
 | `revise_vote` | voter who already voted | `InvalidState` (proposal not `Active`); `InvalidInput` (no prior vote or same direction); `DeadlineReached`; `ArithmeticOverflow` | none; moves the weight locked at first vote between tally sides |
 | `revise_vote_abstain` | voter who already voted | `NotFound`; `InvalidState`; `InvalidInput` (no prior vote or already abstaining); `DeadlineReached`; `ArithmeticOverflow` | none; moves the locked vote weight to abstain |
 | `revise_vote_to_abstain` | voter who already voted | `NotFound`; `InvalidState`; `InvalidInput` (no prior vote or already abstaining); `DeadlineReached`; `ArithmeticOverflow` | none; compatibility alias for `revise_vote_abstain` |
 | `set_vote_reason` | voter who cast the vote | `NotFound` (unknown proposal); `InvalidInput` (voter has not voted); authorization failure | none; stores/replaces a 32-byte reason hash |
 | `delegate` | delegator (`from`) | `InvalidInput` (self-delegation, a cycle, or a chain longer than `MAX_DELEGATION_DEPTH` = 8 hops counting existing delegators); `NotInitialized` | none; moves voting weight, not tokens, and the delegator can no longer vote directly |
 | `undelegate` | delegator (`from`) | `NotInitialized`; a no-op when there is no active delegation | none; restores direct voting |
-| `checkpoint` | none (permissionless) | `NotInitialized` | none; records the account's live balance, emits `BalanceCheckpointed` |
+| `deposit_votes` | account | `InvalidInput` (amount not positive); `NotInitialized`; `ArithmeticOverflow`; `TokenTransferFailed` | governance tokens from the account into contract custody; emits `VotesDeposited` |
+| `withdraw_votes` | account | `InvalidInput` (amount not positive); `NotInitialized`; `InsufficientFunds` (more than the account locked); `ArithmeticOverflow`; `TokenTransferFailed` | governance tokens from contract custody back to the account; emits `VotesWithdrawn` |
 | `execute` | none (permissionless after voting ends) | `NotFound`; `InvalidInput` (voting open, terminal, or conflict executed); `DeadlineReached` (required proposal not yet executed); `ProposalExpired`; `ContractInvocationFailed` (target reverted or dependency blocked); `TokenTransferFailed` (bond refund or forfeit); `ArithmeticOverflow` | contract → proposer on success or cancel, contract → treasury on defeat |
 | `cancel_proposal` | original proposer only | `NotFound`; `Unauthorized` (not the proposer); `InvalidInput` (not `Active`); `TokenTransferFailed` | contract → proposer, bond refunded before the state write |
 | `touch_ttl` | none (keeper) | `NotFound` (no proposal record) | none; extends the persistent entry TTL only |
 | `expire_proposal` | none (permissionless after the grace period) | `NotFound`; `InvalidInput` (not `Succeeded`, unlimited grace period, or grace period still running); `TokenTransferFailed`; `ArithmeticOverflow` | contract → treasury, the forfeited bond |
 | `accept_governance_address` | the proposed governance address | `NotFound` (no pending change); `Unauthorized` (not the proposed address) | none |
 | `cancel_governance_address_change` | current governance address (the contract itself until one is set) | `NotFound` (no pending change); authorization failure | none |
+| `upgrade` | recorded upgrade admin | `NotInitialized`; `Unauthorized` (not the recorded admin); `InvalidInput` (target below the current version or more than 32 steps ahead) | none directly; the new code controls contract custody |
+| `migrate` | recorded upgrade admin | `NotInitialized`; `Unauthorized` (not the recorded admin); `InvalidInput` (no migration for a step); `InvalidState` (no upgrade pending) | none directly; runs the migrations in the current code |
+| `cancel_upgrade` | recorded upgrade admin | `NotInitialized`; `Unauthorized` (not the recorded admin); `InvalidState` (no upgrade pending) | none; keeps the current code and storage version |
 
 ### Read-only queries
 
 | Entrypoint | Auth | Notes / failures |
 | --- | --- | --- |
 | `get_bond_config` | none | `NotInitialized` when no bond was configured |
+| `get_config_summary` | none | Voting token, governance address, policy and bond settings together; unset values are empty or zero; no TTL extension |
 | `get_dependencies` | none | `NotFound` for an unknown proposal |
 | `get_proposal` | none | `NotFound` for an unknown proposal |
 | `get_proposal_status` | none | `NotFound`; `DeadlineReached` on lazy status evaluation |
@@ -275,19 +296,24 @@ The proposal bond is the only token custody in this contract.
 | `get_voting_start` | none | Voting start timestamp (`0` when not delayed); `NotFound` |
 | `get_governance_policy` | none | Currently configured governance policy |
 | `get_supermajority_threshold` | none | Configured supermajority threshold in basis points (`5000..=10000`), or `None` when unset |
+| `get_max_open_proposals` | none | Configured maximum open proposals per proposer, or `None` when unlimited |
 | `get_min_proposer_voting_power` | none | Minimum effective voting power; `0` when unset |
 | `get_execution_grace_period` | none | Grace period in seconds; `0` means unlimited |
 | `get_abstain_votes` | none | Total abstain weight; `NotFound` for an unknown proposal |
 | `get_vote_reason` | none | Optional 32-byte reason hash for the voter |
 | `get_delegate` | none | Address the account delegated to, or `None` |
 | `get_guardian` | none | Currently configured guardian address, or `None` |
-| `get_voting_power` | none | Own balance plus weight delegated in transitively; `0` for an account that has delegated away or before initialization |
-| `get_snapshot_balance` | none | Latest checkpoint before the proposal's creation ledger, capped by the live balance; `NotFound` for an unknown proposal |
+| `get_voting_power` | none | Own locked balance plus weight delegated in transitively; `0` for an account that has delegated away |
+| `get_deposit` | none | Governance tokens the account has locked |
+| `get_total_deposits` | none | Governance tokens locked by all accounts, excluding bonds |
+| `get_snapshot_balance` | none | Balance locked before the proposal's creation ledger; `NotFound` for an unknown proposal |
 | `get_voting_power_at` | none | Weight the account could cast on the proposal now; `0` if delegated away or already spent |
 | `get_active_proposal_count` | none | No errors |
 | `proposals_for_voter` | none | Ids in first-vote order, at most 100 per page; empty for a voter with no votes |
 | `get_pending_governance_address` | none | Proposed governance address, or `None` |
 | `get_proposals_by_proposer` | none | `InvalidInput` (limit of zero or above 50); ids in creation order |
+| `storage_version` | none | Returns the storage schema version; `1` after deployment |
+| `pending_upgrade` | none | Returns the target version of an upgrade awaiting `migrate`, or none |
 
 ## Subscription Payments
 
@@ -330,6 +356,9 @@ opt-in.
 | `subscribe_to_plan` | subscriber | `NotFound`; `InvalidState` (plan withdrawn) | none at creation; later pull-mode charges spend the subscriber's token allowance to this contract |
 | `change_to_plan` | subscriber and provider | `NotFound`; `InvalidInput` (inactive subscription or plan, different provider, token or period, identical terms, or usage already recorded); `ArithmeticOverflow` | none; grants prorated credit |
 | `cancel_plan` | provider | `NotFound`; `InvalidInput` (already withdrawn) | none; existing subscriptions keep their terms |
+| `upgrade` | recorded upgrade admin | `NotInitialized`; `Unauthorized` (not the recorded admin); `InvalidInput` (target below the current version or more than 32 steps ahead) | none directly; the new code controls contract custody |
+| `migrate` | recorded upgrade admin | `NotInitialized`; `Unauthorized` (not the recorded admin); `InvalidInput` (no migration for a step); `InvalidState` (no upgrade pending) | none directly; runs the migrations in the current code |
+| `cancel_upgrade` | recorded upgrade admin | `NotInitialized`; `Unauthorized` (not the recorded admin); `InvalidState` (no upgrade pending) | none; keeps the current code and storage version |
 
 ### Read-only queries
 
@@ -351,6 +380,8 @@ opt-in.
 | `subscriptions_for_provider` | none | `InvalidInput` for zero limit; empty page when out of bounds |
 | `get_plan` | none | `NotFound` for an unknown plan |
 | `plan_count` | none | Returns `0` before any plan exists |
+| `storage_version` | none | Returns the storage schema version; `1` after deployment |
+| `pending_upgrade` | none | Returns the target version of an upgrade awaiting `migrate`, or none |
 
 ## Marketplace Royalties
 
@@ -378,11 +409,15 @@ settlement. One payer signature covers every nested token transfer in a batch.
 | `touch_ttl` | none (keeper) | `NotFound` (no royalty config for the collection) | none; extends persistent entry TTLs only |
 | `set_minimum_sale_amount` | collection | `InvalidInput` (negative minimum) | none; `0` clears the minimum |
 | `set_minimum_sale` | collection | `InvalidInput` (negative minimum) | none; alias of `set_minimum_sale_amount` |
+| `set_collection_paused` | collection | `NotFound` (collection not configured) | none; a paused collection rejects `distribute`, `settle_sale` and `settle_sales` with `InvalidState` |
 | `add_exempt_seller` | collection | host authorization failure only; returns no `ForgeError` (adding a listed seller again is not `InvalidInput`) | none |
 | `remove_exempt_seller` | collection | host authorization failure only; returns no `ForgeError` (removing an unlisted seller is not `NotFound`) | none |
 | `set_exempt_sellers` | collection | host authorization failure only; returns no `ForgeError` (an empty list is not `InvalidInput`; it clears the set) | none; replaces the whole set |
 | `set_settlement_tokens` | collection | host authorization failure only; returns no `ForgeError` (an empty list is not `InvalidInput`; it clears the allowlist) | none |
 | `set_royalty_expiry` | collection | host authorization failure only; returns no `ForgeError` (a past timestamp is not `InvalidInput`; it ends royalties at once) | none; `None` clears the expiry |
+| `upgrade` | recorded upgrade admin | `NotInitialized`; `Unauthorized` (not the recorded admin); `InvalidInput` (target below the current version or more than 32 steps ahead) | none directly; the new code controls contract custody |
+| `migrate` | recorded upgrade admin | `NotInitialized`; `Unauthorized` (not the recorded admin); `InvalidInput` (no migration for a step); `InvalidState` (no upgrade pending) | none directly; runs the migrations in the current code |
+| `cancel_upgrade` | recorded upgrade admin | `NotInitialized`; `Unauthorized` (not the recorded admin); `InvalidState` (no upgrade pending) | none; keeps the current code and storage version |
 
 ### Read-only queries
 
@@ -406,6 +441,7 @@ settlement. One payer signature covers every nested token transfer in a batch.
 | `preview_settlement` | none | `NotFound`; `InvalidInput` (non-positive amount) |
 | `get_minimum_sale_amount` | none | Returns `0` when no minimum is configured |
 | `get_minimum_sale` | none | Alias of `get_minimum_sale_amount` |
+| `is_collection_paused` | none | Returns `false` for an unknown collection |
 | `get_exempt_sellers` | none | Returns an empty list when none are exempt |
 | `is_exempt_seller` | none | Returns `false` for an unknown collection |
 | `get_recipient_collections` | none | `InvalidInput` (zero limit); at most 100 per page, order not guaranteed after removals |
@@ -413,6 +449,8 @@ settlement. One payer signature covers every nested token transfer in a batch.
 | `get_settlement_tokens` | none | Returns an empty list when any token is allowed |
 | `get_max_royalty_recipients` | none | Constant cap on recipients per split (`5`) |
 | `get_royalty_expiry` | none | Ledger timestamp from which sales pay no royalty, or `None` |
+| `storage_version` | none | Returns the storage schema version; `1` after deployment |
+| `pending_upgrade` | none | Returns the target version of an upgrade awaiting `migrate`, or none |
 
 ## Token transfer authority summary
 
@@ -422,6 +460,7 @@ settlement. One payer signature covers every nested token transfer in a batch.
 | Vesting holds granted tokens | `crates/vesting` | current or former beneficiary, and funder on a revoked refund | beneficiary on `claim`/`claim_for`; funder on `refund_revoked`; funder on `create_schedule`, `create_tranche_schedule` and `create_schedules_batch` for the initial pull |
 | Wallet holds arbitrary SEP-41 balances | `crates/multi-sig-wallet` | threshold-approved withdrawal only | any depositor signs `deposit`; `execute` is permissionless but enforces the current threshold and withdrawal limit |
 | DAO holds proposal bonds | `crates/dao-governance` | proposer on success or cancel, treasury on defeat | proposer on `propose`; `execute` and `cancel_proposal` settle custody |
+| DAO holds locked voting tokens | `crates/dao-governance` | the account that deposited them | the account on `deposit_votes` and `withdraw_votes` |
 | Subscription holds optional prepaid balances | `crates/subscription-payments` | provider on charge, subscriber on withdraw or provider-initiated cancel | provider on `charge`/`charge_catchup`; subscriber on `deposit`, `withdraw_balance`, and opt-in |
 | Marketplace has no custody | `crates/marketplace-royalties` | payer funds every sale transfer | collection and payer on `distribute`, `settle_sale`, and `settle_sales` |
 

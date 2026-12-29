@@ -65,7 +65,7 @@ fn setup_world(weights: &[u32], tiers: &[(i128, u32)], mint_amount: i128) -> Wor
         StellarAssetClient::new(&env, &token).mint(&payer, &mint_amount);
     }
 
-    let contract_id = env.register(MarketplaceRoyalties, ());
+    let contract_id = env.register(MarketplaceRoyalties, (&Address::generate(&env),));
     let client = SorobanForgeMarketplaceRoyaltiesClient::new(&env, &contract_id);
 
     let mut shares = soroban_sdk::Vec::new(&env);

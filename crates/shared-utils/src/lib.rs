@@ -6,6 +6,7 @@ pub mod storage;
 pub mod token;
 pub mod ttl;
 pub mod types;
+pub mod upgrade;
 
 #[cfg(any(test, feature = "testutils"))]
 pub mod fixtures;
@@ -15,6 +16,12 @@ pub use storage::xdr_round_trip;
 pub use token::{transfer_from_contract, transfer_to_contract, transfer_tokens};
 pub use ttl::{bump_entry, TTLHelper, BUMP_AMOUNT, BUMP_THRESHOLD, DAY_IN_LEDGERS, DEFAULT_TTL};
 pub use types::{paginate_slice, PaginatedResult, PaginationCursor, Party, TimeBounds};
+pub use upgrade::{
+    begin_upgrade, cancel_pending_upgrade, cancel_scheduled_upgrade, initialize_storage,
+    initialize_upgrade_admin, migrate_contract, migrate_scheduled, pending_target_version,
+    require_upgrade_admin, run_migrations, schedule_upgrade, storage_version, upgrade_contract,
+    INITIAL_STORAGE_VERSION, MAX_MIGRATION_STEPS,
+};
 
 #[cfg(any(test, feature = "testutils"))]
 pub use fixtures::{

@@ -56,7 +56,7 @@ macro_rules! setup {
         let token = sac.address();
         let token_admin = StellarAssetClient::new(&env, &token);
 
-        let contract_id = env.register(SubscriptionPayments, ());
+        let contract_id = env.register(SubscriptionPayments, (&Address::generate(&env),));
         let client = SorobanForgeSubscriptionPaymentsClient::new(&env, &contract_id);
         let accounts = TestAccounts::generate(&env);
 
@@ -266,7 +266,7 @@ fn create_plan_requires_provider_auth() {
     let admin = Address::generate(&env);
     let sac = env.register_stellar_asset_contract_v2(admin);
     let token = sac.address();
-    let contract_id = env.register(SubscriptionPayments, ());
+    let contract_id = env.register(SubscriptionPayments, (&Address::generate(&env),));
     let client = SorobanForgeSubscriptionPaymentsClient::new(&env, &contract_id);
     let provider = Address::generate(&env);
 
@@ -555,7 +555,7 @@ fn subscribe_to_plan_requires_subscriber_auth() {
     let admin = Address::generate(&env);
     let sac = env.register_stellar_asset_contract_v2(admin);
     let token = sac.address();
-    let contract_id = env.register(SubscriptionPayments, ());
+    let contract_id = env.register(SubscriptionPayments, (&Address::generate(&env),));
     let provider = Address::generate(&env);
     let subscriber = Address::generate(&env);
 
@@ -571,7 +571,7 @@ fn subscribe_to_plan_requires_subscriber_auth() {
     let admin2 = Address::generate(&env2);
     let sac2 = env2.register_stellar_asset_contract_v2(admin2);
     let token2 = sac2.address();
-    let contract_id2 = env2.register(SubscriptionPayments, ());
+    let contract_id2 = env2.register(SubscriptionPayments, (&Address::generate(&env2),));
     let provider2 = Address::generate(&env2);
     let subscriber2 = Address::generate(&env2);
     // Create the plan in env2 with mocking...

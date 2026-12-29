@@ -22,7 +22,10 @@ const DELAY: u64 = MIN_RECOVERY_DELAY_SECONDS;
 
 fn setup_wallet(env: &Env) -> (SorobanForgeMultiSigWalletClient<'static>, TestAccounts) {
     env.mock_all_auths();
-    let contract_id = env.register(MultiSigWallet, ());
+    let contract_id = env.register(
+        MultiSigWallet,
+        (&soroban_sdk::Vec::<soroban_sdk::Address>::new(env), &0_u32),
+    );
     let client = SorobanForgeMultiSigWalletClient::new(env, &contract_id);
     let accounts = TestAccounts::generate(env);
     let owners = svec![

@@ -492,6 +492,16 @@ export interface Client {
   is_live: ({tx_id}: {tx_id: u64}, options?: MethodOptions) => Promise<AssembledTransaction<boolean>>
 
   /**
+   * Construct and simulate a migrate transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   */
+  migrate: ({approvers}: {approvers: Array<string>}, options?: MethodOptions) => Promise<AssembledTransaction<Result<void>>>
+
+  /**
+   * Construct and simulate a upgrade transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   */
+  upgrade: ({approvers, wasm_hash, target_version}: {approvers: Array<string>, wasm_hash: Buffer, target_version: u32}, options?: MethodOptions) => Promise<AssembledTransaction<Result<void>>>
+
+  /**
    * Construct and simulate a is_owner transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
    * Check whether `address` is a member of the owner set (read-only view).
    *
@@ -672,6 +682,11 @@ export interface Client {
   set_threshold: ({submitter, new_threshold}: {submitter: string, new_threshold: u32}, options?: MethodOptions) => Promise<AssembledTransaction<Result<u64>>>
 
   /**
+   * Construct and simulate a cancel_upgrade transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   */
+  cancel_upgrade: ({approvers}: {approvers: Array<string>}, options?: MethodOptions) => Promise<AssembledTransaction<Result<void>>>
+
+  /**
    * Construct and simulate a get_rejections transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
    * Read the rejection list recorded for `tx_id`, in the order the
    * rejections were recorded (read-only twin of `WalletTx::rejections`).
@@ -694,6 +709,16 @@ export interface Client {
    * See [`SorobanForgeMultiSigWallet::cancel_recovery`].
    */
   cancel_recovery: ({canceller, lost_owner}: {canceller: string, lost_owner: string}, options?: MethodOptions) => Promise<AssembledTransaction<Result<void>>>
+
+  /**
+   * Construct and simulate a pending_upgrade transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   */
+  pending_upgrade: (options?: MethodOptions) => Promise<AssembledTransaction<Option<u32>>>
+
+  /**
+   * Construct and simulate a storage_version transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   */
+  storage_version: (options?: MethodOptions) => Promise<AssembledTransaction<u32>>
 
   /**
    * Construct and simulate a approve_recovery transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
@@ -802,6 +827,8 @@ export interface Client {
 }
 export class Client extends ContractClient {
   static async deploy<T = Client>(
+        /** Constructor/Initialization Args for the contract's `__constructor` method */
+        {owners, threshold}: {owners: Array<string>, threshold: u32},
     /** Options for initializing a Client as well as for calling a method, with extras specific to deploying. */
     options: MethodOptions &
       Omit<ContractClientOptions, "contractId"> & {
@@ -813,7 +840,7 @@ export class Client extends ContractClient {
         format?: "hex" | "base64";
       }
   ): Promise<AssembledTransaction<T>> {
-    return ContractClient.deploy(null, options)
+    return ContractClient.deploy({owners, threshold}, options)
   }
   constructor(public readonly options: ContractClientOptions) {
     super(
@@ -828,11 +855,13 @@ export class Client extends ContractClient {
         "AAAAAQAAAENSZWFkLW9ubHkgc25hcHNob3Qgb2YgYSB0b2tlbidzIGN1cnJlbnRseSBhY3RpdmUgd2l0aGRyYXdhbCB3aW5kb3cuAAAAAAAAAAALV2luZG93U3RhdGUAAAAAAwAAADRQcm9qZWN0ZWQgZXhwaXJ5IG9mIHRoZSBvbGRlc3QgYWN0aXZlIGVudHJ5LCBpZiBhbnkuAAAACHJlc2V0X2F0AAAD6AAAAAYAAABFVG90YWwgYW1vdW50IGluIGFjdGl2ZSB3aW5kb3cgZW50cmllcywgaW5jbHVkaW5nIHBlbmRpbmcgd2l0aGRyYXdhbHMuAAAAAAAABXRvdGFsAAAAAAAACwAAADNTdWJtaXNzaW9uIHRpbWUgb2YgdGhlIG9sZGVzdCBhY3RpdmUgZW50cnksIGlmIGFueS4AAAAADHdpbmRvd19zdGFydAAAA+gAAAAG",
         "AAAAAQAAAJlBIHR5cGVkIHRva2VuIHdpdGhkcmF3YWwgcmVjb3JkIChzZWUgW2BUeEtpbmQ6OldpdGhkcmF3YWxgXSBhbmQgdGhlCmN1c3RvZHkgbW9kZWwgaW4gdGhlIG1vZHVsZSBkb2NzIGZvciB3aHkgdGhpcyBpcyBhIHJlY29yZCByYXRoZXIgdGhhbgpwYXlsb2FkIGJ5dGVzKS4AAAAAAAAAAAAACldpdGhkcmF3YWwAAAAAAAMAAAAhQW1vdW50IHRvIG1vdmU7IG11c3QgYmUgcG9zaXRpdmUuAAAAAAAABmFtb3VudAAAAAAACwAAABhSZWNpcGllbnQgb2YgdGhlIHRva2Vucy4AAAALZGVzdGluYXRpb24AAAAAEwAAACRTRVAtNDEgdG9rZW4gdG8gbW92ZSBvdXQgb2YgY3VzdG9keS4AAAAFdG9rZW4AAAAAAAAT",
         "AAAAAQAAAKpBIHBlci10b2tlbiByb2xsaW5nIHdpdGhkcmF3YWwgbGltaXQ6IGF0IG1vc3QgYGFtb3VudGAgb2YgYHRva2VuYCBtYXkKbGVhdmUgY3VzdG9keSBpbiBhbnkgYHdpbmRvd19zZWNvbmRzYCB3aW5kb3cgKHNlZSB0aGUgd2l0aGRyYXdhbC1saW1pdHMKc2VjdGlvbiBpbiB0aGUgbW9kdWxlIGRvY3MpLgAAAAAAAAAAAA9XaXRoZHJhd2FsTGltaXQAAAAAAwAAAEFNYXhpbXVtIHRvdGFsIHRoYXQgbWF5IGxlYXZlIGN1c3RvZHkgaW5zaWRlIG9uZSB3aW5kb3c7IHBvc2l0aXZlLgAAAAAAAAZhbW91bnQAAAAAAAsAAAAiU0VQLTQxIHRva2VuIHRoZSBsaW1pdCBhcHBsaWVzIHRvLgAAAAAABXRva2VuAAAAAAAAEwAAADJMZW5ndGggb2YgdGhlIHJvbGxpbmcgd2luZG93IGluIHNlY29uZHM7IHBvc2l0aXZlLgAAAAAADndpbmRvd19zZWNvbmRzAAAAAAAG",
+        "AAAAAAAAAAAAAAANX19jb25zdHJ1Y3RvcgAAAAAAAAIAAAAAAAAABm93bmVycwAAAAAD6gAAABMAAAAAAAAACXRocmVzaG9sZAAAAAAAAAQAAAAA",
         "AAAAAAAAAMtQcm9wb3NlIGFkZGluZyBgbmV3X293bmVyYCB0byB0aGUgb3duZXIgc2V0IChzZWUgdGhlIHRyYWl0IGRvY3MpLgoKQ3JlYXRlcyBvbmx5IGEgcGVuZGluZyBnb3Zlcm5hbmNlIFtgVHhLaW5kOjpBZGRPd25lcmBdIHR4OyB0aGUgb3duZXIKc2V0IGlzIHVudG91Y2hlZCB1bnRpbCB0aGUgdGhyZXNob2xkLWFwcHJvdmVkIGBleGVjdXRlYCBhcHBsaWVzIGl0LgAAAAAJYWRkX293bmVyAAAAAAAAAgAAAAAAAAAJc3VibWl0dGVyAAAAAAAAEwAAAAAAAAAJbmV3X293bmVyAAAAAAAAEwAAAAEAAAPpAAAABgAAB9AAAAAKRm9yZ2VFcnJvcgAA",
         "AAAAAAAAADVTZWUgW2BTb3JvYmFuRm9yZ2VNdWx0aVNpZ1dhbGxldDo6YXBwcm92ZV9yZWNvdmVyeWBdLgAAAAAAABBhcHByb3ZlX3JlY292ZXJ5AAAAAgAAAAAAAAAIZ3VhcmRpYW4AAAATAAAAAAAAAApsb3N0X293bmVyAAAAAAATAAAAAQAAA+kAAAACAAAH0AAAAApGb3JnZUVycm9yAAA=",
         "AAAAAAAAAHpSZWFkIHRoZSB3YWxsZXQncyBjdXN0b2R5IGJhbGFuY2Ugb2YgYHRva2VuYCAocmVhZC1vbmx5IHZpZXcpLgoKVW5rbm93biB0b2tlbnMgcmVhZCBhcyB6ZXJvIHNvIHRoZSB2aWV3IGhhcyBubyBlcnJvciBwYXRoLgAAAAAAB2JhbGFuY2UAAAAAAQAAAAAAAAAFdG9rZW4AAAAAAAATAAAAAQAAAAs=",
         "AAAAAAAAADRTZWUgW2BTb3JvYmFuRm9yZ2VNdWx0aVNpZ1dhbGxldDo6Y2FuY2VsX3JlY292ZXJ5YF0uAAAAD2NhbmNlbF9yZWNvdmVyeQAAAAACAAAAAAAAAAljYW5jZWxsZXIAAAAAAAATAAAAAAAAAApsb3N0X293bmVyAAAAAAATAAAAAQAAA+kAAAACAAAH0AAAAApGb3JnZUVycm9yAAA=",
         "AAAAAAAAAdpXaXRoZHJhdyBhIHN0aWxsLXBlbmRpbmcgdHJhbnNhY3Rpb24gc3VibWl0dGVkIGJ5IGBzdWJtaXR0ZXJgLgoKT25seSB0aGUgcmVjb3JkZWQgc3VibWl0dGVyIG1heSBjYW5jZWwuIFRoZSBpZGVudGl0eSBjaGVjayBydW5zIGJlZm9yZQpgcmVxdWlyZV9hdXRoYCwgc28gYSB0aGlyZCBwYXJ0eSBjYW5ub3QgY29uc3VtZSBhIHNpZ25hdHVyZSB0aGV5IG5ldmVyCmdhdmUuIEFueSBub24tYFBlbmRpbmdgIHR4IOKAlCBpbmNsdWRpbmcgb25lIGxhemlseSBldmFsdWF0ZWQgYXMKYEV4cGlyZWRgIGJ5IFtgU2VsZjo6Z2V0X3R4X2ltcGxgXSDigJQgcmV0dXJucyBgSW52YWxpZElucHV0YCB3aXRob3V0Cm11dGF0aW9uLCBtYWtpbmcgY2FuY2VsbGF0aW9uIHN0cmljdGx5IGEgcHJlLXRocmVzaG9sZCBvcGVyYXRpb24uCkV4aXN0aW5nIGNvbmZpcm1hdGlvbnMgYW5kIHJlamVjdGlvbnMgc3RheSBvbiB0aGUgcmVjb3JkIGZvciBhdWRpdC4AAAAAAAljYW5jZWxfdHgAAAAAAAACAAAAAAAAAAV0eF9pZAAAAAAAAAYAAAAAAAAACXN1Ym1pdHRlcgAAAAAAABMAAAABAAAD6QAAAAIAAAfQAAAACkZvcmdlRXJyb3IAAA==",
+        "AAAAAAAAAAAAAAAOY2FuY2VsX3VwZ3JhZGUAAAAAAAEAAAAAAAAACWFwcHJvdmVycwAAAAAAA+oAAAATAAAAAQAAA+kAAAACAAAH0AAAAApGb3JnZUVycm9yAAA=",
         "AAAAAAAAAEVTaW11bGF0ZSBhIHdpdGhkcmF3YWwgYWdhaW5zdCB0aGUgY3VycmVudCBwb2xpY3kgYW5kIGN1c3RvZHkgYmFsYW5jZS4AAAAAAAAQY2hlY2tfd2l0aGRyYXdhbAAAAAIAAAAAAAAABXRva2VuAAAAAAAAEwAAAAAAAAAGYW1vdW50AAAAAAALAAAAAQAAB9AAAAALQ2hlY2tSZXN1bHQA",
         "AAAAAAAAAW9SZWNvcmQgYW4gb3duZXIncyBhcHByb3ZhbCBvZiBhIHBlbmRpbmcgdHJhbnNhY3Rpb24uCgpBbiBvd25lciBtYXkgY29uZmlybSBvbmx5IG9uY2UsIGFuZCBvbmx5IHdoaWxlIHRoZSB0cmFuc2FjdGlvbiBpcwpgUGVuZGluZ2AuIEFuIG93bmVyIHdobyBoYXMgYWxyZWFkeSByZWplY3RlZCB0aGUgdHJhbnNhY3Rpb24gbWF5IG5vdAphbHNvIGNvbmZpcm0gaXQgKG9uZSBzaWduYWwgcGVyIG93bmVyLCBpbiBvbmUgZGlyZWN0aW9uIOKAlCBzZWUgdGhlCm1vZHVsZSBkb2NzIGZvciB0aGUgcmVqZWN0aW9uIHBvbGljeSkuCgpBIHJlamVjdGVkIHRyYW5zYWN0aW9uIHJldHVybnMgW2BGb3JnZUVycm9yOjpJbnZhbGlkSW5wdXRgXSB1bmNoYW5nZWQuAAAAAAdjb25maXJtAAAAAAIAAAAAAAAABXR4X2lkAAAAAAAABgAAAAAAAAAGc2lnbmVyAAAAAAATAAAAAQAAA+kAAAACAAAH0AAAAApGb3JnZUVycm9yAAA=",
         "AAAAAAAAAIFDb25maXJtIHVwIHRvIFtgTUFYX0NPTkZJUk1fQkFUQ0hgXSBkaXN0aW5jdCBwZW5kaW5nIHRyYW5zYWN0aW9ucyBpbiB0aGUKc3VwcGxpZWQgb3JkZXIsIHJlcXVpcmluZyBgc2lnbmVyYCdzIGF1dGhvcml6YXRpb24gb25jZS4AAAAAAAANY29uZmlybV9iYXRjaAAAAAAAAAIAAAAAAAAABnR4X2lkcwAAAAAD6gAAAAYAAAAAAAAABnNpZ25lcgAAAAAAEwAAAAEAAAPpAAAAAgAAB9AAAAAKRm9yZ2VFcnJvcgAA",
@@ -862,7 +891,9 @@ export class Client extends ContractClient {
         "AAAAAAAAAG5DaGVjayB3aGV0aGVyIGBhZGRyZXNzYCBpcyBhIG1lbWJlciBvZiB0aGUgb3duZXIgc2V0IChyZWFkLW9ubHkgdmlldykuCgpVbmluaXRpYWxpemVkIHdhbGxldHMgcmVhZCBhcyBgZmFsc2VgLgAAAAAACGlzX293bmVyAAAAAQAAAAAAAAAHYWRkcmVzcwAAAAATAAAAAQAAAAE=",
         "AAAAAAAAAC1SZWFkIHdoZXRoZXIgdHJhbnNhY3Rpb24gZXhlY3V0aW9uIGlzIHBhdXNlZC4AAAAAAAAJaXNfcGF1c2VkAAAAAAAAAAAAAAEAAAAB",
         "AAAAAAAAAB5SZWFkLW9ubHkgYWxpYXMgZm9yIGBpc19saXZlYC4AAAAAAAppc190eF9saXZlAAAAAAABAAAAAAAAAAV0eF9pZAAAAAAAAAYAAAABAAAAAQ==",
+        "AAAAAAAAAAAAAAAHbWlncmF0ZQAAAAABAAAAAAAAAAlhcHByb3ZlcnMAAAAAAAPqAAAAEwAAAAEAAAPpAAAAAgAAB9AAAAAKRm9yZ2VFcnJvcgAA",
         "AAAAAAAAAFJQYXVzZSBhbGwgdHJhbnNhY3Rpb24gZXhlY3V0aW9uIHdpdGggYSB0aHJlc2hvbGQgb2YgZGlzdGluY3Qgb3duZXIKYXV0aG9yaXphdGlvbnMuAAAAAAAMcGF1c2Vfd2FsbGV0AAAAAQAAAAAAAAAJYXBwcm92ZXJzAAAAAAAD6gAAABMAAAABAAAD6QAAAAIAAAfQAAAACkZvcmdlRXJyb3IAAA==",
+        "AAAAAAAAAAAAAAAPcGVuZGluZ191cGdyYWRlAAAAAAAAAAABAAAD6AAAAAQ=",
         "AAAAAAAAADVTZWUgW2BTb3JvYmFuRm9yZ2VNdWx0aVNpZ1dhbGxldDo6cHJvcG9zZV9yZWNvdmVyeWBdLgAAAAAAABBwcm9wb3NlX3JlY292ZXJ5AAAAAwAAAAAAAAAIZ3VhcmRpYW4AAAATAAAAAAAAAApsb3N0X293bmVyAAAAAAATAAAAAAAAAAluZXdfb3duZXIAAAAAAAATAAAAAQAAA+kAAAACAAAH0AAAAApGb3JnZUVycm9yAAA=",
         "AAAAAAAAAxBSZWNvcmQgYW4gb3duZXIncyBmb3JtYWwgb2JqZWN0aW9uIHRvIGEgcGVuZGluZyB0cmFuc2FjdGlvbi4KCkFuIG93bmVyIG1heSByZWplY3Qgb25seSB3aGlsZSB0aGUgdHJhbnNhY3Rpb24gaXMgYFBlbmRpbmdgLCBtYXkgbm90CnJlamVjdCB0d2ljZSwgYW5kIG1heSBub3QgcmVqZWN0IGEgdHJhbnNhY3Rpb24gdGhleSBoYXZlIGNvbmZpcm1lZAoob25lIHNpZ25hbCBwZXIgb3duZXIsIGluIG9uZSBkaXJlY3Rpb24pLiBFeGlzdGluZyBjb25maXJtYXRpb25zIGZyb20Kb3RoZXIgb3duZXJzIGRvIG5vdCBibG9jayBhIHJlamVjdGlvbiwgYW5kIGEgcmVqZWN0aW9uIGNhbiBuZXZlciBiZQpyZXZva2VkLgoKQSBzdWNjZXNzZnVsIHJlamVjdGlvbiBpbW1lZGlhdGVseSBmbGlwcyB0aGUgc3RhdHVzIHRvIGBSZWplY3RlZGAsCndoaWNoIGlzIHRlcm1pbmFsLiBFeGlzdGluZyBjb25maXJtYXRpb25zIHJlbWFpbiBvbiB0aGUgcmVjb3JkIGZvcgphdWRpdCwgYW5kIG5vIGZ1cnRoZXIgY29uZmlybXMsIGV4ZWN1dGVzLCBvciByZWplY3RzIGFyZSBhY2NlcHRlZC4KCiMgRXJyb3JzCgoqIFtgRm9yZ2VFcnJvcjo6SW52YWxpZElucHV0YF0g4oCUIHRoZSB0eCBpcyBub3QgcGVuZGluZyBvciB0aGlzIG93bmVyCmhhcyBhbHJlYWR5IHNpZ25hbGxlZCBvbiBpdC4KKiBbYEZvcmdlRXJyb3I6OlVuYXV0aG9yaXplZGBdIOKAlCBgc2lnbmVyYCBpcyBub3QgYW4gb3duZXIuCiogW2BGb3JnZUVycm9yOjpOb3RGb3VuZGBdIOKAlCBubyB0cmFuc2FjdGlvbiBleGlzdHMgZm9yIGB0eF9pZGAuAAAABnJlamVjdAAAAAAAAgAAAAAAAAAFdHhfaWQAAAAAAAAGAAAAAAAAAAZzaWduZXIAAAAAABMAAAABAAAD6QAAAAIAAAfQAAAACkZvcmdlRXJyb3IAAA==",
         "AAAAAAAAATdQcm9wb3NlIHJlbW92aW5nIGBleGlzdGluZ19vd25lcmAgZnJvbSB0aGUgb3duZXIgc2V0IChzZWUgdGhlIHRyYWl0CmRvY3MpLgoKQ3JlYXRlcyBvbmx5IGEgcGVuZGluZyBnb3Zlcm5hbmNlIFtgVHhLaW5kOjpSZW1vdmVPd25lcmBdIHR4OyB0aGUKb3duZXIgc2V0IGlzIHVudG91Y2hlZCB1bnRpbCB0aGUgdGhyZXNob2xkLWFwcHJvdmVkIGBleGVjdXRlYCBhcHBsaWVzCml0LiBTdWJtaXNzaW9uIHJlamVjdHMgcmVtb3ZpbmcgdGhlIGZpbmFsIG93bmVyIG9yIGxlYXZpbmcgZmV3ZXIKb3duZXJzIHRoYW4gdGhlIGN1cnJlbnQgdGhyZXNob2xkLgAAAAAMcmVtb3ZlX293bmVyAAAAAgAAAAAAAAAJc3VibWl0dGVyAAAAAAAAEwAAAAAAAAAOZXhpc3Rpbmdfb3duZXIAAAAAABMAAAABAAAD6QAAAAYAAAfQAAAACkZvcmdlRXJyb3IAAA==",
@@ -871,11 +902,13 @@ export class Client extends ContractClient {
         "AAAAAAAAADJTZWUgW2BTb3JvYmFuRm9yZ2VNdWx0aVNpZ1dhbGxldDo6c2V0X2d1YXJkaWFuc2BdLgAAAAAADXNldF9ndWFyZGlhbnMAAAAAAAAEAAAAAAAAAAlhcHByb3ZlcnMAAAAAAAPqAAAAEwAAAAAAAAAJZ3VhcmRpYW5zAAAAAAAD6gAAABMAAAAAAAAAEmd1YXJkaWFuX3RocmVzaG9sZAAAAAAABAAAAAAAAAANZGVsYXlfc2Vjb25kcwAAAAAAAAYAAAABAAAD6QAAAAIAAAfQAAAACkZvcmdlRXJyb3IAAA==",
         "AAAAAAAAARJQcm9wb3NlIGNoYW5naW5nIHRoZSBhcHByb3ZhbCB0aHJlc2hvbGQgdG8gYG5ld190aHJlc2hvbGRgIChzZWUgdGhlCnRyYWl0IGRvY3MpLgoKQ3JlYXRlcyBvbmx5IGEgcGVuZGluZyBnb3Zlcm5hbmNlIFtgVHhLaW5kOjpTZXRUaHJlc2hvbGRgXSB0eC4gVGhlCnRocmVzaG9sZCBpcyB2YWxpZGF0ZWQgYWdhaW5zdCB0aGUgY3VycmVudCBvd25lciBzZXQgYXQgc3VibWlzc2lvbiBhbmQKcmUtdmFsaWRhdGVkIGFnYWluc3QgdGhlIHJlc3VsdGluZyBzdGF0ZSBhdCBleGVjdXRpb24uAAAAAAANc2V0X3RocmVzaG9sZAAAAAAAAAIAAAAAAAAACXN1Ym1pdHRlcgAAAAAAABMAAAAAAAAADW5ld190aHJlc2hvbGQAAAAAAAAEAAAAAQAAA+kAAAAGAAAH0AAAAApGb3JnZUVycm9yAAA=",
         "AAAAAAAAAKhQcm9wb3NlIGEgcm9sbGluZyB3aXRoZHJhd2FsIGxpbWl0IGZvciBgdG9rZW5gIChzZWUgdGhlIHRyYWl0IGRvY3MpLgoKT25seSB0aGUgdGhyZXNob2xkLWFwcHJvdmVkIGBleGVjdXRlYCBhcHBsaWVzIGl0LCBzbyBhCnBhcnRpYWwtdGhyZXNob2xkIHByb3Bvc2FsIGNoYW5nZXMgbm90aGluZy4AAAAUc2V0X3dpdGhkcmF3YWxfbGltaXQAAAAEAAAAAAAAAAlzdWJtaXR0ZXIAAAAAAAATAAAAAAAAAAV0b2tlbgAAAAAAABMAAAAAAAAABmFtb3VudAAAAAAACwAAAAAAAAAOd2luZG93X3NlY29uZHMAAAAAAAYAAAABAAAD6QAAAAYAAAfQAAAACkZvcmdlRXJyb3IAAA==",
+        "AAAAAAAAAAAAAAAPc3RvcmFnZV92ZXJzaW9uAAAAAAAAAAABAAAABA==",
         "AAAAAAAAAI1TdWJtaXQgYSBuZXcgdHJhbnNhY3Rpb24gZm9yIG93bmVyIGFwcHJvdmFsLgoKUmVxdWlyZXMgdGhlIHN1Ym1pdHRlciB0byBiZSBhbiBvd25lci4gUmV0dXJucyB0aGUgc3RhYmxlIGB0eF9pZGAgdGhhdApjb25maXJtYXRpb25zIHJlZmVyZW5jZS4AAAAAAAAGc3VibWl0AAAAAAAEAAAAAAAAAAlzdWJtaXR0ZXIAAAAAAAATAAAAAAAAAAZ0YXJnZXQAAAAAABMAAAAAAAAAAnR4AAAAAAAOAAAAAAAAAAZleHBpcnkAAAAAA+gAAAAGAAAAAQAAA+kAAAAGAAAH0AAAAApGb3JnZUVycm9yAAA=",
         "AAAAAAAAADxTdWJtaXQgYSB0eXBlZCBjcm9zcy1jb250cmFjdCBjYWxsIGFzIGEgcGVuZGluZyB0cmFuc2FjdGlvbi4AAAALc3VibWl0X2NhbGwAAAAABQAAAAAAAAAJc3VibWl0dGVyAAAAAAAAEwAAAAAAAAAGdGFyZ2V0AAAAAAATAAAAAAAAAAdmbl9uYW1lAAAAABEAAAAAAAAABGFyZ3MAAAPqAAAAAAAAAAAAAAAGZXhwaXJ5AAAAAAPoAAAABgAAAAEAAAPpAAAABgAAB9AAAAAKRm9yZ2VFcnJvcgAA",
         "AAAAAAAAAD9TdWJtaXQgYSB0b2tlbiB3aXRoZHJhd2FsIGFzIGEgcGVuZGluZyB0eCAoc2VlIHRoZSB0cmFpdCBkb2NzKS4AAAAAEXN1Ym1pdF93aXRoZHJhd2FsAAAAAAAABAAAAAAAAAAJc3VibWl0dGVyAAAAAAAAEwAAAAAAAAAFdG9rZW4AAAAAAAATAAAAAAAAAAtkZXN0aW5hdGlvbgAAAAATAAAAAAAAAAZhbW91bnQAAAAAAAsAAAABAAAD6QAAAAYAAAfQAAAACkZvcmdlRXJyb3IAAA==",
         "AAAAAAAAAGRQZXJtaXNzaW9ubGVzcyBrZWVwZXI6IGJ1bXAgdGhlIGJhbGFuY2UgZW50cnkncyBUVEwgd2l0aG91dCBjaGFuZ2luZwphbnkgc3RhdGUgKHNlZSB0aGUgdHJhaXQgZG9jcykuAAAACXRvdWNoX3R0bAAAAAAAAAEAAAAAAAAABXRva2VuAAAAAAAAEwAAAAEAAAPpAAAAAgAAB9AAAAAKRm9yZ2VFcnJvcgAA",
         "AAAAAAAAAJdQZXJtaXNzaW9ubGVzcyBUVEwga2VlcGVyOiBidW1wIGEgdHJhbnNhY3Rpb24gcmVjb3JkJ3MgVFRMIHdpdGhvdXQKY2hhbmdpbmcgY29uZmlybWF0aW9ucywgcmVqZWN0aW9ucywgc3RhdHVzLCBvciBhbnkgb3RoZXIgc3RhdGUgKHNlZQp0aGUgdHJhaXQgZG9jcykuAAAAAAx0b3VjaF90eF90dGwAAAABAAAAAAAAAAV0eF9pZAAAAAAAAAYAAAABAAAD6QAAAAIAAAfQAAAACkZvcmdlRXJyb3IAAA==",
+        "AAAAAAAAAAAAAAAHdXBncmFkZQAAAAADAAAAAAAAAAlhcHByb3ZlcnMAAAAAAAPqAAAAEwAAAAAAAAAJd2FzbV9oYXNoAAAAAAAD7gAAACAAAAAAAAAADnRhcmdldF92ZXJzaW9uAAAAAAAEAAAAAQAAA+kAAAACAAAH0AAAAApGb3JnZUVycm9yAAA=",
         "AAAABQAAAKZHdWFyZGlhbiBjb25maWd1cmF0aW9uIGluc3RhbGxlZCBvciByZXBsYWNlZC4gVGhlIGd1YXJkaWFuIHNldCBpcwpub3QgYSB0b3BpYyDigJQgaW5kZXhlcnMgaW50ZXJlc3RlZCBpbiBhIHNwZWNpZmljIGd1YXJkaWFuIHN1YnNjcmliZQp0byBwZXItcHJvcG9zYWwgZXZlbnRzIGluc3RlYWQuAAAAAAAAAAAADEd1YXJkaWFuc1NldAAAAAEAAAANZ3VhcmRpYW5zX3NldAAAAAAAAAMAAAAAAAAADmd1YXJkaWFuX2NvdW50AAAAAAAEAAAAAAAAAAAAAAASZ3VhcmRpYW5fdGhyZXNob2xkAAAAAAAEAAAAAAAAAAAAAAANZGVsYXlfc2Vjb25kcwAAAAAAAAYAAAAAAAAAAg==",
         "AAAABQAAAAAAAAAAAAAAEFJlY292ZXJ5QXBwcm92ZWQAAAABAAAAEXJlY292ZXJ5X2FwcHJvdmVkAAAAAAAABAAAAAAAAAAKbG9zdF9vd25lcgAAAAAAEwAAAAEAAAAAAAAACGd1YXJkaWFuAAAAEwAAAAAAAAAAAAAAD2FwcHJvdmFsc19jb3VudAAAAAAEAAAAAAAAAAAAAAAQZXhlY3V0YWJsZV9hZnRlcgAAA+gAAAAGAAAAAAAAAAI=",
         "AAAABQAAAAAAAAAAAAAAEVJlY292ZXJ5Q2FuY2VsbGVkAAAAAAAAAQAAABJyZWNvdmVyeV9jYW5jZWxsZWQAAAAAAAIAAAAAAAAACmxvc3Rfb3duZXIAAAAAABMAAAABAAAAAAAAAAljYW5jZWxsZXIAAAAAAAATAAAAAAAAAAI=",
@@ -903,6 +936,8 @@ export class Client extends ContractClient {
         deposit: this.txFromJSON<Result<void>>,
         execute: this.txFromJSON<Result<void>>,
         is_live: this.txFromJSON<boolean>,
+        migrate: this.txFromJSON<Result<void>>,
+        upgrade: this.txFromJSON<Result<void>>,
         is_owner: this.txFromJSON<boolean>,
         add_owner: this.txFromJSON<Result<u64>>,
         cancel_tx: this.txFromJSON<Result<void>>,
@@ -925,9 +960,12 @@ export class Client extends ContractClient {
         resume_wallet: this.txFromJSON<Result<void>>,
         set_guardians: this.txFromJSON<Result<void>>,
         set_threshold: this.txFromJSON<Result<u64>>,
+        cancel_upgrade: this.txFromJSON<Result<void>>,
         get_rejections: this.txFromJSON<Result<Array<string>>>,
         get_tx_preview: this.txFromJSON<Result<TxPreview>>,
         cancel_recovery: this.txFromJSON<Result<void>>,
+        pending_upgrade: this.txFromJSON<Option<u32>>,
+        storage_version: this.txFromJSON<u32>,
         approve_recovery: this.txFromJSON<Result<void>>,
         check_withdrawal: this.txFromJSON<CheckResult>,
         execute_recovery: this.txFromJSON<Result<void>>,

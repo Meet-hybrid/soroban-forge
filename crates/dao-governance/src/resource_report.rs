@@ -6,7 +6,7 @@ use soroban_sdk::{testutils::Address as _, Address, Bytes, Env, Vec};
 fn resource_report_scenario() {
     let env = Env::default();
     env.mock_all_auths();
-    let contract_id = env.register(DaoGovernance, ());
+    let contract_id = env.register(DaoGovernance, (&Address::generate(&env),));
     let client = SorobanForgeDaoGovernanceClient::new(&env, &contract_id);
     let admin = Address::generate(&env);
     let token = env.register_stellar_asset_contract_v2(admin).address();

@@ -117,7 +117,7 @@ impl<'a> SubscriptionTarget<'a> {
         let accounts = TestAccounts::generate(env);
         StellarAssetClient::new(env, &token).mint(&accounts.user1, &10_000_000_i128);
 
-        let contract_id = env.register(SubscriptionPayments, ());
+        let contract_id = env.register(SubscriptionPayments, (&Address::generate(env),));
         let client = SorobanForgeSubscriptionPaymentsClient::new(env, &contract_id);
 
         Self {

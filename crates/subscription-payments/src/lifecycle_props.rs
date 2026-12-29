@@ -281,7 +281,7 @@ fn run_case(case: Case) -> Result<(), TestCaseError> {
     let subscriber = Address::generate(&env);
     let provider = Address::generate(&env);
     StellarAssetClient::new(&env, &token_address).mint(&subscriber, &case.mint);
-    let contract_id = env.register(SubscriptionPayments, ());
+    let contract_id = env.register(SubscriptionPayments, (&Address::generate(&env),));
     crate::approve_pulls(&env, &token_address, &subscriber, &contract_id);
     let client = SorobanForgeSubscriptionPaymentsClient::new(&env, &contract_id);
     let token = TokenClient::new(&env, &token_address);

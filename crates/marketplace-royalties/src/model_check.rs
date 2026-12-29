@@ -281,7 +281,7 @@ impl RoyaltiesModelDriver {
 
         StellarAssetClient::new(env, &token).mint(&accounts.user1, &INITIAL_MINT);
 
-        let contract_id = env.register(MarketplaceRoyalties, ());
+        let contract_id = env.register(MarketplaceRoyalties, (&Address::generate(env),));
 
         Self {
             contract_id,

@@ -183,7 +183,8 @@ if [ -z "$ESCROW_ID" ]; then
   echo "  wasm sha256: $WASM_SHA"
   echo "  (must match the provenance manifest — cross-check scripts/provenance.sh build)"
   ESCROW_ID=$(stellar contract deploy --wasm "$wasm" \
-    --source-account "$ISSUER_ALIAS" --network "$NET" --network-passphrase "$PASSPHRASE" --rpc-url "$RPC_URL" 2>/dev/null | tail -1)
+    --source-account "$ISSUER_ALIAS" --network "$NET" --network-passphrase "$PASSPHRASE" --rpc-url "$RPC_URL" \
+    -- --admin "$ISSUER" 2>/dev/null | tail -1)
   [ -n "$ESCROW_ID" ] || { echo "escrow deploy failed"; exit 1; }
 fi
 echo "  escrow: $ESCROW_ID"

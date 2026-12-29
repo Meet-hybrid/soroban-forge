@@ -129,7 +129,7 @@ fn setup_world(env: &Env, initial_amounts: &[i128]) -> TestWorld {
     let seller = Address::generate(env);
     let arbiter = Address::generate(env);
 
-    let escrow_contract = env.register(Escrow, ());
+    let escrow_contract = env.register(Escrow, (&Address::generate(env),));
     let client = SorobanForgeEscrowClient::new(env, &escrow_contract);
 
     let mut tokens = Vec::new();

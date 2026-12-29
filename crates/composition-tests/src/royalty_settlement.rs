@@ -26,9 +26,9 @@ fn escrow_sale_proceeds_settle_to_seller_and_royalty_holder() {
         .address();
     let token_admin = StellarAssetClient::new(&env, &token_id);
     let token = TokenClient::new(&env, &token_id);
-    let escrow_id = env.register(Escrow, ());
+    let escrow_id = env.register(Escrow, (&Address::generate(&env),));
     let escrow = SorobanForgeEscrowClient::new(&env, &escrow_id);
-    let royalties_id = env.register(MarketplaceRoyalties, ());
+    let royalties_id = env.register(MarketplaceRoyalties, (&Address::generate(&env),));
     let royalties = SorobanForgeMarketplaceRoyaltiesClient::new(&env, &royalties_id);
     let collection_id = Address::generate(&env);
 
@@ -112,7 +112,7 @@ fn royalty_settlement_insufficient_funds_rolls_back_seller_transfer_and_retry_co
         .address();
     let token_admin = StellarAssetClient::new(&env, &token_id);
     let token = TokenClient::new(&env, &token_id);
-    let royalties_id = env.register(MarketplaceRoyalties, ());
+    let royalties_id = env.register(MarketplaceRoyalties, (&Address::generate(&env),));
     let royalties = SorobanForgeMarketplaceRoyaltiesClient::new(&env, &royalties_id);
     let collection_id = Address::generate(&env);
 

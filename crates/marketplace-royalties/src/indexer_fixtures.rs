@@ -18,6 +18,8 @@ const XDR_LIMITS: xdr::Limits = xdr::Limits {
     depth: 500,
     len: 0x1_000_000,
 };
+/// Fixed, so it does not shift the generated addresses in the fixture.
+const UPGRADE_ADMIN: &str = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
 const FIXTURE_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../indexer/fixtures");
 const FIXTURE_FILE: &str = "marketplace-royalties-events.json";
 
@@ -47,7 +49,10 @@ fn generate() -> Value {
     let admin = Address::generate(&env);
     let sac = env.register_stellar_asset_contract_v2(admin);
     let token = sac.address();
-    let contract = env.register(MarketplaceRoyalties, ());
+    let contract = env.register(
+        MarketplaceRoyalties,
+        (&Address::from_str(&env, UPGRADE_ADMIN),),
+    );
     let client = SorobanForgeMarketplaceRoyaltiesClient::new(&env, &contract);
     let accounts = TestAccounts::generate(&env);
     let collection = accounts.arbiter;

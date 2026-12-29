@@ -48,6 +48,7 @@ const SALE_QUOTE = {
   royalty_amount: 2_500_000n,
   royalty_bps: 1000n,
   seller_net: 22_500_000n,
+  is_paused: false,
 };
 const SETTLEMENT = { royalty_share: 2_500_000n, seller_net: 22_500_000n };
 const FIXTURES: Record<string, unknown> = {

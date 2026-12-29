@@ -39,7 +39,7 @@ fn fixture<'a>() -> Fixture<'a> {
     let payer = Address::generate(&env);
     StellarAssetClient::new(&env, &token_address).mint(&payer, &1_000_000_i128);
 
-    let contract_id = env.register(MarketplaceRoyalties, ());
+    let contract_id = env.register(MarketplaceRoyalties, (&Address::generate(&env),));
     let client = SorobanForgeMarketplaceRoyaltiesClient::new(&env, &contract_id);
     let collection = Address::generate(&env);
     let recipient = Address::generate(&env);
@@ -79,7 +79,7 @@ impl Fixture<'_> {
 fn delay_defaults_to_zero_and_increase_is_immediate_without_one() {
     let env = Env::default();
     env.mock_all_auths();
-    let contract_id = env.register(MarketplaceRoyalties, ());
+    let contract_id = env.register(MarketplaceRoyalties, (&Address::generate(&env),));
     let client = SorobanForgeMarketplaceRoyaltiesClient::new(&env, &contract_id);
     let collection = Address::generate(&env);
     let recipient = Address::generate(&env);
@@ -96,7 +96,7 @@ fn delay_defaults_to_zero_and_increase_is_immediate_without_one() {
 fn first_registration_applies_immediately_even_with_a_delay_configured() {
     let env = Env::default();
     env.mock_all_auths();
-    let contract_id = env.register(MarketplaceRoyalties, ());
+    let contract_id = env.register(MarketplaceRoyalties, (&Address::generate(&env),));
     let client = SorobanForgeMarketplaceRoyaltiesClient::new(&env, &contract_id);
     let collection = Address::generate(&env);
     let recipient = Address::generate(&env);
@@ -360,7 +360,7 @@ fn delay_is_bounded_and_readable() {
 #[test]
 fn setting_the_delay_requires_collection_authorization() {
     let env = Env::default();
-    let contract_id = env.register(MarketplaceRoyalties, ());
+    let contract_id = env.register(MarketplaceRoyalties, (&Address::generate(&env),));
     let client = SorobanForgeMarketplaceRoyaltiesClient::new(&env, &contract_id);
     let collection = Address::generate(&env);
 

@@ -256,8 +256,34 @@ pub const MAX_SCHEDULE_DURATION: u64 = MAX_VESTING_DURATION;
 /// Declared as a `contractclient` trait so SDK consumers (and the TypeScript
 /// SDK generator) get a strongly-typed client without coupling to the
 /// implementation crate.
+mod migrations;
+
 #[contractclient(name = "SorobanForgeVestingClient")]
 pub trait SorobanForgeVesting {
+    /// Replace this contract's WASM and record `target_version` as pending.
+    ///
+    /// No migration runs here: the new code runs its own through `migrate`.
+    fn upgrade(
+        env: Env,
+        admin: Address,
+        wasm_hash: soroban_sdk::BytesN<32>,
+        target_version: u32,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+    /// Run the migrations compiled into the current code up to the pending
+    /// target version, then clear it. A failed step rolls the call back.
+    fn migrate(env: Env, admin: Address) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+    /// Abandon the pending migration, keeping the current code and storage.
+    ///
+    /// The WASM is not reverted; call `upgrade` with the old hash for that.
+    fn cancel_upgrade(
+        env: Env,
+        admin: Address,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+    /// Return the target version of an upgrade that has not been migrated yet.
+    fn pending_upgrade(env: Env) -> Option<u32>;
+    /// Return the current storage schema version (zero before setup).
+    fn storage_version(env: Env) -> u32;
+
     /// Create a new vesting schedule for `beneficiary`.
     ///
     /// `cliff` and `duration` are seconds measured from creation
@@ -884,6 +910,35 @@ pub struct Vesting;
 
 #[contractimpl]
 impl Vesting {
+    pub fn __constructor(env: Env, admin: Address) {
+        soroban_forge_shared_utils::initialize_upgrade_admin(&env, &admin).unwrap();
+    }
+
+    pub fn migrate(env: Env, admin: Address) -> Result<(), ForgeError> {
+        soroban_forge_shared_utils::migrate_contract(&env, &admin, migrations::migrate)
+    }
+
+    pub fn upgrade(
+        env: Env,
+        admin: Address,
+        wasm_hash: soroban_sdk::BytesN<32>,
+        target_version: u32,
+    ) -> Result<(), ForgeError> {
+        soroban_forge_shared_utils::upgrade_contract(&env, &admin, &wasm_hash, target_version)
+    }
+
+    pub fn cancel_upgrade(env: Env, admin: Address) -> Result<(), ForgeError> {
+        soroban_forge_shared_utils::cancel_pending_upgrade(&env, &admin)
+    }
+
+    pub fn storage_version(env: Env) -> u32 {
+        soroban_forge_shared_utils::storage_version(&env)
+    }
+
+    pub fn pending_upgrade(env: Env) -> Option<u32> {
+        soroban_forge_shared_utils::pending_target_version(&env)
+    }
+
     /// Create a new vesting schedule and return its stable id.
     ///
     /// Requires `total_amount > 0`, `duration > 0`, `cliff <= duration`, and

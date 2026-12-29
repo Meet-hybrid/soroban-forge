@@ -21,6 +21,8 @@ const XDR_LIMITS: xdr::Limits = xdr::Limits {
     depth: 500,
     len: 0x1_000_000,
 };
+/// Fixed, so it does not shift the generated addresses in the fixture.
+const UPGRADE_ADMIN: &str = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
 const FIXTURE_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../indexer/fixtures");
 const FIXTURE_FILE: &str = "dao-governance-events.json";
 
@@ -51,7 +53,7 @@ fn generate() -> Value {
     let admin = Address::generate(&env);
     let sac = env.register_stellar_asset_contract_v2(admin);
     let token = sac.address();
-    let contract = env.register(DaoGovernance, ());
+    let contract = env.register(DaoGovernance, (&Address::from_str(&env, UPGRADE_ADMIN),));
     let client = SorobanForgeDaoGovernanceClient::new(&env, &contract);
     let accounts = TestAccounts::generate(&env);
     client.initialize(&token);
@@ -59,8 +61,8 @@ fn generate() -> Value {
     let token_admin = StellarAssetClient::new(&env, &token);
     token_admin.mint(&accounts.user1, &1_000_i128);
     token_admin.mint(&accounts.user2, &250_i128);
-    client.checkpoint(&accounts.user1);
-    client.checkpoint(&accounts.user2);
+    crate::vote_fixtures::lock_votes(&client, &accounts.user1);
+    crate::vote_fixtures::lock_votes(&client, &accounts.user2);
     env.ledger().with_mut(|l| l.sequence_number += 1);
     let target = Address::generate(&env);
     env.register_at(&target, MockTarget, ());

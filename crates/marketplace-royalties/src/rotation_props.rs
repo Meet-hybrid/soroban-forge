@@ -68,7 +68,7 @@ fn setup_world(bps: u32, mint: i128) -> RotationWorld {
 
     StellarAssetClient::new(&env, &token).mint(&payer, &mint);
 
-    let contract_id = env.register(MarketplaceRoyalties, ());
+    let contract_id = env.register(MarketplaceRoyalties, (&Address::generate(&env),));
     let client = SorobanForgeMarketplaceRoyaltiesClient::new(&env, &contract_id);
     client.set_royalty(&collection, &recipient, &bps);
 

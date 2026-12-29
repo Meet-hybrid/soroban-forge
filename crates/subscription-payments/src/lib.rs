@@ -270,8 +270,34 @@ pub const TRIAL_MAX_SECONDS: u64 = 90 * 86_400;
 const MAX_QUOTAS: u32 = 16;
 
 /// Public interface for the Soroban Forge subscription payments contract.
+mod migrations;
+
 #[contractclient(name = "SorobanForgeSubscriptionPaymentsClient")]
 pub trait SorobanForgeSubscriptionPayments {
+    /// Replace this contract's WASM and record `target_version` as pending.
+    ///
+    /// No migration runs here: the new code runs its own through `migrate`.
+    fn upgrade(
+        env: Env,
+        admin: Address,
+        wasm_hash: soroban_sdk::BytesN<32>,
+        target_version: u32,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+    /// Run the migrations compiled into the current code up to the pending
+    /// target version, then clear it. A failed step rolls the call back.
+    fn migrate(env: Env, admin: Address) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+    /// Abandon the pending migration, keeping the current code and storage.
+    ///
+    /// The WASM is not reverted; call `upgrade` with the old hash for that.
+    fn cancel_upgrade(
+        env: Env,
+        admin: Address,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+    /// Return the target version of an upgrade that has not been migrated yet.
+    fn pending_upgrade(env: Env) -> Option<u32>;
+    /// Return the current storage schema version (zero before setup).
+    fn storage_version(env: Env) -> u32;
+
     /// Configure subscriber-approved grace, capped at MAX_GRACE_SECONDS.
     fn set_grace_period(env: Env, id: u64, seconds: u64) -> Result<(), ForgeError>;
     fn grace_deadline(env: Env, id: u64) -> Result<Option<u64>, ForgeError>;
@@ -872,6 +898,35 @@ pub struct SubscriptionPayments;
 
 #[contractimpl]
 impl SubscriptionPayments {
+    pub fn __constructor(env: Env, admin: Address) {
+        soroban_forge_shared_utils::initialize_upgrade_admin(&env, &admin).unwrap();
+    }
+
+    pub fn migrate(env: Env, admin: Address) -> Result<(), ForgeError> {
+        soroban_forge_shared_utils::migrate_contract(&env, &admin, migrations::migrate)
+    }
+
+    pub fn upgrade(
+        env: Env,
+        admin: Address,
+        wasm_hash: soroban_sdk::BytesN<32>,
+        target_version: u32,
+    ) -> Result<(), ForgeError> {
+        soroban_forge_shared_utils::upgrade_contract(&env, &admin, &wasm_hash, target_version)
+    }
+
+    pub fn cancel_upgrade(env: Env, admin: Address) -> Result<(), ForgeError> {
+        soroban_forge_shared_utils::cancel_pending_upgrade(&env, &admin)
+    }
+
+    pub fn storage_version(env: Env) -> u32 {
+        soroban_forge_shared_utils::storage_version(&env)
+    }
+
+    pub fn pending_upgrade(env: Env) -> Option<u32> {
+        soroban_forge_shared_utils::pending_target_version(&env)
+    }
+
     /// Create a new subscription and return its stable id.
     ///
     /// Requires `amount > 0` and `period > 0`. The subscriber is authorized at
@@ -3013,6 +3068,8 @@ mod lifecycle_props;
 #[cfg(test)]
 mod metering;
 #[cfg(test)]
+mod metering_props;
+#[cfg(test)]
 mod plan;
 #[cfg(test)]
 mod prepaid;
@@ -3066,7 +3123,7 @@ mod tests {
             let token_admin = StellarAssetClient::new(&env, &token);
             let token_client = TokenClient::new(&env, &token);
 
-            let contract_id = env.register(SubscriptionPayments, ());
+            let contract_id = env.register(SubscriptionPayments, (&Address::generate(&env),));
             let client = SorobanForgeSubscriptionPaymentsClient::new(&env, &contract_id);
             let accounts = TestAccounts::generate(&env);
 
@@ -3112,7 +3169,7 @@ mod tests {
         env.ledger().set_timestamp(START);
         let token = env.register(FailureToken, ());
         let token_client = FailureTokenClient::new(&env, &token);
-        let contract_id = env.register(SubscriptionPayments, ());
+        let contract_id = env.register(SubscriptionPayments, (&Address::generate(&env),));
         let client = SorobanForgeSubscriptionPaymentsClient::new(&env, &contract_id);
         let accounts = TestAccounts::generate(&env);
         token_client.mint(&accounts.user1, &10_000_i128);

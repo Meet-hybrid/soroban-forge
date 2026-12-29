@@ -192,7 +192,7 @@ proptest! {
         StellarAssetClient::new(&env, &token).mint(&payer, &(settle_total * 2));
         let token_client = TokenClient::new(&env, &token);
 
-        let contract_id = env.register(MarketplaceRoyalties, ());
+        let contract_id = env.register(MarketplaceRoyalties, (&Address::generate(&env),));
         let client = SorobanForgeMarketplaceRoyaltiesClient::new(&env, &contract_id);
 
         client.set_royalty_splits(

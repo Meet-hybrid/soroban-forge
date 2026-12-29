@@ -60,7 +60,10 @@ impl<'a> MultiSigTarget<'a> {
             owner_vec.push_back(owner.clone());
         }
 
-        let contract_id = env.register(MultiSigWallet, ());
+        let contract_id = env.register(
+            MultiSigWallet,
+            (&soroban_sdk::Vec::<soroban_sdk::Address>::new(env), &0_u32),
+        );
         let client = SorobanForgeMultiSigWalletClient::new(env, &contract_id);
         client.initialize(&owner_vec, &2_u32);
 

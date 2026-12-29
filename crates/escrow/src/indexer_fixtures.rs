@@ -41,6 +41,8 @@ const XDR_LIMITS: xdr::Limits = xdr::Limits {
     len: 0x1_000_000,
 };
 
+/// Fixed, so it does not shift the generated addresses in the fixture.
+const UPGRADE_ADMIN: &str = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
 const FIXTURE_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../indexer/fixtures");
 const FIXTURE_FILE: &str = "escrow-events.json";
 
@@ -184,7 +186,7 @@ fn rig() -> (Env, Address, Address) {
     let sac = env.register_stellar_asset_contract_v2(admin.clone());
     let token = sac.address();
 
-    let escrow = env.register(Escrow, ());
+    let escrow = env.register(Escrow, (&Address::from_str(&env, UPGRADE_ADMIN),));
     (env, escrow, token)
 }
 

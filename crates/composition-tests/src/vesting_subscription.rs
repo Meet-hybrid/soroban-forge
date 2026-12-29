@@ -25,9 +25,9 @@ fn vesting_claim_pays_subscription_until_funds_run_out() {
         .address();
     let token_admin = StellarAssetClient::new(&env, &token_id);
     let token = TokenClient::new(&env, &token_id);
-    let vesting_id = env.register(Vesting, ());
+    let vesting_id = env.register(Vesting, (&Address::generate(&env),));
     let vesting = SorobanForgeVestingClient::new(&env, &vesting_id);
-    let subscription_id = env.register(SubscriptionPayments, ());
+    let subscription_id = env.register(SubscriptionPayments, (&Address::generate(&env),));
     let subscriptions = SorobanForgeSubscriptionPaymentsClient::new(&env, &subscription_id);
 
     token_admin.mint(&accounts.deployer, &TOTAL_VESTED);

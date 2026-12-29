@@ -366,7 +366,8 @@ for `deploy-check`/`smoke` manifests.
 stellar contract deploy \
   --wasm target/wasm32v1-none/release/soroban_forge_escrow.wasm \
   --source-account <YOUR_KEYPAIR_NAME> \
-  --network testnet
+  --network testnet \
+  -- --admin <YOUR_KEYPAIR_NAME>
 ```
 
 Then exercise the deployed contract with `stellar contract invoke` — e.g.

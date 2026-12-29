@@ -3,6 +3,16 @@
   "contract": "soroban-forge-dao-governance",
   "functions": [
     {
+      "name": "__constructor",
+      "inputs": [
+        {
+          "name": "admin",
+          "type": "address"
+        }
+      ],
+      "outputs": []
+    },
+    {
       "name": "abstain_vote",
       "inputs": [
         {
@@ -54,15 +64,15 @@
       ]
     },
     {
-      "name": "checkpoint",
+      "name": "cancel_upgrade",
       "inputs": [
         {
-          "name": "account",
+          "name": "admin",
           "type": "address"
         }
       ],
       "outputs": [
-        "result<i128,udt:ForgeError>"
+        "result<void,udt:ForgeError>"
       ]
     },
     {
@@ -99,6 +109,22 @@
       ],
       "outputs": [
         "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "deposit_votes",
+      "inputs": [
+        {
+          "name": "account",
+          "type": "address"
+        },
+        {
+          "name": "amount",
+          "type": "i128"
+        }
+      ],
+      "outputs": [
+        "result<i128,udt:ForgeError>"
       ]
     },
     {
@@ -157,6 +183,13 @@
       ]
     },
     {
+      "name": "get_config_summary",
+      "inputs": [],
+      "outputs": [
+        "udt:GovernanceConfigSummary"
+      ]
+    },
+    {
       "name": "get_delegate",
       "inputs": [
         {
@@ -181,6 +214,18 @@
       ]
     },
     {
+      "name": "get_deposit",
+      "inputs": [
+        {
+          "name": "account",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "i128"
+      ]
+    },
+    {
       "name": "get_execution_grace_period",
       "inputs": [],
       "outputs": [
@@ -199,6 +244,13 @@
       "inputs": [],
       "outputs": [
         "option<address>"
+      ]
+    },
+    {
+      "name": "get_max_open_proposals",
+      "inputs": [],
+      "outputs": [
+        "option<u32>"
       ]
     },
     {
@@ -362,6 +414,13 @@
       ]
     },
     {
+      "name": "get_total_deposits",
+      "inputs": [],
+      "outputs": [
+        "i128"
+      ]
+    },
+    {
       "name": "get_vote_reason",
       "inputs": [
         {
@@ -507,6 +566,25 @@
       ],
       "outputs": [
         "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "migrate",
+      "inputs": [
+        {
+          "name": "admin",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "pending_upgrade",
+      "inputs": [],
+      "outputs": [
+        "option<u32>"
       ]
     },
     {
@@ -706,6 +784,18 @@
       ]
     },
     {
+      "name": "set_max_open_proposals",
+      "inputs": [
+        {
+          "name": "maximum",
+          "type": "option<u32>"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "set_min_proposer_voting_power",
       "inputs": [
         {
@@ -750,6 +840,13 @@
       ]
     },
     {
+      "name": "storage_version",
+      "inputs": [],
+      "outputs": [
+        "u32"
+      ]
+    },
+    {
       "name": "touch_ttl",
       "inputs": [
         {
@@ -767,6 +864,26 @@
         {
           "name": "from",
           "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "upgrade",
+      "inputs": [
+        {
+          "name": "admin",
+          "type": "address"
+        },
+        {
+          "name": "wasm_hash",
+          "type": "bytesN"
+        },
+        {
+          "name": "target_version",
+          "type": "u32"
         }
       ],
       "outputs": [
@@ -820,27 +937,25 @@
       "outputs": [
         "result<void,udt:ForgeError>"
       ]
-    }
-  ],
-  "events": [
+    },
     {
-      "name": "BalanceCheckpointed",
-      "dataFormat": "scSpecEventDataFormatMap",
-      "params": [
+      "name": "withdraw_votes",
+      "inputs": [
         {
           "name": "account",
           "type": "address"
         },
         {
-          "name": "ledger",
-          "type": "u32"
-        },
-        {
-          "name": "balance",
+          "name": "amount",
           "type": "i128"
         }
+      ],
+      "outputs": [
+        "result<i128,udt:ForgeError>"
       ]
-    },
+    }
+  ],
+  "events": [
     {
       "name": "BondPosted",
       "dataFormat": "scSpecEventDataFormatMap",
@@ -1132,6 +1247,42 @@
           "type": "i128"
         }
       ]
+    },
+    {
+      "name": "VotesDeposited",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "account",
+          "type": "address"
+        },
+        {
+          "name": "amount",
+          "type": "i128"
+        },
+        {
+          "name": "balance",
+          "type": "i128"
+        }
+      ]
+    },
+    {
+      "name": "VotesWithdrawn",
+      "dataFormat": "scSpecEventDataFormatMap",
+      "params": [
+        {
+          "name": "account",
+          "type": "address"
+        },
+        {
+          "name": "amount",
+          "type": "i128"
+        },
+        {
+          "name": "balance",
+          "type": "i128"
+        }
+      ]
     }
   ],
   "types": [
@@ -1276,6 +1427,40 @@
         {
           "name": "ProposalExpired",
           "value": 22
+        }
+      ]
+    },
+    {
+      "kind": "struct",
+      "name": "GovernanceConfigSummary",
+      "fields": [
+        {
+          "name": "bond_amount",
+          "type": "i128"
+        },
+        {
+          "name": "bond_configured",
+          "type": "bool"
+        },
+        {
+          "name": "bond_token",
+          "type": "option<address>"
+        },
+        {
+          "name": "bond_treasury",
+          "type": "option<address>"
+        },
+        {
+          "name": "governance",
+          "type": "option<address>"
+        },
+        {
+          "name": "governance_token",
+          "type": "option<address>"
+        },
+        {
+          "name": "policy",
+          "type": "udt:GovernancePolicy"
         }
       ]
     },

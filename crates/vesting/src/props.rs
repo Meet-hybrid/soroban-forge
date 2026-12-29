@@ -108,7 +108,7 @@ fn setup_world() -> World {
     let sac = env.register_stellar_asset_contract_v2(admin);
     let token = sac.address();
 
-    let vesting = env.register(Vesting, ());
+    let vesting = env.register(Vesting, (&Address::generate(&env),));
 
     World {
         token,

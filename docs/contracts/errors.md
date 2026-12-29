@@ -131,7 +131,7 @@ Emitted when a multi-sig withdrawal exceeds the rolling window token velocity li
 Emitted when an operation cannot proceed because a subscription is in arrears (`PastDue`).
 
 ### `ForgeError::ProposerCooldown` (15)
-Emitted when a proposer attempts to create a proposal while already having 5 concurrent active proposals (`DEFAULT_MAX_ACTIVE_PROPOSALS`).
+Emitted when a proposer attempts to create a proposal while already at the limit set with `set_max_open_proposals`.
 
 ### `ForgeError::ReleasePending` (16)
 Emitted when a seller's release request is waiting out its review window and the buyer tries to take the funds back by refunding. The buyer cannot wait out the deadline to reclaim funds the seller has already asked to be paid; the buyer can use `approve_release` or raise a `dispute` instead. This applies to the buyer-authorized `refund` and `refund_basket` paths and to the permissionless `refund_expired` path while a release request is pending; a second `request_release` or `request_release_basket` while one is already waiting also returns it. It is kept distinct from `InvalidInput` so a wallet can explain why the refund was refused and offer the dispute path.

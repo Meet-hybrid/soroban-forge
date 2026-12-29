@@ -120,14 +120,16 @@
 //! are separate custody and never enter the vote tally.
 //!
 //! Snapshot voting and delegation:
-//! - SEP-41 tokens expose no historical balances, so the contract keeps its
-//!   own per-account balance checkpoints (see `checkpoint`). A proposal
-//!   records its creation ledger; a vote is weighted by the account's latest
-//!   checkpoint taken **strictly before** that ledger, capped by the live
-//!   balance so tokens moved away never count twice.
-//! - Accounts with no checkpoint before a proposal was created carry no
-//!   weight on it. `vote`, `delegate` and `undelegate` checkpoint the caller
-//!   automatically; anyone may call `checkpoint` for any account.
+//! - Holders lock governance tokens with `deposit_votes`; locked tokens are the
+//!   only source of voting weight. SEP-41 transfers do not notify this
+//!   contract, so wallet balances cannot be tracked safely: the same tokens
+//!   could be recorded for two accounts and counted twice.
+//! - Every deposit and withdrawal checkpoints the account's locked balance. A
+//!   proposal records its creation ledger and a vote is weighted by the latest
+//!   checkpoint taken **strictly before** that ledger, so later deposits,
+//!   withdrawals and transfers never change it.
+//! - Deposits share the contract's token balance with proposal bonds but are
+//!   accounted separately (`get_total_deposits` and the bond custody total).
 //! - `delegate` / `undelegate` move snapshot weight between accounts. Each
 //!   account's weight is consumed at most once per proposal, whether it is
 //!   cast directly or through a delegate.
@@ -142,8 +144,34 @@ use soroban_sdk::{
 };
 
 /// Public interface for the Soroban Forge DAO governance contract.
+mod migrations;
+
 #[contractclient(name = "SorobanForgeDaoGovernanceClient")]
 pub trait SorobanForgeDaoGovernance {
+    /// Replace this contract's WASM and record `target_version` as pending.
+    ///
+    /// No migration runs here: the new code runs its own through `migrate`.
+    fn upgrade(
+        env: Env,
+        admin: Address,
+        wasm_hash: soroban_sdk::BytesN<32>,
+        target_version: u32,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+    /// Run the migrations compiled into the current code up to the pending
+    /// target version, then clear it. A failed step rolls the call back.
+    fn migrate(env: Env, admin: Address) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+    /// Abandon the pending migration, keeping the current code and storage.
+    ///
+    /// The WASM is not reverted; call `upgrade` with the old hash for that.
+    fn cancel_upgrade(
+        env: Env,
+        admin: Address,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+    /// Return the target version of an upgrade that has not been migrated yet.
+    fn pending_upgrade(env: Env) -> Option<u32>;
+    /// Return the current storage schema version (zero before setup).
+    fn storage_version(env: Env) -> u32;
+
     /// Configure the SEP-41 governance token for weighted voting.
     ///
     /// Permissionless and one-time; the first caller fixes the token.
@@ -478,18 +506,34 @@ pub trait SorobanForgeDaoGovernance {
     /// has itself delegated away.
     fn get_voting_power(env: Env, account: Address) -> i128;
 
-    /// Record `account`'s current governance-token balance as a checkpoint.
+    /// Lock `amount` governance tokens from `account` as voting weight.
     ///
-    /// Permissionless: it only ever records the true live balance. Returns
-    /// the recorded balance. Checkpoints taken strictly before a proposal's
-    /// creation ledger define the weight `account` carries on it.
-    fn checkpoint(
+    /// Requires `account`'s authorization. Returns the new locked balance,
+    /// which counts on proposals created in a later ledger.
+    fn deposit_votes(
         env: Env,
         account: Address,
+        amount: i128,
     ) -> Result<i128, soroban_forge_shared_utils::ForgeError>;
 
-    /// Balance `account` carries on `proposal_id`: its latest checkpoint taken
-    /// before the proposal was created, capped by its live balance.
+    /// Return `amount` locked governance tokens to `account`.
+    ///
+    /// Requires `account`'s authorization. Allowed at any time; weight on
+    /// proposals that already exist is unaffected. Returns the new balance.
+    fn withdraw_votes(
+        env: Env,
+        account: Address,
+        amount: i128,
+    ) -> Result<i128, soroban_forge_shared_utils::ForgeError>;
+
+    /// Governance tokens `account` currently has locked.
+    fn get_deposit(env: Env, account: Address) -> i128;
+
+    /// Governance tokens locked by all accounts, excluding proposal bonds.
+    fn get_total_deposits(env: Env) -> i128;
+
+    /// Balance `account` carries on `proposal_id`: its locked balance
+    /// at the last checkpoint before the proposal was created.
     fn get_snapshot_balance(
         env: Env,
         proposal_id: u64,
@@ -519,6 +563,9 @@ pub trait SorobanForgeDaoGovernance {
         env: Env,
     ) -> Result<GovernancePolicy, soroban_forge_shared_utils::ForgeError>;
 
+    /// Return a read-only summary of token, governance address, policy, and bond config.
+    fn get_config_summary(env: Env) -> GovernanceConfigSummary;
+
     /// Read the snapshotted governance policy for a proposal.
     fn get_proposal_policy(
         env: Env,
@@ -531,6 +578,16 @@ pub trait SorobanForgeDaoGovernance {
         env: Env,
         governance: Address,
     ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// Set the maximum number of open proposals allowed per proposer.
+    /// `None` removes the limit. Requires governance authorization.
+    fn set_max_open_proposals(
+        env: Env,
+        maximum: Option<u32>,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// Read the configured per-proposer maximum; `None` means unlimited.
+    fn get_max_open_proposals(env: Env) -> Option<u32>;
 
     /// Accept a proposed governance address change.
     fn accept_governance_address(
@@ -692,7 +749,7 @@ pub struct VoteReceipt {
 /// traverse chains in bounded time without deep recursion.
 pub const MAX_DELEGATION_DEPTH: u32 = 8;
 
-/// Maximum number of balance checkpoints retained per account. When full the
+/// Maximum number of deposit checkpoints retained per account. When full the
 /// oldest checkpoint is dropped, so proposals created more than this many
 /// distinct checkpoint-ledgers ago may lose their snapshot for that account.
 pub const MAX_CHECKPOINTS: u32 = 16;
@@ -795,6 +852,26 @@ pub struct BondConfig {
     /// Receives bonds forfeited by defeated proposals. Never receives
     /// refunds and holds no other authority.
     pub treasury: Address,
+}
+
+/// Read-only snapshot of DAO voting token, governance authority, policy, and bond config.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GovernanceConfigSummary {
+    /// Configured governance token address, if initialized.
+    pub governance_token: Option<Address>,
+    /// Configured governance address, if set.
+    pub governance: Option<Address>,
+    /// Active governance policy (defaults to zeroed fields when unset).
+    pub policy: GovernancePolicy,
+    /// Whether proposal bond configuration has been set.
+    pub bond_configured: bool,
+    /// Configured bond token address, if configured.
+    pub bond_token: Option<Address>,
+    /// Configured bond amount (0 when unconfigured).
+    pub bond_amount: i128,
+    /// Configured bond treasury address, if configured.
+    pub bond_treasury: Option<Address>,
 }
 
 /// A single governance proposal.
@@ -926,12 +1003,12 @@ enum DataKey {
     Bond,
     /// Running total of bonds currently in custody (`i128`). Starts at 0,
     /// grows by `bond_amount` on every `propose`, shrinks on every refund
-    /// or forfeit; must always equal this contract's balance of the
-    /// configured token while proposals are live.
+    /// or forfeit. Together with `TotalDeposits` (when the bond token is also
+    /// the governance token) it must always equal this contract's balance.
     BondHeld,
     /// Immutable SEP-41 governance token used to weight votes (instance storage).
     GovernanceToken,
-    /// Number of concurrent active proposals currently in flight for a proposer.
+    /// Number of `Active` proposals (not yet finalized or cancelled) for a proposer.
     ActiveProposalCount(Address),
     /// Exact direction and weight recorded for a voter's receipt.
     ///
@@ -972,11 +1049,6 @@ enum DataKey {
     ProposalSnapshot(u64),
     /// Ledger sequence and timestamp recorded when `voter` cast a vote on `proposal_id`.
     VoteSnapshot(u64, Address),
-    /// Ascending `(ledger_sequence, balance)` checkpoints for an account.
-    Checkpoints(Address),
-    /// Marks that an account's snapshot weight has been consumed on a proposal,
-    /// either by its own vote or by a delegate's vote.
-    PowerUsed(u64, Address),
     /// Optional guardian address authorized to veto succeeded, unexecuted proposals.
     Guardian,
     /// Append-only per-voter history (persistent storage).
@@ -991,6 +1063,17 @@ enum DataKey {
     ProposerProposal(Address, u64),
     /// Governance address awaiting acceptance by the proposed address.
     PendingGovernance,
+    /// Governance-set maximum open proposals per proposer; absent means unlimited.
+    /// Appended to preserve existing encoded key discriminants.
+    MaxOpenProposals,
+    /// Ascending `(ledger_sequence, locked balance)` checkpoints for an account.
+    /// The last entry is the account's current deposit.
+    Checkpoints(Address),
+    /// Marks that an account's snapshot weight has been consumed on a proposal,
+    /// either by its own vote or by a delegate's vote.
+    PowerUsed(u64, Address),
+    /// Governance tokens locked by all accounts (`i128`), excluding bonds.
+    TotalDeposits,
 }
 
 /// Maximum number of ids returned by `proposals_for_voter` in one call.
@@ -1008,9 +1091,6 @@ pub struct VoterProposalsPage {
     pub next_cursor: Option<u32>,
 }
 
-/// Maximum number of concurrent active proposals a single proposer may have by default.
-pub const DEFAULT_MAX_ACTIVE_PROPOSALS: u32 = 5;
-
 /// Maximum proposal IDs returned by one proposer-index query.
 pub const MAX_PROPOSALS_BY_PROPOSER_PAGE_SIZE: u32 = 50;
 
@@ -1020,6 +1100,35 @@ pub struct DaoGovernance;
 
 #[contractimpl]
 impl DaoGovernance {
+    pub fn __constructor(env: Env, admin: Address) {
+        soroban_forge_shared_utils::initialize_upgrade_admin(&env, &admin).unwrap();
+    }
+
+    pub fn migrate(env: Env, admin: Address) -> Result<(), ForgeError> {
+        soroban_forge_shared_utils::migrate_contract(&env, &admin, migrations::migrate)
+    }
+
+    pub fn upgrade(
+        env: Env,
+        admin: Address,
+        wasm_hash: soroban_sdk::BytesN<32>,
+        target_version: u32,
+    ) -> Result<(), ForgeError> {
+        soroban_forge_shared_utils::upgrade_contract(&env, &admin, &wasm_hash, target_version)
+    }
+
+    pub fn cancel_upgrade(env: Env, admin: Address) -> Result<(), ForgeError> {
+        soroban_forge_shared_utils::cancel_pending_upgrade(&env, &admin)
+    }
+
+    pub fn storage_version(env: Env) -> u32 {
+        soroban_forge_shared_utils::storage_version(&env)
+    }
+
+    pub fn pending_upgrade(env: Env) -> Option<u32> {
+        soroban_forge_shared_utils::pending_target_version(&env)
+    }
+
     /// Configure the governance token exactly once.
     pub fn initialize(env: Env, governance_token: Address) -> Result<(), ForgeError> {
         let storage = env.storage().instance();
@@ -1138,19 +1247,21 @@ impl DaoGovernance {
             .get(&DataKey::MinProposerVotingPower)
             .unwrap_or(0);
         if minimum > 0 {
-            let governance_token: Address = env
-                .storage()
-                .instance()
-                .get(&DataKey::GovernanceToken)
-                .ok_or(ForgeError::NotInitialized)?;
-            let proposer_power = Self::voting_power_impl(&env, &governance_token, &proposer);
+            Self::governance_token_impl(&env)?;
+            let proposer_power = Self::voting_power_impl(&env, &proposer);
             if proposer_power < minimum {
                 return Err(ForgeError::InsufficientProposerPower);
             }
         }
-        let active_count = Self::active_proposal_count(&env, &proposer);
-        if active_count >= DEFAULT_MAX_ACTIVE_PROPOSALS {
-            return Err(ForgeError::ProposerCooldown);
+        let open_count = Self::active_proposal_count(&env, &proposer);
+        if let Some(maximum) = env
+            .storage()
+            .instance()
+            .get::<_, u32>(&DataKey::MaxOpenProposals)
+        {
+            if open_count >= maximum {
+                return Err(ForgeError::ProposerCooldown);
+            }
         }
         let bond = Self::bond_config_impl(&env)?;
 
@@ -1338,11 +1449,7 @@ impl DaoGovernance {
         voter: Address,
         support: bool,
     ) -> Result<(), ForgeError> {
-        let governance_token: Address = env
-            .storage()
-            .instance()
-            .get(&DataKey::GovernanceToken)
-            .ok_or(ForgeError::NotInitialized)?;
+        Self::governance_token_impl(&env)?;
         let mut proposal = Self::get_proposal_impl(&env, proposal_id)?;
         if proposal.state != ProposalState::Active {
             return Err(ForgeError::InvalidInput);
@@ -1383,8 +1490,7 @@ impl DaoGovernance {
 
         // Effective weight: the voter's snapshot balance plus all unspent
         // snapshot weight transitively delegated to them.
-        let (weight, contributors) =
-            Self::proposal_power(&env, &governance_token, proposal_id, &voter)?;
+        let (weight, contributors) = Self::proposal_power(&env, proposal_id, &voter)?;
         if weight == 0 {
             return Err(ForgeError::InvalidInput);
         }
@@ -1426,20 +1532,13 @@ impl DaoGovernance {
         bump_entry(&env, &key);
         bump_instance(&env);
         events::vote_cast(&env, proposal_id, &voter, support, weight);
-        // Voting silently doubles as a checkpoint so the voter carries weight
-        // on later proposals without a separate call.
-        Self::checkpoint_impl(&env, &governance_token, &voter)?;
         Ok(())
     }
 
     /// Cast an abstain vote. Abstains count toward participation and retain
     /// the recorded voting weight, but do not change either outcome tally.
     pub fn vote_abstain(env: Env, proposal_id: u64, voter: Address) -> Result<(), ForgeError> {
-        let governance_token: Address = env
-            .storage()
-            .instance()
-            .get(&DataKey::GovernanceToken)
-            .ok_or(ForgeError::NotInitialized)?;
+        Self::governance_token_impl(&env)?;
         let proposal = Self::get_proposal_impl(&env, proposal_id)?;
         if proposal.state != ProposalState::Active {
             return Err(ForgeError::InvalidInput);
@@ -1471,8 +1570,7 @@ impl DaoGovernance {
         if env.storage().persistent().has(&used_key) {
             return Err(ForgeError::InvalidInput);
         }
-        let (weight, contributors) =
-            Self::proposal_power(&env, &governance_token, proposal_id, &voter)?;
+        let (weight, contributors) = Self::proposal_power(&env, proposal_id, &voter)?;
         if weight == 0 {
             return Err(ForgeError::InvalidInput);
         }
@@ -1504,7 +1602,6 @@ impl DaoGovernance {
         env.storage().instance().set(&abstain_key, &abstain_votes);
         index_voter_proposal(&env, &voter, proposal_id);
         events::vote_abstained(&env, proposal_id, &voter, weight);
-        Self::checkpoint_impl(&env, &governance_token, &voter)?;
         Ok(())
     }
 
@@ -1740,8 +1837,9 @@ impl DaoGovernance {
     ///
     /// - An `Active` proposal past deadline transitions to `Succeeded` on a
     ///   strict majority of `for` votes (the bond stays in custody until a
-    ///   terminal transition), or to `Defeated` otherwise — forfeiting the
-    ///   bond to the treasury **before** the state write.
+    ///   terminal transition), freeing the proposer's open-proposal slot; or
+    ///   to `Defeated` otherwise — forfeiting the bond to the treasury
+    ///   **before** the state write and freeing the slot.
     /// - A `Succeeded` proposal performs a real cross-contract call to `target`
     ///   with `action` (`target.execute(action)`). On successful invocation,
     ///   it refunds the bond to the proposer, then transitions to the
@@ -1830,6 +1928,7 @@ impl DaoGovernance {
                     proposal.state = ProposalState::Succeeded;
                     env.storage().persistent().set(&key, &proposal);
                     bump_entry(&env, &key);
+                    Self::dec_active_proposals(&env, &proposal.proposer);
                     let succeeded_key = DataKey::SucceededAt(proposal_id);
                     env.storage()
                         .persistent()
@@ -1848,9 +1947,7 @@ impl DaoGovernance {
                     // arithmetic and the transfer both run before the state
                     // write, so a failure leaves the proposal `Active`.
                     let bond = Self::bond_config_impl(&env)?;
-                    let next_held = Self::bond_held(&env)
-                        .checked_sub(proposal.bond_amount)
-                        .ok_or(ForgeError::ArithmeticOverflow)?;
+                    let next_held = Self::bond_held_after_release(&env, proposal.bond_amount)?;
                     transfer_from_contract(
                         &env,
                         &bond.token,
@@ -1926,9 +2023,7 @@ impl DaoGovernance {
                 // the target dispatch above — and leaves the proposal
                 // retryable in `Succeeded`.
                 let bond = Self::bond_config_impl(&env)?;
-                let next_held = Self::bond_held(&env)
-                    .checked_sub(proposal.bond_amount)
-                    .ok_or(ForgeError::ArithmeticOverflow)?;
+                let next_held = Self::bond_held_after_release(&env, proposal.bond_amount)?;
                 transfer_from_contract(
                     &env,
                     &bond.token,
@@ -1942,7 +2037,6 @@ impl DaoGovernance {
                 env.storage().persistent().set(&key, &proposal);
                 bump_entry(&env, &key);
                 env.storage().instance().set(&DataKey::BondHeld, &next_held);
-                Self::dec_active_proposals(&env, &proposal.proposer);
                 events::finalised(
                     &env,
                     proposal_id,
@@ -1974,7 +2068,7 @@ impl DaoGovernance {
     /// Requires the original proposer. A proposal may be cancelled even after
     /// voting ends and quorum is met, as long as it has not been executed (or
     /// already cancelled). A cancelled proposal is terminal: further votes and
-    /// execution are rejected.
+    /// execution are rejected, and its open-proposal slot is freed.
     ///
     /// The bond is refunded to the proposer in this same call: transfer
     /// first, then the `Cancelled` state write — a failed refund surfaces
@@ -2020,9 +2114,7 @@ impl DaoGovernance {
 
         // Refund before the terminal state write, mirroring `execute`.
         let bond = Self::bond_config_impl(&env)?;
-        let next_held = Self::bond_held(&env)
-            .checked_sub(proposal.bond_amount)
-            .ok_or(ForgeError::ArithmeticOverflow)?;
+        let next_held = Self::bond_held_after_release(&env, proposal.bond_amount)?;
         transfer_from_contract(&env, &bond.token, &proposal.proposer, proposal.bond_amount)?;
 
         proposal.state = ProposalState::Cancelled;
@@ -2447,6 +2539,21 @@ impl DaoGovernance {
             .unwrap_or(0)
     }
 
+    /// Custody total left after paying out `amount` of a bond.
+    ///
+    /// Locked votes share this contract's token balance, so a payout above
+    /// the bonds held would not fail at the token: it would spend voters'
+    /// deposits. Reject it here.
+    fn bond_held_after_release(env: &Env, amount: i128) -> Result<i128, ForgeError> {
+        let next = Self::bond_held(env)
+            .checked_sub(amount)
+            .ok_or(ForgeError::ArithmeticOverflow)?;
+        if next < 0 {
+            return Err(ForgeError::TokenTransferFailed);
+        }
+        Ok(next)
+    }
+
     fn get_proposal_impl(env: &Env, proposal_id: u64) -> Result<Proposal, ForgeError> {
         env.storage()
             .persistent()
@@ -2467,7 +2574,7 @@ impl DaoGovernance {
         Ok(())
     }
 
-    /// Read how many active proposals `proposer` currently has in flight (read-only view).
+    /// Read how many proposals `proposer` has open (not yet finalized, cancelled, or defeated).
     pub fn get_active_proposal_count(env: Env, proposer: Address) -> u32 {
         Self::active_proposal_count(&env, &proposer)
     }
@@ -2515,12 +2622,7 @@ impl DaoGovernance {
         from.require_auth();
 
         // Verify the governance token exists (contract must be initialised).
-        let governance_token: Address = env
-            .storage()
-            .instance()
-            .get(&DataKey::GovernanceToken)
-            .ok_or(ForgeError::NotInitialized)?;
-        Self::checkpoint_impl(&env, &governance_token, &from)?;
+        Self::governance_token_impl(&env)?;
 
         // Walk the chain starting at `to` to detect cycles and enforce depth.
         // The chain we are creating is: … → from → to → …, so count the
@@ -2580,12 +2682,7 @@ impl DaoGovernance {
         from.require_auth();
 
         // Verify the governance token exists (contract must be initialised).
-        let governance_token: Address = env
-            .storage()
-            .instance()
-            .get(&DataKey::GovernanceToken)
-            .ok_or(ForgeError::NotInitialized)?;
-        Self::checkpoint_impl(&env, &governance_token, &from)?;
+        Self::governance_token_impl(&env)?;
 
         if let Some(to) = env
             .storage()
@@ -2606,16 +2703,54 @@ impl DaoGovernance {
         env.storage().persistent().get(&DataKey::Delegate(account))
     }
 
-    /// Record `account`'s current governance-token balance (permissionless).
-    pub fn checkpoint(env: Env, account: Address) -> Result<i128, ForgeError> {
-        let governance_token: Address = env
-            .storage()
-            .instance()
-            .get(&DataKey::GovernanceToken)
-            .ok_or(ForgeError::NotInitialized)?;
-        let balance = Self::checkpoint_impl(&env, &governance_token, &account)?;
-        events::balance_checkpointed(&env, &account, env.ledger().sequence(), balance);
+    /// Lock `amount` governance tokens from `account` as voting weight.
+    pub fn deposit_votes(env: Env, account: Address, amount: i128) -> Result<i128, ForgeError> {
+        account.require_auth();
+        if amount <= 0 {
+            return Err(ForgeError::InvalidInput);
+        }
+        let governance_token = Self::governance_token_impl(&env)?;
+        let balance = Self::deposit_impl(&env, &account)
+            .checked_add(amount)
+            .ok_or(ForgeError::ArithmeticOverflow)?;
+        let total = Self::total_deposits_impl(&env)
+            .checked_add(amount)
+            .ok_or(ForgeError::ArithmeticOverflow)?;
+        transfer_to_contract(&env, &governance_token, &account, amount)?;
+        Self::record_deposit(&env, &account, balance, total);
+        events::votes_deposited(&env, &account, amount, balance);
         Ok(balance)
+    }
+
+    /// Return `amount` locked governance tokens to `account`.
+    pub fn withdraw_votes(env: Env, account: Address, amount: i128) -> Result<i128, ForgeError> {
+        account.require_auth();
+        if amount <= 0 {
+            return Err(ForgeError::InvalidInput);
+        }
+        let governance_token = Self::governance_token_impl(&env)?;
+        let deposit = Self::deposit_impl(&env, &account);
+        if amount > deposit {
+            return Err(ForgeError::InsufficientFunds);
+        }
+        let balance = deposit - amount;
+        let total = Self::total_deposits_impl(&env)
+            .checked_sub(amount)
+            .ok_or(ForgeError::ArithmeticOverflow)?;
+        Self::record_deposit(&env, &account, balance, total);
+        transfer_from_contract(&env, &governance_token, &account, amount)?;
+        events::votes_withdrawn(&env, &account, amount, balance);
+        Ok(balance)
+    }
+
+    /// Governance tokens `account` currently has locked (read-only).
+    pub fn get_deposit(env: Env, account: Address) -> i128 {
+        Self::deposit_impl(&env, &account)
+    }
+
+    /// Governance tokens locked by all accounts (read-only).
+    pub fn get_total_deposits(env: Env) -> i128 {
+        Self::total_deposits_impl(&env)
     }
 
     /// Balance `account` carries on `proposal_id` (read-only).
@@ -2624,18 +2759,9 @@ impl DaoGovernance {
         proposal_id: u64,
         account: Address,
     ) -> Result<i128, ForgeError> {
-        let governance_token: Address = env
-            .storage()
-            .instance()
-            .get(&DataKey::GovernanceToken)
-            .ok_or(ForgeError::NotInitialized)?;
+        Self::governance_token_impl(&env)?;
         Self::get_proposal_impl(&env, proposal_id)?;
-        Ok(Self::snapshot_balance_impl(
-            &env,
-            &governance_token,
-            proposal_id,
-            &account,
-        ))
+        Ok(Self::snapshot_balance_impl(&env, proposal_id, &account))
     }
 
     /// Weight `account` could cast on `proposal_id` right now (read-only).
@@ -2644,11 +2770,7 @@ impl DaoGovernance {
         proposal_id: u64,
         account: Address,
     ) -> Result<i128, ForgeError> {
-        let governance_token: Address = env
-            .storage()
-            .instance()
-            .get(&DataKey::GovernanceToken)
-            .ok_or(ForgeError::NotInitialized)?;
+        Self::governance_token_impl(&env)?;
         Self::get_proposal_impl(&env, proposal_id)?;
         let spent = env
             .storage()
@@ -2661,81 +2783,90 @@ impl DaoGovernance {
         if spent {
             return Ok(0);
         }
-        Ok(Self::proposal_power(&env, &governance_token, proposal_id, &account)?.0)
+        Ok(Self::proposal_power(&env, proposal_id, &account)?.0)
     }
 
     /// Return the effective voting power of `account` (read-only).
     ///
-    /// Effective power = own token balance + sum of delegated-in weight
+    /// Effective power = own locked balance + sum of delegated-in weight
     /// (transitively, via BFS), minus own balance when the account has
-    /// delegated its weight away.
+    /// delegated its weight away. Wallet balances do not count.
     pub fn get_voting_power(env: Env, account: Address) -> i128 {
-        let governance_token: Address =
-            match env.storage().instance().get(&DataKey::GovernanceToken) {
-                Some(t) => t,
-                None => return 0,
-            };
-        Self::voting_power_impl(&env, &governance_token, &account)
+        Self::voting_power_impl(&env, &account)
     }
 
-    /// Record the live balance of `account` at the current ledger.
-    fn checkpoint_impl(
-        env: &Env,
-        governance_token: &Address,
-        account: &Address,
-    ) -> Result<i128, ForgeError> {
-        let balance = token::TokenClient::new(env, governance_token).balance(account);
-        let ledger = env.ledger().sequence();
-        let key = DataKey::Checkpoints(account.clone());
-        let mut list: soroban_sdk::Vec<(u32, i128)> = env
-            .storage()
+    fn governance_token_impl(env: &Env) -> Result<Address, ForgeError> {
+        env.storage()
+            .instance()
+            .get(&DataKey::GovernanceToken)
+            .ok_or(ForgeError::NotInitialized)
+    }
+
+    fn total_deposits_impl(env: &Env) -> i128 {
+        env.storage()
+            .instance()
+            .get(&DataKey::TotalDeposits)
+            .unwrap_or(0)
+    }
+
+    fn checkpoints_impl(env: &Env, account: &Address) -> soroban_sdk::Vec<(u32, i128)> {
+        env.storage()
             .persistent()
-            .get(&key)
-            .unwrap_or_else(|| soroban_sdk::Vec::new(env));
-        // Several checkpoints in one ledger collapse to the last one.
+            .get(&DataKey::Checkpoints(account.clone()))
+            .unwrap_or_else(|| soroban_sdk::Vec::new(env))
+    }
+
+    /// Current locked balance: the account's most recent checkpoint.
+    fn deposit_impl(env: &Env, account: &Address) -> i128 {
+        Self::checkpoints_impl(env, account)
+            .last()
+            .map_or(0, |(_, balance)| balance)
+    }
+
+    /// Store `account`'s new locked balance as a checkpoint, and the new total.
+    fn record_deposit(env: &Env, account: &Address, balance: i128, total: i128) {
+        let ledger = env.ledger().sequence();
+        let mut list = Self::checkpoints_impl(env, account);
+        // Several changes in one ledger collapse to the last one, so a deposit
+        // withdrawn within its own ledger never carries weight.
         if matches!(list.last(), Some((last, _)) if last == ledger) {
             list.pop_back();
         }
         list.push_back((ledger, balance));
+        // Dropping the oldest entry can only lower an account's weight on an
+        // old proposal, never raise it.
         if list.len() > MAX_CHECKPOINTS {
             list.pop_front();
         }
+        let key = DataKey::Checkpoints(account.clone());
         env.storage().persistent().set(&key, &list);
         bump_entry(env, &key);
-        Ok(balance)
+        env.storage()
+            .instance()
+            .set(&DataKey::TotalDeposits, &total);
+        bump_instance(env);
     }
 
-    /// Balance `account` carries on `proposal_id`: the latest checkpoint taken
-    /// strictly before the proposal's creation ledger, capped by the live
-    /// balance. Proposals created before snapshots existed (no recorded
-    /// snapshot) fall back to the live balance.
-    fn snapshot_balance_impl(
-        env: &Env,
-        governance_token: &Address,
-        proposal_id: u64,
-        account: &Address,
-    ) -> i128 {
-        let live = token::TokenClient::new(env, governance_token).balance(account);
+    /// Locked balance `account` carries on `proposal_id`: the latest checkpoint
+    /// taken strictly before the proposal's creation ledger. Zero when the
+    /// proposal has no recorded snapshot; falling back to a current balance
+    /// would let the same tokens be counted twice.
+    fn snapshot_balance_impl(env: &Env, proposal_id: u64, account: &Address) -> i128 {
         let snapshot: Option<ProposalSnapshot> = env
             .storage()
             .instance()
             .get(&DataKey::ProposalSnapshot(proposal_id));
         let Some(snapshot) = snapshot else {
-            return live;
+            return 0;
         };
-        let list: soroban_sdk::Vec<(u32, i128)> = env
-            .storage()
-            .persistent()
-            .get(&DataKey::Checkpoints(account.clone()))
-            .unwrap_or_else(|| soroban_sdk::Vec::new(env));
         let mut recorded: i128 = 0;
-        for (ledger, balance) in list.iter() {
+        for (ledger, balance) in Self::checkpoints_impl(env, account).iter() {
             if ledger >= snapshot.snapshot_ledger {
                 break;
             }
             recorded = balance;
         }
-        recorded.min(live).max(0)
+        recorded
     }
 
     /// Snapshot weight `account` would cast on `proposal_id`, plus the
@@ -2743,11 +2874,10 @@ impl DaoGovernance {
     /// this proposal contribute nothing (their sub-delegators still do).
     fn proposal_power(
         env: &Env,
-        governance_token: &Address,
         proposal_id: u64,
         account: &Address,
     ) -> Result<(i128, soroban_sdk::Vec<Address>), ForgeError> {
-        let mut total = Self::snapshot_balance_impl(env, governance_token, proposal_id, account);
+        let mut total = Self::snapshot_balance_impl(env, proposal_id, account);
         let mut contributors: soroban_sdk::Vec<Address> = soroban_sdk::Vec::new(env);
         let mut queue: soroban_sdk::Vec<(Address, Address)> = soroban_sdk::Vec::new(env);
         let direct: soroban_sdk::Vec<Address> = env
@@ -2772,12 +2902,14 @@ impl DaoGovernance {
                 .persistent()
                 .has(&DataKey::PowerUsed(proposal_id, delegator.clone()))
             {
-                let weight =
-                    Self::snapshot_balance_impl(env, governance_token, proposal_id, &delegator);
+                let weight = Self::snapshot_balance_impl(env, proposal_id, &delegator);
                 total = total
                     .checked_add(weight)
                     .ok_or(ForgeError::ArithmeticOverflow)?;
-                contributors.push_back(delegator.clone());
+                // A zero snapshot is permanent, so it needs no spent marker.
+                if weight > 0 {
+                    contributors.push_back(delegator.clone());
+                }
             }
             let sub: soroban_sdk::Vec<Address> = env
                 .storage()
@@ -2795,9 +2927,7 @@ impl DaoGovernance {
     ///
     /// An account that has delegated away its own weight returns 0.
     /// Otherwise: own balance + BFS sum over the Delegators tree.
-    fn voting_power_impl(env: &Env, governance_token: &Address, account: &Address) -> i128 {
-        let token = token::TokenClient::new(env, governance_token);
-
+    fn voting_power_impl(env: &Env, account: &Address) -> i128 {
         // If `account` itself has delegated, it contributes zero (its balance
         // went to the delegate). Still walk incoming delegations so a delegate
         // of `account` can contribute to `account`'s effective weight.
@@ -2820,7 +2950,7 @@ impl DaoGovernance {
         // The effective weight is the sum of their own balances (excluding
         // those that have themselves further delegated — which cannot happen
         // in a tree, but guard anyway).
-        let mut total: i128 = token.balance(account);
+        let mut total: i128 = Self::deposit_impl(env, account);
 
         // Queue starts with `account`'s direct delegators.
         let delegators: soroban_sdk::Vec<Address> = env
@@ -2851,7 +2981,7 @@ impl DaoGovernance {
                 // No delegation entry at all — skip (defensive).
                 None => continue,
             }
-            total = total.saturating_add(token.balance(&delegator));
+            total = total.saturating_add(Self::deposit_impl(env, &delegator));
             // Recurse into this delegator's own delegators (sub-tree).
             let sub: soroban_sdk::Vec<Address> = env
                 .storage()
@@ -3005,9 +3135,7 @@ impl DaoGovernance {
 
         if proposal.bond_state == BondState::Posted && proposal.bond_amount > 0 {
             let bond = Self::bond_config_impl(&env)?;
-            let next_held = Self::bond_held(&env)
-                .checked_sub(proposal.bond_amount)
-                .ok_or(ForgeError::ArithmeticOverflow)?;
+            let next_held = Self::bond_held_after_release(&env, proposal.bond_amount)?;
             transfer_from_contract(&env, &bond.token, &bond.treasury, proposal.bond_amount)?;
             bond_forfeited = true;
             bond_token = Some(bond.token);
@@ -3125,6 +3253,62 @@ impl DaoGovernance {
             .set(&DataKey::PendingGovernance, &governance);
         events::governance_change_proposed(&env, &current, &governance);
         Ok(())
+    }
+
+    /// Configure the maximum number of open proposals per proposer.
+    /// Passing `None` restores the default unlimited behavior.
+    pub fn set_max_open_proposals(env: Env, maximum: Option<u32>) -> Result<(), ForgeError> {
+        let governance: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Governance)
+            .unwrap_or_else(|| env.current_contract_address());
+        governance.require_auth();
+        match maximum {
+            Some(maximum) => env
+                .storage()
+                .instance()
+                .set(&DataKey::MaxOpenProposals, &maximum),
+            None => env.storage().instance().remove(&DataKey::MaxOpenProposals),
+        }
+        Ok(())
+    }
+
+    /// Read the configured maximum; an absent setting means unlimited.
+    pub fn get_max_open_proposals(env: Env) -> Option<u32> {
+        env.storage().instance().get(&DataKey::MaxOpenProposals)
+    }
+
+    /// Return a read-only summary of token, governance address, policy, and bond config.
+    ///
+    /// Does not extend storage TTL or mutate contract state.
+    pub fn get_config_summary(env: Env) -> GovernanceConfigSummary {
+        let instance = env.storage().instance();
+        let governance_token: Option<Address> = instance.get(&DataKey::GovernanceToken);
+        let governance: Option<Address> = instance.get(&DataKey::Governance);
+        let policy: GovernancePolicy =
+            instance
+                .get(&DataKey::GovernancePolicy)
+                .unwrap_or(GovernancePolicy {
+                    quorum_bps: 0,
+                    min_participation: 0,
+                    voting_period: 0,
+                });
+        let (bond_configured, bond_token, bond_amount, bond_treasury) =
+            match Self::bond_config_impl(&env) {
+                Ok(cfg) => (true, Some(cfg.token), cfg.amount, Some(cfg.treasury)),
+                Err(_) => (false, None, 0, None),
+            };
+
+        GovernanceConfigSummary {
+            governance_token,
+            governance,
+            policy,
+            bond_configured,
+            bond_token,
+            bond_amount,
+            bond_treasury,
+        }
     }
 
     /// Accept a pending governance address change.
@@ -3262,9 +3446,7 @@ impl DaoGovernance {
         }
 
         let bond = Self::bond_config_impl(&env)?;
-        let next_held = Self::bond_held(&env)
-            .checked_sub(proposal.bond_amount)
-            .ok_or(ForgeError::ArithmeticOverflow)?;
+        let next_held = Self::bond_held_after_release(&env, proposal.bond_amount)?;
         transfer_from_contract(&env, &bond.token, &bond.treasury, proposal.bond_amount)?;
 
         proposal.state = ProposalState::Expired;
@@ -3273,7 +3455,7 @@ impl DaoGovernance {
         env.storage().persistent().set(&key, &proposal);
         bump_entry(&env, &key);
         env.storage().instance().set(&DataKey::BondHeld, &next_held);
-        Self::dec_active_proposals(&env, &proposal.proposer);
+        // The open-proposal slot was already freed when the proposal succeeded.
         events::finalised(
             &env,
             proposal_id,
@@ -3641,23 +3823,42 @@ mod events {
         .publish(env);
     }
 
-    /// Emitted when a balance checkpoint is recorded for `account`.
+    /// Emitted when `account` locks governance tokens as voting weight.
     #[contractevent]
-    pub struct BalanceCheckpointed {
+    pub struct VotesDeposited {
         #[topic]
         pub account: Address,
-        pub ledger: u32,
+        pub amount: i128,
         pub balance: i128,
     }
 
-    pub fn balance_checkpointed(env: &Env, account: &Address, ledger: u32, balance: i128) {
-        BalanceCheckpointed {
+    pub fn votes_deposited(env: &Env, account: &Address, amount: i128, balance: i128) {
+        VotesDeposited {
             account: account.clone(),
-            ledger,
+            amount,
             balance,
         }
         .publish(env);
     }
+
+    /// Emitted when `account` takes locked governance tokens back.
+    #[contractevent]
+    pub struct VotesWithdrawn {
+        #[topic]
+        pub account: Address,
+        pub amount: i128,
+        pub balance: i128,
+    }
+
+    pub fn votes_withdrawn(env: &Env, account: &Address, amount: i128, balance: i128) {
+        VotesWithdrawn {
+            account: account.clone(),
+            amount,
+            balance,
+        }
+        .publish(env);
+    }
+
     #[contractevent]
     pub struct PolicyUpdated {
         pub quorum_bps: u32,
@@ -3734,7 +3935,7 @@ mod tests {
             let token_admin = StellarAssetClient::new(&env, &token);
             let token_client = TokenClient::new(&env, &token);
 
-            let contract_id = env.register(DaoGovernance, ());
+            let contract_id = env.register(DaoGovernance, (&Address::generate(&env),));
             let client = SorobanForgeDaoGovernanceClient::new(&env, &contract_id);
             let accounts = TestAccounts::generate(&env);
             client.initialize(&token);
@@ -3746,7 +3947,7 @@ mod tests {
                 &accounts.validator,
             ] {
                 token_admin.mint(who, &FUNDS);
-                client.checkpoint(who);
+                crate::vote_fixtures::lock_votes(&client, who);
             }
             env.ledger().with_mut(|l| l.sequence_number += 1);
             (env, token, token_client, contract_id, client, accounts)
@@ -3802,7 +4003,7 @@ mod tests {
             let env = Env::default();
             env.mock_all_auths();
             env.ledger().set_timestamp(START);
-            let contract_id = env.register(DaoGovernance, ());
+            let contract_id = env.register(DaoGovernance, (&Address::generate(&env),));
             let client = SorobanForgeDaoGovernanceClient::new(&env, &contract_id);
             let accounts = TestAccounts::generate(&env);
             let target_id = env.register(MockTarget, ());
@@ -4496,8 +4697,8 @@ mod tests {
         // balances to demonstrate that the weight is read from SEP-41.
         token_admin.mint(&accounts.user2, &17);
         token_admin.mint(&accounts.user3, &43);
-        client.checkpoint(&accounts.user2);
-        client.checkpoint(&accounts.user3);
+        crate::vote_fixtures::lock_votes(&client, &accounts.user2);
+        crate::vote_fixtures::lock_votes(&client, &accounts.user3);
         env.ledger().with_mut(|l| l.sequence_number += 1);
         let id = client.propose(
             &accounts.user1,
@@ -4586,8 +4787,7 @@ mod tests {
     // -------------------------------------------------------------------
 
     /// Moving tokens after proposal creation neither creates nor duplicates
-    /// voting power: user2 keeps its snapshot weight, and user1 is capped by
-    /// the balance it still holds.
+    /// voting power: both keep exactly the weight they had locked.
     #[test]
     fn delegated_voting_power_is_counted_once() {
         let (env, token, _tc, _contract_id, client, accounts, target_id) = fresh_bond!();
@@ -4595,7 +4795,7 @@ mod tests {
 
         // Give user1 extra tokens to delegate so the numbers are readable.
         stellar.mint(&accounts.user1, &(FUNDS * 2));
-        client.checkpoint(&accounts.user1);
+        crate::vote_fixtures::lock_votes(&client, &accounts.user1);
         env.ledger().with_mut(|l| l.sequence_number += 1);
 
         let proposal_id = client.propose(
@@ -4610,26 +4810,27 @@ mod tests {
         // Delegation: user1 -> user2 via token transfer.
         stellar.transfer(&accounts.user1, &accounts.user2, &FUNDS);
 
-        // Weight is fixed at creation: user2 does not gain the transferred
-        // tokens, and user1 is capped by the balance it still holds.
+        // Weight is what each account locked before creation; the wallet
+        // transfer changes neither.
         let user2_weight = FUNDS;
-        let user1_weight = stellar.balance(&accounts.user1);
+        let user1_weight = client.get_deposit(&accounts.user1);
+        assert_eq!(user1_weight, FUNDS * 3);
 
-        // user2 votes with the delegated power.
+        // user2 votes with its own locked weight.
         client.vote(&proposal_id, &accounts.user2, &true);
 
-        // user1 votes with the remaining balance.
+        // user1 votes with its full locked weight.
         client.vote(&proposal_id, &accounts.user1, &false);
 
         let proposal = client.get_proposal(&proposal_id);
 
         assert_eq!(
             proposal.for_votes, user2_weight,
-            "for_votes must equal the delegating voter's weight"
+            "for_votes must equal user2's locked weight"
         );
         assert_eq!(
             proposal.against_votes, user1_weight,
-            "against_votes must equal the remaining voter's weight"
+            "against_votes must equal user1's locked weight"
         );
         assert_eq!(
             proposal.for_votes + proposal.against_votes,
@@ -4688,8 +4889,8 @@ mod tests {
         // Distribute tokens unevenly across three voters.
         stellar.mint(&accounts.user2, &FUNDS);
         stellar.mint(&accounts.user3, &(FUNDS * 2));
-        client.checkpoint(&accounts.user2);
-        client.checkpoint(&accounts.user3);
+        crate::vote_fixtures::lock_votes(&client, &accounts.user2);
+        crate::vote_fixtures::lock_votes(&client, &accounts.user3);
         env.ledger().with_mut(|l| l.sequence_number += 1);
 
         let proposal_id = client.propose(
@@ -4701,9 +4902,9 @@ mod tests {
             &None,
         );
 
-        let w1 = stellar.balance(&accounts.user1);
-        let w2 = stellar.balance(&accounts.user2);
-        let w3 = stellar.balance(&accounts.user3);
+        let w1 = client.get_deposit(&accounts.user1);
+        let w2 = client.get_deposit(&accounts.user2);
+        let w3 = client.get_deposit(&accounts.user3);
 
         client.vote(&proposal_id, &accounts.user1, &true);
         client.vote(&proposal_id, &accounts.user2, &true);
@@ -4813,8 +5014,11 @@ mod tests {
     /// unchanged.
     #[test]
     fn failed_vote_does_not_change_proposal_state() {
-        let (env, token, _tc, _contract_id, client, accounts, target_id) = fresh_bond!();
-        let stellar = StellarAssetClient::new(&env, &token);
+        let (env, _token, _tc, _contract_id, client, accounts, target_id) = fresh_bond!();
+
+        // user2 unlocks everything before creation, so the vote is rejected.
+        client.withdraw_votes(&accounts.user2, &FUNDS);
+        env.ledger().with_mut(|l| l.sequence_number += 1);
 
         let proposal_id = client.propose(
             &accounts.user1,
@@ -4824,9 +5028,6 @@ mod tests {
             &soroban_sdk::Vec::new(&env),
             &None,
         );
-
-        // Drain user2's balance so the vote is rejected.
-        stellar.transfer(&accounts.user2, &accounts.user1, &FUNDS);
 
         let before = client.get_proposal(&proposal_id);
 
@@ -5476,7 +5677,8 @@ mod tests {
     fn cancel_proposal_start_boundary_and_bond_conservation() {
         let (env, _token, token_client, _contract_id, client, accounts, target_id) = fresh_bond!();
         let initial_proposer_bal = token_client.balance(&accounts.user1);
-        let initial_contract_bal = token_client.balance(&client.address);
+        let initial_contract_bal =
+            crate::vote_fixtures::bond_custody(&token_client, &client.address);
 
         // Create proposal with delay = 1_000, duration = 5_000
         let delay = 1_000;
@@ -5495,7 +5697,7 @@ mod tests {
             initial_proposer_bal - BOND
         );
         assert_eq!(
-            token_client.balance(&client.address),
+            crate::vote_fixtures::bond_custody(&token_client, &client.address),
             initial_contract_bal + BOND
         );
 
@@ -5516,7 +5718,10 @@ mod tests {
 
         // Bond is refunded exactly once and conserved
         assert_eq!(token_client.balance(&accounts.user1), initial_proposer_bal);
-        assert_eq!(token_client.balance(&client.address), initial_contract_bal);
+        assert_eq!(
+            crate::vote_fixtures::bond_custody(&token_client, &client.address),
+            initial_contract_bal
+        );
 
         // Cancelled proposal rejects votes and execution
         assert_eq!(
@@ -5676,7 +5881,7 @@ mod tests {
         client.vote(&proposal_id, &accounts.user2, &true);
         env.ledger().set_timestamp(START + DURATION + 1);
         client.execute(&proposal_id);
-        let bond_before = tc.balance(&contract_id);
+        let bond_before = crate::vote_fixtures::bond_custody(&tc, &contract_id);
 
         let err = client.try_execute(&proposal_id).unwrap_err().unwrap();
         assert_eq!(err, ForgeError::ContractInvocationFailed);
@@ -5690,7 +5895,10 @@ mod tests {
         );
         assert_eq!(target.count(), 0);
         assert!(target.trace().is_empty());
-        assert_eq!(tc.balance(&contract_id), bond_before);
+        assert_eq!(
+            crate::vote_fixtures::bond_custody(&tc, &contract_id),
+            bond_before
+        );
         assert_eq!(bond_held(&env, &contract_id), BOND);
         assert!(dao_events(&env, &contract_id).is_empty());
 
@@ -5702,7 +5910,7 @@ mod tests {
         );
         assert_eq!(target.count(), 1);
         assert_eq!(tc.balance(&accounts.user1), FUNDS);
-        assert_eq!(tc.balance(&contract_id), 0);
+        assert_eq!(crate::vote_fixtures::bond_custody(&tc, &contract_id), 0);
         assert_eq!(bond_held(&env, &contract_id), 0);
     }
 
@@ -5735,7 +5943,7 @@ mod tests {
             client.get_proposal(&proposal_id).bond_state,
             BondState::Posted
         );
-        assert_eq!(tc.balance(&contract_id), BOND);
+        assert_eq!(crate::vote_fixtures::bond_custody(&tc, &contract_id), BOND);
         assert_eq!(tc.balance(&accounts.user1), FUNDS - BOND);
         assert_eq!(bond_held(&env, &contract_id), BOND);
 
@@ -5749,7 +5957,7 @@ mod tests {
                 ProposalState::Succeeded
             );
             assert_eq!(mock_target.count(), 0);
-            assert_eq!(tc.balance(&contract_id), BOND);
+            assert_eq!(crate::vote_fixtures::bond_custody(&tc, &contract_id), BOND);
             assert_eq!(bond_held(&env, &contract_id), BOND);
         }
 
@@ -5767,7 +5975,7 @@ mod tests {
         );
         assert_eq!(mock_target.count(), 1);
         assert_eq!(tc.balance(&accounts.user1), FUNDS);
-        assert_eq!(tc.balance(&contract_id), 0);
+        assert_eq!(crate::vote_fixtures::bond_custody(&tc, &contract_id), 0);
         assert_eq!(bond_held(&env, &contract_id), 0);
         assert_eq!(
             client.try_execute(&proposal_id).unwrap_err().unwrap(),
@@ -5775,7 +5983,7 @@ mod tests {
         );
         assert_eq!(mock_target.count(), 1);
         assert_eq!(tc.balance(&accounts.user1), FUNDS);
-        assert_eq!(tc.balance(&contract_id), 0);
+        assert_eq!(crate::vote_fixtures::bond_custody(&tc, &contract_id), 0);
     }
 
     #[test]
@@ -6411,7 +6619,7 @@ mod tests {
     fn vote_receipts_are_independent_per_account_and_direction() {
         let (env, token, token_client, _contract_id, client, accounts, target_id) = fresh_bond!();
         StellarAssetClient::new(&env, &token).mint(&accounts.user2, &500);
-        client.checkpoint(&accounts.user2);
+        crate::vote_fixtures::lock_votes(&client, &accounts.user2);
         env.ledger().with_mut(|l| l.sequence_number += 1);
         let proposal_id = client.propose(
             &accounts.user1,
@@ -6542,6 +6750,53 @@ mod tests {
     }
 
     #[test]
+    fn get_config_summary_matches_getters_and_does_not_extend_ttl() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let contract_id = env.register(DaoGovernance, (&Address::generate(&env),));
+        let client = SorobanForgeDaoGovernanceClient::new(&env, &contract_id);
+        let token = Address::generate(&env);
+        let treasury = Address::generate(&env);
+        let gov = Address::generate(&env);
+
+        client.initialize(&token);
+
+        let initial = client.get_config_summary();
+        assert_eq!(initial.governance_token, Some(token.clone()));
+        assert_eq!(initial.governance, None);
+        assert_eq!(initial.policy, client.get_governance_policy());
+        assert!(!initial.bond_configured);
+        assert_eq!(initial.bond_token, None);
+        assert_eq!(initial.bond_amount, 0);
+        assert_eq!(initial.bond_treasury, None);
+        assert!(client.try_get_bond_config().is_err());
+
+        client.configure_bond(&token, &250, &treasury);
+        client.set_governance_address(&gov);
+        assert_eq!(client.get_config_summary().governance, None);
+        client.accept_governance_address(&gov);
+        client.set_governance_policy(&6_000, &100, &3_600);
+
+        // Advance ledger sequence so any implicit TTL bump would be observable.
+        let before_summary = client.get_config_summary();
+        let bond = client.get_bond_config();
+        assert_eq!(before_summary.governance_token, Some(token.clone()));
+        assert_eq!(before_summary.governance, Some(gov.clone()));
+        assert_eq!(before_summary.policy, client.get_governance_policy());
+        assert!(before_summary.bond_configured);
+        assert_eq!(before_summary.bond_token, Some(bond.token));
+        assert_eq!(before_summary.bond_amount, bond.amount);
+        assert_eq!(before_summary.bond_treasury, Some(bond.treasury));
+
+        env.ledger().with_mut(|l| l.sequence_number += 50_000);
+        let ttl_before = env.as_contract(&contract_id, || env.storage().instance().get_ttl());
+        let _ = client.get_config_summary();
+        let ttl_after = env.as_contract(&contract_id, || env.storage().instance().get_ttl());
+        assert_eq!(ttl_before, ttl_after);
+    }
+
+    #[test]
     fn get_bond_config_requires_configuration() {
         let (_env, client, _accounts, _target_id) = unbonded!();
         assert_eq!(
@@ -6582,7 +6837,7 @@ mod tests {
     fn propose_pulls_the_bond_into_contract_custody() {
         let (env, _token, tc, contract_id, client, accounts, target_id) = fresh_bond!();
         assert_eq!(tc.balance(&accounts.user1), FUNDS);
-        assert_eq!(tc.balance(&contract_id), 0);
+        assert_eq!(crate::vote_fixtures::bond_custody(&tc, &contract_id), 0);
 
         let proposal_id = client.propose(
             &accounts.user1,
@@ -6594,7 +6849,7 @@ mod tests {
         );
 
         assert_eq!(tc.balance(&accounts.user1), FUNDS - BOND);
-        assert_eq!(tc.balance(&contract_id), BOND);
+        assert_eq!(crate::vote_fixtures::bond_custody(&tc, &contract_id), BOND);
         assert_eq!(bond_held(&env, &contract_id), BOND);
 
         let proposal = client.get_proposal(&proposal_id);
@@ -6631,7 +6886,7 @@ mod tests {
             ForgeError::NotFound
         );
         assert_eq!(bond_held(&env, &contract_id), 0);
-        assert_eq!(tc.balance(&contract_id), 0);
+        assert_eq!(crate::vote_fixtures::bond_custody(&tc, &contract_id), 0);
         assert_eq!(tc.balance(&poor), BOND - 1);
     }
 
@@ -6661,7 +6916,7 @@ mod tests {
             ForgeError::NotFound
         );
         assert_eq!(bond_held(&env, &contract_id), i128::MAX);
-        assert_eq!(tc.balance(&contract_id), 0);
+        assert_eq!(crate::vote_fixtures::bond_custody(&tc, &contract_id), 0);
         assert_eq!(tc.balance(&accounts.user1), FUNDS);
     }
 
@@ -6685,7 +6940,7 @@ mod tests {
         env.ledger().set_timestamp(START + DURATION + 1);
         client.execute(&proposal_id); // Active -> Succeeded
                                       // Not terminal yet: the bond stays in custody.
-        assert_eq!(tc.balance(&contract_id), BOND);
+        assert_eq!(crate::vote_fixtures::bond_custody(&tc, &contract_id), BOND);
         assert_eq!(tc.balance(&accounts.user1), FUNDS - BOND);
 
         client.execute(&proposal_id); // Succeeded -> Executed, bond refunded
@@ -6698,7 +6953,7 @@ mod tests {
             BondState::Refunded
         );
         assert_eq!(tc.balance(&accounts.user1), FUNDS);
-        assert_eq!(tc.balance(&contract_id), 0);
+        assert_eq!(crate::vote_fixtures::bond_custody(&tc, &contract_id), 0);
         assert_eq!(bond_held(&env, &contract_id), 0);
     }
 
@@ -6713,7 +6968,7 @@ mod tests {
             &soroban_sdk::Vec::new(&env),
             &None,
         );
-        assert_eq!(tc.balance(&contract_id), BOND);
+        assert_eq!(crate::vote_fixtures::bond_custody(&tc, &contract_id), BOND);
 
         client.cancel_proposal(&proposal_id, &accounts.user1);
         assert_eq!(
@@ -6725,7 +6980,7 @@ mod tests {
             BondState::Refunded
         );
         assert_eq!(tc.balance(&accounts.user1), FUNDS);
-        assert_eq!(tc.balance(&contract_id), 0);
+        assert_eq!(crate::vote_fixtures::bond_custody(&tc, &contract_id), 0);
         assert_eq!(bond_held(&env, &contract_id), 0);
 
         // The cancelled state gates a second payout.
@@ -6735,7 +6990,7 @@ mod tests {
             .unwrap();
         assert_eq!(err, ForgeError::InvalidInput);
         assert_eq!(tc.balance(&accounts.user1), FUNDS);
-        assert_eq!(tc.balance(&contract_id), 0);
+        assert_eq!(crate::vote_fixtures::bond_custody(&tc, &contract_id), 0);
     }
 
     #[test]
@@ -6765,7 +7020,7 @@ mod tests {
         // The proposer keeps nothing back; the treasury takes the bond.
         assert_eq!(tc.balance(&accounts.user1), FUNDS - BOND);
         assert_eq!(tc.balance(&accounts.deployer), BOND);
-        assert_eq!(tc.balance(&contract_id), 0);
+        assert_eq!(crate::vote_fixtures::bond_custody(&tc, &contract_id), 0);
         assert_eq!(bond_held(&env, &contract_id), 0);
     }
 
@@ -6804,7 +7059,10 @@ mod tests {
         client.vote(&defeated, &accounts.user2, &false);
 
         // Baseline after posting and cancel: two bonds in custody (executed and defeated).
-        assert_eq!(tc.balance(&contract_id), BOND * 2);
+        assert_eq!(
+            crate::vote_fixtures::bond_custody(&tc, &contract_id),
+            BOND * 2
+        );
         assert_eq!(bond_held(&env, &contract_id), BOND * 2);
 
         env.ledger().set_timestamp(START + DURATION + 1);
@@ -6830,7 +7088,7 @@ mod tests {
         assert_eq!(tc.balance(&accounts.user3), FUNDS - BOND); // forfeited
         assert_eq!(tc.balance(&accounts.deployer), BOND); // treasury's cut
         assert_eq!(tc.balance(&accounts.validator), FUNDS); // untouched
-        assert_eq!(tc.balance(&contract_id), 0);
+        assert_eq!(crate::vote_fixtures::bond_custody(&tc, &contract_id), 0);
         assert_eq!(bond_held(&env, &contract_id), 0);
 
         // Conservation: nothing minted, nothing burned — the four funded
@@ -6840,7 +7098,7 @@ mod tests {
             + tc.balance(&accounts.user3)
             + tc.balance(&accounts.validator)
             + tc.balance(&accounts.deployer)
-            + tc.balance(&contract_id);
+            + crate::vote_fixtures::bond_custody(&tc, &contract_id);
         assert_eq!(total, FUNDS * 4);
     }
 
@@ -6860,7 +7118,7 @@ mod tests {
         client.execute(&proposal_id); // Active -> Succeeded
         client.execute(&proposal_id); // Succeeded -> Executed (refund paid)
 
-        assert_eq!(tc.balance(&contract_id), 0);
+        assert_eq!(crate::vote_fixtures::bond_custody(&tc, &contract_id), 0);
         assert_eq!(tc.balance(&accounts.user1), FUNDS);
 
         // Every further release attempt is state-gated and moves nothing.
@@ -6871,7 +7129,7 @@ mod tests {
             .unwrap_err()
             .unwrap();
         assert_eq!(err, ForgeError::InvalidInput);
-        assert_eq!(tc.balance(&contract_id), 0);
+        assert_eq!(crate::vote_fixtures::bond_custody(&tc, &contract_id), 0);
         assert_eq!(tc.balance(&accounts.user1), FUNDS);
         assert_eq!(bond_held(&env, &contract_id), 0);
         assert_eq!(
@@ -6914,7 +7172,7 @@ mod tests {
             BondState::Posted
         );
         assert_eq!(mock_target.count(), 0);
-        assert_eq!(tc.balance(&contract_id), BOND);
+        assert_eq!(crate::vote_fixtures::bond_custody(&tc, &contract_id), BOND);
         assert_eq!(tc.balance(&accounts.user1), FUNDS - BOND);
         assert_eq!(bond_held(&env, &contract_id), BOND);
     }
@@ -6951,7 +7209,7 @@ mod tests {
             BondState::Posted
         );
         assert_eq!(bond_held(&env, &contract_id), i128::MIN);
-        assert_eq!(tc.balance(&contract_id), BOND);
+        assert_eq!(crate::vote_fixtures::bond_custody(&tc, &contract_id), BOND);
         assert_eq!(tc.balance(&accounts.deployer), 0); // nothing forfeited
         assert_eq!(tc.balance(&accounts.user1), FUNDS - BOND);
     }
@@ -7109,7 +7367,7 @@ mod tests {
             ids_by_status(&client, ProposalState::Active),
             std::vec::Vec::<u64>::new()
         );
-        for _ in 0..DEFAULT_MAX_ACTIVE_PROPOSALS {
+        for _ in 0..5 {
             client.propose(
                 &accounts.user1,
                 &target_id,
@@ -7310,11 +7568,12 @@ mod tests {
     }
 
     #[test]
-    fn proposer_cooldown_enforced_at_boundary() {
+    fn proposal_cap_is_unlimited_by_default_and_enforced_at_boundary() {
         let (env, _token, _tc, _contract_id, client, accounts, target_id) = fresh_bond!();
+        assert_eq!(client.get_max_open_proposals(), None);
         assert_eq!(client.get_active_proposal_count(&accounts.user1), 0);
 
-        for _ in 0..DEFAULT_MAX_ACTIVE_PROPOSALS {
+        for _ in 0..6 {
             client.propose(
                 &accounts.user1,
                 &target_id,
@@ -7324,12 +7583,22 @@ mod tests {
                 &None,
             );
         }
-        assert_eq!(
-            client.get_active_proposal_count(&accounts.user1),
-            DEFAULT_MAX_ACTIVE_PROPOSALS
-        );
+        assert_eq!(client.get_active_proposal_count(&accounts.user1), 6);
 
-        // Exceeding the concurrent active proposals limit is rejected with ProposerCooldown.
+        client.set_max_open_proposals(&Some(7));
+        assert_eq!(client.get_max_open_proposals(), Some(7));
+
+        client.propose(
+            &accounts.user1,
+            &target_id,
+            &payload(&env),
+            &DURATION,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+        );
+        assert_eq!(client.get_active_proposal_count(&accounts.user1), 7);
+
+        // The configured boundary allows exactly seven proposals and rejects the next.
         let err = client
             .try_propose(
                 &accounts.user1,
@@ -7355,36 +7624,28 @@ mod tests {
         );
         assert_eq!(client.get_active_proposal_count(&accounts.user2), 1);
         assert!(id_u2 > 0);
+
+        client.set_max_open_proposals(&None);
+        assert_eq!(client.get_max_open_proposals(), None);
+        let id_u1 = client.propose(
+            &accounts.user1,
+            &target_id,
+            &payload(&env),
+            &DURATION,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+        );
+        assert!(id_u1 > 0);
     }
 
     #[test]
-    fn proposer_cooldown_decrements_on_cancel_and_execute() {
+    fn finalized_cancelled_and_expired_proposals_release_slots() {
         let (env, _token, _tc, _contract_id, client, accounts, target_id) = fresh_bond!();
-        let mut ids = std::vec::Vec::new();
-        for _ in 0..DEFAULT_MAX_ACTIVE_PROPOSALS {
-            ids.push(client.propose(
-                &accounts.user1,
-                &target_id,
-                &payload(&env),
-                &DURATION,
-                &soroban_sdk::Vec::new(&env),
-                &None,
-            ));
-        }
-        assert_eq!(
-            client.get_active_proposal_count(&accounts.user1),
-            DEFAULT_MAX_ACTIVE_PROPOSALS
-        );
+        client.set_max_open_proposals(&Some(1));
 
-        // Cancel one proposal: active count decreases by 1.
-        client.cancel_proposal(&ids[0], &accounts.user1);
-        assert_eq!(
-            client.get_active_proposal_count(&accounts.user1),
-            DEFAULT_MAX_ACTIVE_PROPOSALS - 1
-        );
-
-        // Now proposer can create a new proposal.
-        let new_id = client.propose(
+        // A passed proposal is finalized on the first execute call; its slot
+        // is free and successful target dispatch must not decrement it twice.
+        let finalized = client.propose(
             &accounts.user1,
             &target_id,
             &payload(&env),
@@ -7392,23 +7653,23 @@ mod tests {
             &soroban_sdk::Vec::new(&env),
             &None,
         );
-        assert_eq!(
-            client.get_active_proposal_count(&accounts.user1),
-            DEFAULT_MAX_ACTIVE_PROPOSALS
-        );
-        client.vote(&new_id, &accounts.user2, &true);
-
-        // Defeat one proposal: vote against, advance past deadline, execute.
-        client.vote(&ids[1], &accounts.user2, &false);
+        client.vote(&finalized, &accounts.user2, &true);
         env.ledger().set_timestamp(START + DURATION + 1);
-        client.execute(&ids[1]); // becomes Defeated
+        client.execute(&finalized);
         assert_eq!(
-            client.get_active_proposal_count(&accounts.user1),
-            DEFAULT_MAX_ACTIVE_PROPOSALS - 1
+            client.get_proposal(&finalized).state,
+            ProposalState::Succeeded
         );
+        assert_eq!(client.get_active_proposal_count(&accounts.user1), 0);
+        client.execute(&finalized);
+        assert_eq!(
+            client.get_proposal(&finalized).state,
+            ProposalState::Executed
+        );
+        assert_eq!(client.get_active_proposal_count(&accounts.user1), 0);
 
-        // Proposer can create another proposal.
-        let _another_id = client.propose(
+        // Cancellation returns the slot immediately.
+        let cancelled = client.propose(
             &accounts.user1,
             &target_id,
             &payload(&env),
@@ -7416,18 +7677,38 @@ mod tests {
             &soroban_sdk::Vec::new(&env),
             &None,
         );
+        client.cancel_proposal(&cancelled, &accounts.user1);
         assert_eq!(
-            client.get_active_proposal_count(&accounts.user1),
-            DEFAULT_MAX_ACTIVE_PROPOSALS
+            client.get_proposal(&cancelled).state,
+            ProposalState::Cancelled
         );
+        assert_eq!(client.get_active_proposal_count(&accounts.user1), 0);
 
-        // Execute new_id: since vote was cast and deadline elapsed, finalize and dispatch.
-        client.execute(&new_id); // Active -> Succeeded
-        client.execute(&new_id); // Succeeded -> Executed
-        assert_eq!(
-            client.get_active_proposal_count(&accounts.user1),
-            DEFAULT_MAX_ACTIVE_PROPOSALS - 1
+        // A proposal that expires without a majority is finalized as Defeated
+        // and also releases the slot.
+        let expired = client.propose(
+            &accounts.user1,
+            &target_id,
+            &payload(&env),
+            &DURATION,
+            &soroban_sdk::Vec::new(&env),
+            &None,
         );
+        env.ledger().set_timestamp(START + 2 * DURATION + 2);
+        client.execute(&expired);
+        assert_eq!(client.get_proposal(&expired).state, ProposalState::Defeated);
+        assert_eq!(client.get_active_proposal_count(&accounts.user1), 0);
+
+        let next = client.propose(
+            &accounts.user1,
+            &target_id,
+            &payload(&env),
+            &DURATION,
+            &soroban_sdk::Vec::new(&env),
+            &None,
+        );
+        assert!(next > expired);
+        assert_eq!(client.get_active_proposal_count(&accounts.user1), 1);
     }
 
     // ------------------------------------------------------------------
@@ -7895,7 +8176,7 @@ mod tests {
             BondState::Forfeited
         );
         assert_eq!(tc.balance(&accounts.deployer), BOND);
-        assert_eq!(tc.balance(&contract_id), 0);
+        assert_eq!(crate::vote_fixtures::bond_custody(&tc, &contract_id), 0);
         assert_eq!(bond_held(&env, &contract_id), 0);
 
         // Vetoed proposal cannot be executed or vetoed again.
@@ -7960,7 +8241,9 @@ mod tests {
 
         // Unauthenticated veto call is rejected when auths are not mocked.
         let env_strict = Env::default();
-        let id_strict = env_strict.register(DaoGovernance, ());
+        env_strict.mock_all_auths(); // the constructor needs the admin's signature
+        let id_strict = env_strict.register(DaoGovernance, (&Address::generate(&env_strict),));
+        env_strict.set_auths(&[]);
         let client_strict = DaoGovernanceClient::new(&env_strict, &id_strict);
         let token_strict = Address::generate(&env_strict);
         client_strict.initialize(&token_strict);
@@ -8081,7 +8364,7 @@ mod tests {
         let prep = |weight: i128| {
             let voter = Address::generate(&env);
             token_sac.mint(&voter, &weight);
-            client.checkpoint(&voter);
+            crate::vote_fixtures::lock_votes(&client, &voter);
             voter
         };
         let (v51, v49, v50a, v50b) = (prep(51), prep(49), prep(50), prep(50));
@@ -8115,8 +8398,8 @@ mod tests {
         let v_def_against = soroban_sdk::Address::generate(&env);
         token_sac.mint(&v_def_for, &501);
         token_sac.mint(&v_def_against, &499);
-        client.checkpoint(&v_def_for);
-        client.checkpoint(&v_def_against);
+        crate::vote_fixtures::lock_votes(&client, &v_def_for);
+        crate::vote_fixtures::lock_votes(&client, &v_def_against);
         env.ledger().with_mut(|l| l.sequence_number += 1);
 
         let p_default = client.propose(
@@ -8146,8 +8429,8 @@ mod tests {
         let v_against = soroban_sdk::Address::generate(&env);
         token_sac.mint(&v_for, &600);
         token_sac.mint(&v_against, &400);
-        client.checkpoint(&v_for);
-        client.checkpoint(&v_against);
+        crate::vote_fixtures::lock_votes(&client, &v_for);
+        crate::vote_fixtures::lock_votes(&client, &v_against);
         env.ledger().with_mut(|l| l.sequence_number += 1);
         let p_exact = client.propose(
             &accounts.user1,
@@ -8177,8 +8460,8 @@ mod tests {
         let v_against_high = soroban_sdk::Address::generate(&env);
         token_sac.mint(&v_for_low, &599);
         token_sac.mint(&v_against_high, &401);
-        client.checkpoint(&v_for_low);
-        client.checkpoint(&v_against_high);
+        crate::vote_fixtures::lock_votes(&client, &v_for_low);
+        crate::vote_fixtures::lock_votes(&client, &v_against_high);
         env.ledger().with_mut(|l| l.sequence_number += 1);
         let p_below = client.propose(
             &accounts.user1,
@@ -8224,3 +8507,40 @@ mod vote_transfer_props;
 
 #[cfg(test)]
 mod snapshot_tests;
+
+/// Shared helpers for tests that need voting weight.
+#[cfg(test)]
+mod vote_fixtures {
+    use super::*;
+    use soroban_sdk::token::{StellarAssetClient, TokenClient};
+
+    /// Lock as many governance tokens for `account` as its wallet holds,
+    /// minting the locked part so wallet assertions keep their values.
+    /// Needs mocked authorization.
+    pub fn lock_votes(client: &SorobanForgeDaoGovernanceClient, account: &Address) {
+        let env = &client.env;
+        let token = env.as_contract(&client.address, || {
+            DaoGovernance::governance_token_impl(env).unwrap()
+        });
+        let missing = TokenClient::new(env, &token).balance(account) - client.get_deposit(account);
+        StellarAssetClient::new(env, &token).mint(account, &missing);
+        client.deposit_votes(account, &missing);
+    }
+
+    /// The contract's `token` balance excluding locked votes: what bonds hold.
+    pub fn bond_custody(token: &TokenClient, contract: &Address) -> i128 {
+        let env = &token.env;
+        let (governance_token, total) = env.as_contract(contract, || {
+            (
+                DaoGovernance::governance_token_impl(env).ok(),
+                DaoGovernance::total_deposits_impl(env),
+            )
+        });
+        let locked = if governance_token == Some(token.address.clone()) {
+            total
+        } else {
+            0
+        };
+        token.balance(contract) - locked
+    }
+}

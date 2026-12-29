@@ -89,7 +89,7 @@ fn setup() -> World {
     let seller = Address::generate(&env);
     StellarAssetClient::new(&env, &token).mint(&payer, &1_000_000_i128);
 
-    let contract_id = env.register(MarketplaceRoyalties, ());
+    let contract_id = env.register(MarketplaceRoyalties, (&Address::generate(&env),));
     let client = SorobanForgeMarketplaceRoyaltiesClient::new(&env, &contract_id);
     client.set_royalty(&collection, &recipient, &500_u32);
     client.set_max_royalty_cap(&collection, &600_u32);

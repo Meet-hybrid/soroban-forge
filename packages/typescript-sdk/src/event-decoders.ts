@@ -455,10 +455,6 @@ export const MARKETPLACE_EVENT_SPECS = {
 } as const;
 
 export const DAO_EVENT_SPECS = {
-  BalanceCheckpointed: {
-    topics: 1,
-    fields: { account: "address", ledger: "u32", balance: "i128" },
-  },
   BondPosted: {
     topics: 1,
     fields: { proposal_id: "u64", token: "address", amount: "i128" },
@@ -552,6 +548,14 @@ export const DAO_EVENT_SPECS = {
       new_support: "bool",
       weight: "i128",
     },
+  },
+  VotesDeposited: {
+    topics: 1,
+    fields: { account: "address", amount: "i128", balance: "i128" },
+  },
+  VotesWithdrawn: {
+    topics: 1,
+    fields: { account: "address", amount: "i128", balance: "i128" },
   },
 } as const;
 

@@ -18,6 +18,8 @@ const XDR_LIMITS: xdr::Limits = xdr::Limits {
     depth: 500,
     len: 0x1_000_000,
 };
+/// Fixed, so it does not shift the generated addresses in the fixture.
+const UPGRADE_ADMIN: &str = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
 const FIXTURE_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../indexer/fixtures");
 const FIXTURE_FILE: &str = "vesting-events.json";
 
@@ -48,7 +50,7 @@ fn capture(env: &Env, contract: &Address, events: &mut Vec<Value>) {
 fn generate() -> Value {
     let env = Env::default();
     env.mock_all_auths();
-    let contract = env.register(Vesting, ());
+    let contract = env.register(Vesting, (&Address::from_str(&env, UPGRADE_ADMIN),));
     let client = SorobanForgeVestingClient::new(&env, &contract);
     let accounts = TestAccounts::generate(&env);
     let funder = accounts.user1;

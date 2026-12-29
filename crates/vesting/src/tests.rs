@@ -28,7 +28,7 @@ macro_rules! setup {
         let sac = TestSac::new(&env);
         let token = sac.token.clone();
         let token_client = sac.client();
-        let contract_id = env.register(Vesting, ());
+        let contract_id = env.register(Vesting, (&Address::generate(&env),));
         let client = SorobanForgeVestingClient::new(&env, &contract_id);
         let accounts = TestAccounts::generate(&env);
         // Give the funder the allocation: creating a schedule pulls the

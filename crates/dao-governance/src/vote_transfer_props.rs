@@ -39,7 +39,7 @@ proptest! {
     })]
 
     #[test]
-    fn tallies_match_capped_snapshot_weight_under_transfers(steps in actions()) {
+    fn tallies_match_locked_weight_under_transfers(steps in actions()) {
         let env = Env::default();
         env.mock_all_auths();
         let proposer = Address::generate(&env);
@@ -49,13 +49,13 @@ proptest! {
         let token_client = TokenClient::new(&env, &token);
         let voters: [Address; VOTERS] = core::array::from_fn(|_| Address::generate(&env));
         mint.mint(&proposer, &(PROPOSALS as i128));
-        let dao = env.register(DaoGovernance, ());
+        let dao = env.register(DaoGovernance, (&Address::generate(&env),));
         let client = SorobanForgeDaoGovernanceClient::new(&env, &dao);
         client.configure_bond(&token, &1, &treasury);
         client.initialize(&token);
         for voter in &voters {
             mint.mint(voter, &INITIAL_BALANCE);
-            client.checkpoint(voter);
+            crate::vote_fixtures::lock_votes(&client, voter);
         }
         env.ledger().with_mut(|l| l.sequence_number += 1);
         let target = env.register(MockTarget, ());
@@ -85,10 +85,10 @@ proptest! {
                 }
                 Action::Vote(proposal, voter, support) => {
                     let result = client.try_vote(&proposals[proposal], &voters[voter], &support);
-                    // Weight is the creation-time snapshot (INITIAL_BALANCE),
-                    // capped by what the voter still holds.
-                    let weight = balances[voter].min(INITIAL_BALANCE);
-                    if receipts[proposal][voter].is_some() || weight == 0 {
+                    // Weight is the locked balance at creation; wallet
+                    // transfers never change it.
+                    let weight = INITIAL_BALANCE;
+                    if receipts[proposal][voter].is_some() {
                         prop_assert_eq!(result, Err(Ok(ForgeError::InvalidInput)));
                     } else {
                         prop_assert_eq!(result, Ok(Ok(())));

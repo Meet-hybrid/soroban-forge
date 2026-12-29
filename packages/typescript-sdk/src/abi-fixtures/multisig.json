@@ -3,6 +3,20 @@
   "contract": "soroban-forge-multi-sig-wallet",
   "functions": [
     {
+      "name": "__constructor",
+      "inputs": [
+        {
+          "name": "owners",
+          "type": "vec<address>"
+        },
+        {
+          "name": "threshold",
+          "type": "u32"
+        }
+      ],
+      "outputs": []
+    },
+    {
       "name": "add_owner",
       "inputs": [
         {
@@ -72,6 +86,18 @@
         {
           "name": "submitter",
           "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "cancel_upgrade",
+      "inputs": [
+        {
+          "name": "approvers",
+          "type": "vec<address>"
         }
       ],
       "outputs": [
@@ -428,6 +454,18 @@
       ]
     },
     {
+      "name": "migrate",
+      "inputs": [
+        {
+          "name": "approvers",
+          "type": "vec<address>"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
       "name": "pause_wallet",
       "inputs": [
         {
@@ -437,6 +475,13 @@
       ],
       "outputs": [
         "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "pending_upgrade",
+      "inputs": [],
+      "outputs": [
+        "option<u32>"
       ]
     },
     {
@@ -584,6 +629,13 @@
       ]
     },
     {
+      "name": "storage_version",
+      "inputs": [],
+      "outputs": [
+        "u32"
+      ]
+    },
+    {
       "name": "submit",
       "inputs": [
         {
@@ -677,6 +729,26 @@
         {
           "name": "tx_id",
           "type": "u64"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "upgrade",
+      "inputs": [
+        {
+          "name": "approvers",
+          "type": "vec<address>"
+        },
+        {
+          "name": "wasm_hash",
+          "type": "bytesN"
+        },
+        {
+          "name": "target_version",
+          "type": "u32"
         }
       ],
       "outputs": [

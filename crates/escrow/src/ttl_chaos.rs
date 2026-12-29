@@ -65,7 +65,7 @@ impl<'a> EscrowTarget<'a> {
         let accounts = TestAccounts::generate(env);
         StellarAssetClient::new(env, &token).mint(&accounts.user1, &AMOUNT);
 
-        let contract_id = env.register(Escrow, ());
+        let contract_id = env.register(Escrow, (&Address::generate(env),));
         let client = SorobanForgeEscrowClient::new(env, &contract_id);
 
         Self {

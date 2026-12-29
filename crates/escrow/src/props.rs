@@ -72,7 +72,7 @@ fn setup_world() -> World {
     let sac = env.register_stellar_asset_contract_v2(admin);
     let token = sac.address();
 
-    let escrow = env.register(Escrow, ());
+    let escrow = env.register(Escrow, (&Address::generate(&env),));
 
     World {
         token,
@@ -769,7 +769,7 @@ fn setup_basket_world(mint_b: bool) -> BasketWorld {
     let buyer = Address::generate(&env);
     let seller = Address::generate(&env);
     let arbiter = Address::generate(&env);
-    let escrow = env.register(Escrow, ());
+    let escrow = env.register(Escrow, (&Address::generate(&env),));
     let w = BasketWorld {
         env,
         token_a,
@@ -1134,7 +1134,7 @@ fn setup_multi_party_world() -> MultiPartyWorld {
     let admin = Address::generate(&env);
     let sac = env.register_stellar_asset_contract_v2(admin);
     let token = sac.address();
-    let escrow = env.register(Escrow, ());
+    let escrow = env.register(Escrow, (&Address::generate(&env),));
 
     let buyer1 = Address::generate(&env);
     let buyer2 = Address::generate(&env);

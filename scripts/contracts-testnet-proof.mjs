@@ -93,12 +93,12 @@ function balance(id) {
   }
 }
 
-function deploy(name) {
+function deploy(name, constructorArgs = ["--admin", addr.deployer]) {
   const path = join(opts["wasm-dir"], `soroban_forge_${name}.wasm`);
   const sha256 = createHash("sha256").update(readFileSync(path)).digest("hex");
   for (let attempt = 1; ; attempt++) {
     const run = spawnSync("stellar", ["contract", "deploy", "--wasm", path,
-      "--source", `${opts.prefix}-deployer`, "--network", "testnet"], { encoding: "utf8" });
+      "--source", `${opts.prefix}-deployer`, "--network", "testnet", "--", ...constructorArgs], { encoding: "utf8" });
     if (run.status === 0) {
       const txs = [...new Set(run.stderr.match(/[0-9a-f]{64}/g) ?? [])].filter((h) => h !== sha256);
       return { contract_id: run.stdout.trim().split("\n").pop(), wasm: `soroban_forge_${name}.wasm`, wasm_sha256: sha256, deploy_txs: txs };
@@ -279,9 +279,8 @@ if (run("vesting")) {
 
 // ------------------------------------------------------- multi-sig wallet
 if (run("multi_sig_wallet")) {
-  const id = section("multi_sig_wallet", deploy("multi_sig_wallet"));
-  await step("multi_sig_wallet", "initialize: 3 owners, threshold 2", multisig, id, "deployer", "initialize",
-    { owners: [addr.buyer, addr.seller, addr.arbiter], threshold: 2 });
+  const id = section("multi_sig_wallet", deploy("multi_sig_wallet",
+    ["--owners", JSON.stringify([addr.buyer, addr.seller, addr.arbiter]), "--threshold", "2"]));
   await step("multi_sig_wallet", "deposit 100 XLM", multisig, id, "deployer", "deposit",
     { token: TOKEN, from: addr.deployer, amount: 100n * XLM });
   receipt.contracts.multi_sig_wallet.balances.after_deposit = balance(id).toString();

@@ -25,7 +25,7 @@ impl Fixture {
         let env = Env::default();
         env.mock_all_auths();
         env.ledger().set_timestamp(1_000_000);
-        let contract = env.register(Escrow, ());
+        let contract = env.register(Escrow, (&Address::generate(&env),));
         let buyer = Address::generate(&env);
         let token = env
             .register_stellar_asset_contract_v2(Address::generate(&env))

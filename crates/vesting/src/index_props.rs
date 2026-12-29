@@ -21,7 +21,7 @@ impl World {
         let env = Env::default();
         env.mock_all_auths();
         let accounts: [Address; 5] = core::array::from_fn(|_| Address::generate(&env));
-        let contract = env.register(Vesting, ());
+        let contract = env.register(Vesting, (&Address::generate(&env),));
         let token = env
             .register_stellar_asset_contract_v2(accounts[0].clone())
             .address();

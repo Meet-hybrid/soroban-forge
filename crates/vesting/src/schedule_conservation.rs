@@ -250,7 +250,7 @@ fn run_conservation_trace(is_linear: bool, trace: &[VestingAction]) -> Result<()
     let token = env.register_stellar_asset_contract_v2(admin).address();
     StellarAssetClient::new(&env, &token).mint(&funder, &INITIAL_MINT);
 
-    let contract = env.register(Vesting, ());
+    let contract = env.register(Vesting, (&Address::generate(&env),));
     let client = SorobanForgeVestingClient::new(&env, &contract);
 
     let beneficiaries = vec![

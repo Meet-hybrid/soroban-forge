@@ -22,6 +22,7 @@ mod royalty_settlement;
 mod vesting_subscription;
 mod wallet_escrow_settlement;
 mod wallet_subscription_settlement;
+mod wasm_upgrade;
 
 /// Helper to create a test environment for composition tests.
 fn setup_env() -> (Env, soroban_forge_test_utils::TestAccounts) {

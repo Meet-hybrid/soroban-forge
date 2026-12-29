@@ -53,6 +53,7 @@ These values are checked by the governance policy tests in
 fn initialize(governance_token) -> Result<(), ForgeError>
 fn configure_bond(token, amount, treasury) -> Result<(), ForgeError>
 fn get_bond_config() -> Result<BondConfig, ForgeError>
+fn get_config_summary() -> GovernanceConfigSummary
 fn configure_category_rules(rules) -> Result<(), ForgeError>
 fn get_category_rules(category) -> Result<CategoryRules, ForgeError>
 fn propose(proposer, target, action, duration) -> Result<u64, ForgeError>
@@ -73,7 +74,10 @@ fn get_active_proposal_count(proposer) -> u32
 fn touch_ttl(proposal_id) -> Result<(), ForgeError>
 fn delegate(from, to) -> Result<(), ForgeError>
 fn undelegate(from) -> Result<(), ForgeError>
-fn checkpoint(account) -> Result<i128, ForgeError>
+fn deposit_votes(account, amount) -> Result<i128, ForgeError>
+fn withdraw_votes(account, amount) -> Result<i128, ForgeError>
+fn get_deposit(account) -> i128
+fn get_total_deposits() -> i128
 fn get_snapshot_balance(proposal_id, account) -> Result<i128, ForgeError>
 fn get_voting_power_at(proposal_id, account) -> Result<i128, ForgeError>
 ```
@@ -83,7 +87,7 @@ voting; a second call returns `ForgeError::AlreadyInitialized`. `action` is
 forwarded as a single `Bytes` argument to the target contract's `execute`
 entrypoint. Each voter may vote once, and the voter's creation-time snapshot
 weight (see [Snapshot voting and delegation](#snapshot-voting-and-delegation))
-is added to the selected tally. A zero-balance vote is
+is added to the selected tally. A zero-weight vote is
 rejected with `ForgeError::InvalidInput`. Finalisation still requires a
 strict weighted majority. After the deadline, the first `execute` call finalises the vote; a
 succeeded proposal is then dispatched by a subsequent permissionless
@@ -158,8 +162,8 @@ Transition rules enforced by the contract:
 
 - `vote` requires the proposal to be `Active` and the deadline not yet
   reached (`ForgeError::DeadlineReached` otherwise). It requires the voter to
-  authorize, reads their SEP-41 balance, and adds that weight; one vote per
-  voter regardless of balance. Voting before `initialize` returns
+  authorize and adds the weight they had locked before the proposal was
+  created, plus unspent delegated weight; one vote per voter. Voting before `initialize` returns
   `ForgeError::NotInitialized`.
 - `revise_vote` lets a voter who has already cast a vote change its direction
   (for → against, or against → for) while the proposal is still `Active` and
@@ -196,7 +200,7 @@ trails. It returns the `VoteReceipt` recorded when the vote was cast:
 struct VoteReceipt {
     has_voted: bool,
     support: Option<bool>, // Some(true) = for, Some(false) = against
-    weight: i128,          // governance-token balance at vote time
+    weight: i128,          // locked snapshot weight, including delegations
 }
 ```
 
@@ -245,14 +249,15 @@ requires no authorization and makes no storage writes.
 The index records first votes cast after the feature is installed. Earlier
 votes remain accessible as before through `has_voted` and `get_vote_receipt`.
 
-## Proposer cooldown and active proposal limit
+## Open proposal limit per proposer
 
-To bound proposal creation rates and prevent spam, the contract enforces a concurrent active proposal limit:
+Governance can limit how many proposals one proposer has open at a time. There is no limit by default.
 
-- **Active limit**: Each proposer can have at most `DEFAULT_MAX_ACTIVE_PROPOSALS = 5` concurrent active proposals.
-- **Enforcement**: Calling `propose` when the proposer already has 5 active proposals returns `ForgeError::ProposerCooldown`.
-- **Accounting**: The active count increments on a successful `propose` and decrements when a proposal reaches a terminal state (`Cancelled` via `cancel_proposal`, or `Defeated` / `Executed` via `execute`).
-- **Read-only view**: `get_active_proposal_count(proposer: Address) -> u32` returns the current number of active proposals for `proposer` with zero auth requirements and no state mutations.
+- **Setting the limit**: `set_max_open_proposals(maximum: Option<u32>)` requires governance authorization. `None` removes the limit. `get_max_open_proposals()` returns the current setting.
+- **Enforcement**: Calling `propose` when the proposer is at the limit returns `ForgeError::ProposerCooldown`. A lower limit does not affect proposals that are already open.
+- **Accounting**: The open count increments on a successful `propose` and decrements once, when voting is finalized via `execute` (`Succeeded` or `Defeated`) or the proposal is cancelled. A passed proposal that is later executed, expired or vetoed does not decrement it again.
+- **Upgrading**: Earlier versions had a fixed limit of 5 and freed the slot on execution. A proposal that had already passed, but not been executed, when a contract was upgraded keeps its slot, so allow for those when setting a limit.
+- **Read-only view**: `get_active_proposal_count(proposer: Address) -> u32` returns the current number of open proposals for `proposer` with zero auth requirements and no state mutations.
 
 ## Proposal bonds
 
@@ -382,9 +387,9 @@ A full lifecycle, from deployment to on-chain effect:
    `BondPosted`. The proposer's signature covers the nested bond pull.
 
 3. **Vote.** Each member calls `vote(&proposal_id, &voter, &support)` once.
-   The contract reads the voter's current governance-token balance and adds
-   it to `for_votes` or `against_votes`, emits `VoteCast` with that weight,
-   and rejects zero-balance voters, duplicate votes, votes after the deadline,
+   Members lock tokens with `deposit_votes` before the proposal is created.
+   The contract adds the voter's snapshot weight to `for_votes` or `against_votes`, emits `VoteCast` with that weight,
+   and rejects voters with no weight, duplicate votes, votes after the deadline,
    and votes on non-`Active` proposals. A voter may subsequently change
    direction by calling `revise_vote(&proposal_id, &voter, &new_support)`
    before the deadline; the original weight is moved between tally sides and
@@ -430,10 +435,10 @@ monitoring, each keyed by the standard `proposal_id` topic:
 - **`SnapshotRecorded`** — emitted by `propose` after the bond is posted.
   - Topics: `proposal_id: u64`
   - Data: `snapshot_ledger: u32`
-- **`BalanceCheckpointed`** — emitted by the public `checkpoint` call
-  (automatic checkpoints in `vote`/`delegate`/`undelegate` are silent).
+- **`VotesDeposited`** / **`VotesWithdrawn`** — emitted by `deposit_votes` /
+  `withdraw_votes`.
   - Topics: `account: Address`
-  - Data: `ledger: u32`, `balance: i128`
+  - Data: `amount: i128`, `balance: i128` (the account's new locked balance)
 - **`Delegated`** / **`Undelegated`** — emitted by `delegate` / `undelegate`.
   - Topics: `from: Address`
   - Data: `to: Address` (`Delegated` only)
@@ -463,21 +468,26 @@ Proposal records (`DataKey::Proposal(u64)`) are stored in persistent storage. `D
 
 ## Snapshot voting and delegation
 
-SEP-41 tokens expose no historical balances, so the DAO keeps its own
-per-account balance checkpoints and fixes vote weight against them.
+Voting weight comes only from governance tokens locked in the DAO contract.
+SEP-41 transfers do not notify the DAO, so a record of wallet balances could
+count the same tokens for two accounts. Locked tokens cannot move without the
+contract seeing it.
 
 **Model**
 
+- `deposit_votes(account, amount)` moves tokens from the account into the
+  contract. `withdraw_votes(account, amount)` returns them at any time. Both
+  need the account's authorization, and both record a checkpoint of the locked
+  balance.
 - `propose` records the creation ledger (`get_proposal_snapshot`) and emits
   `SnapshotRecorded`.
-- `checkpoint(account)` is permissionless and records the account's live token
-  balance at the current ledger (emits `BalanceCheckpointed`). `vote`,
-  `vote_abstain`, `delegate` and `undelegate` also checkpoint the caller silently.
-- An account's weight on a proposal is its latest checkpoint taken **strictly
-  before** the creation ledger, capped by its live balance at vote time
-  (`get_snapshot_balance`). Tokens received, minted or moved after creation add
-  nothing, and tokens moved away reduce weight, so a token can never be counted
-  twice.
+- An account's weight on a proposal is its locked balance at the last
+  checkpoint taken **strictly before** the creation ledger
+  (`get_snapshot_balance`). Later deposits, withdrawals and transfers do not
+  change it, so a holder may withdraw after creation and still vote.
+- Deposits and bonds may use the same token. They are accounted separately
+  (`get_total_deposits` covers deposits only), and a withdrawal can never take
+  more than the account locked.
 - `delegate(from, to)` / `undelegate(from)` require `from`'s authorization.
   Self-delegation, cycles and chains longer than `MAX_DELEGATION_DEPTH` (8) are
   rejected. A delegator cannot vote directly while delegated. A delegate's
@@ -490,24 +500,23 @@ per-account balance checkpoints and fixes vote weight against them.
   receive that weight. Delegation changes apply to later votes and proposals;
   they never change a recorded receipt or tally.
 - `vote_abstain` (and its alias `abstain_vote`) uses the same snapshot weight
-  and spends it the same way, and checkpoints the caller. Abstain weight counts
+  and spends it the same way. Abstain weight counts
   toward participation only.
 - Bond custody, dependency checks and execution are unchanged. `revise_vote`
   keeps the weight locked in the receipt.
 
 **Limits**
 
-- An account with no checkpoint before a proposal's creation ledger has zero
-  weight on it and `vote` fails with `InvalidInput`. Holders should call
-  `checkpoint` (or vote/delegate once) ahead of proposals; keepers may
-  checkpoint on their behalf.
-- A checkpoint in the same ledger as `propose` does not count.
-- Each account keeps at most `MAX_CHECKPOINTS` (16) checkpoints; the oldest is
-  dropped, so very old proposals may lose the snapshot for an account.
-- The weight cap uses the live balance, so a holder who sells after creation
-  loses weight (never gains it).
-- Proposals created before this version have no recorded snapshot and keep
-  using the live balance.
+- Tokens must be locked in an earlier ledger than the proposal. Otherwise the
+  account has no weight on it and `vote` fails with `InvalidInput`.
+- Each account keeps at most `MAX_CHECKPOINTS` (16) checkpoints and the oldest
+  is dropped, so an account that changes its deposit often may lose weight on
+  older proposals. It never gains weight.
+- `get_voting_power` and the minimum proposer power use the current locked
+  balance, not the wallet balance.
+- **Upgrading:** nobody has a deposit yet when this version is installed, so
+  proposals already open accept no further votes. Let open votes finish first,
+  and ask holders to deposit before the next proposal.
 - Delegator walks are bounded only by `MAX_DELEGATION_DEPTH`, not by breadth.
 
 `propose`, `vote`, `execute`, and `cancel_proposal` extend proposal persistent storage TTL on every write to a 30-day horizon (`30 * DAY_IN_LEDGERS = 518,400` ledgers).

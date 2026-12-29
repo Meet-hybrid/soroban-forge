@@ -27,9 +27,9 @@ fn dao_proposal_resolves_disputed_escrow() {
         .address();
     let token_admin = StellarAssetClient::new(&env, &token_id);
     let token = TokenClient::new(&env, &token_id);
-    let escrow_id = env.register(Escrow, ());
+    let escrow_id = env.register(Escrow, (&Address::generate(&env),));
     let escrow = SorobanForgeEscrowClient::new(&env, &escrow_id);
-    let dao_id = env.register(DaoGovernance, ());
+    let dao_id = env.register(DaoGovernance, (&Address::generate(&env),));
     let dao = SorobanForgeDaoGovernanceClient::new(&env, &dao_id);
     let resolver_id = env.register(EscrowDaoResolver, ());
     let resolver = EscrowDaoResolverClient::new(&env, &resolver_id);
@@ -84,9 +84,9 @@ fn dao_proposal_resolves_disputed_escrow() {
     assert_balances(&token, minted, &holders, &escrow_funded);
 
     resolver.initialize(&escrow_id, &escrow_number);
-    // Vote weight is snapshotted at proposal creation, so the voter needs a
-    // checkpoint from an earlier ledger.
-    dao.checkpoint(&accounts.validator);
+    // Vote weight is snapshotted at proposal creation, so the voter locks
+    // tokens in an earlier ledger.
+    dao.deposit_votes(&accounts.validator, &1);
     env.ledger().with_mut(|l| l.sequence_number += 1);
     let action = Bytes::from_slice(&env, b"resolve-in-favor-of-seller");
     let proposal_id = dao.propose(
@@ -97,7 +97,8 @@ fn dao_proposal_resolves_disputed_escrow() {
         &soroban_sdk::Vec::new(&env),
         &None,
     );
-    let bond_posted = [0, 0, 0, 0, 1, 0, 0, 0, ESCROW_AMOUNT, PROPOSAL_BOND, 0];
+    // The DAO holds the bond plus the validator's locked token.
+    let bond_posted = [0, 0, 0, 0, 0, 0, 0, 0, ESCROW_AMOUNT, PROPOSAL_BOND + 1, 0];
     assert_balances(&token, minted, &holders, &bond_posted);
 
     dao.vote(&proposal_id, &accounts.validator, &true);
@@ -137,7 +138,7 @@ fn dao_proposal_resolves_disputed_escrow() {
     assert_eq!(proposal.state, ProposalState::Executed);
     assert_eq!(proposal.bond_state, BondState::Refunded);
     assert_eq!(escrow.get_status(&escrow_number), EscrowStatus::Completed);
-    let resolved = [0, PROPOSAL_BOND, ESCROW_AMOUNT, 0, 1, 0, 0, 0, 0, 0, 0];
+    let resolved = [0, PROPOSAL_BOND, ESCROW_AMOUNT, 0, 0, 0, 0, 0, 0, 1, 0];
     assert_balances(&token, minted, &holders, &resolved);
 }
 

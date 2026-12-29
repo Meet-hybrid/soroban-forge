@@ -207,12 +207,9 @@ smoke_contract() {
     multi-sig-wallet)
       [ -n "${OWNER1_IDENTITY:-}" ] && [ -n "${OWNER2_IDENTITY:-}" ] || fail "multi-sig smoke requires OWNER1_IDENTITY, OWNER2_IDENTITY"
       owner1="$(identity_address "$OWNER1_IDENTITY")"; owner2="$(identity_address "$OWNER2_IDENTITY")"
-      r="$(invoke "$id" "$OWNER1_IDENTITY" wallet initialize --owners "[$owner1,$owner2]" --threshold 1)"
-      tx="$(printf '%s\n' "$r" | sed -n '1p')"
-      assert_transaction "$contract_name" "$tx"
       threshold="$(invoke "$id" "$OWNER1_IDENTITY" wallet get_threshold | tail -1 | tr -d '[:space:]')"
-      [ -n "$threshold" ] || fail "multi-sig smoke: get_threshold returned no state"
-      SMOKE_TX="$tx"; SMOKE_EVENTS='["wallet_initialized"]'; SMOKE_STATE="threshold $threshold"
+      [ "$threshold" = "2" ] || fail "multi-sig smoke: constructor threshold mismatch: $threshold"
+      SMOKE_TX="constructor"; SMOKE_EVENTS='["wallet_initialized"]'; SMOKE_STATE="threshold $threshold"
       SMOKE_READ_METHOD="get_threshold"; SMOKE_READ_ARGS='[]'
       ;;
     dao-governance)
@@ -321,8 +318,20 @@ for spec in "${PACKAGES[@]}"; do
   [ -f "$wasm_path" ] || fail "$name artifact missing: $wasm_path"
   cid="$(id_for_key "$key")"
   if [ -z "$cid" ]; then
-    cid="$(stellar contract deploy --wasm "$wasm_path" --source-account "$SOURCE_IDENTITY" --rpc-url "$RPC_URL" --network-passphrase "$NETWORK_PASSPHRASE" 2>&1 | tail -1)" \
-      || fail "$name deployment failed"
+    source_address="$(identity_address "$SOURCE_IDENTITY")"
+    case "$key" in
+      multi-sig-wallet)
+        [ -n "${OWNER1_IDENTITY:-}" ] && [ -n "${OWNER2_IDENTITY:-}" ] || fail "multi-sig constructor requires OWNER1_IDENTITY, OWNER2_IDENTITY"
+        owner1="$(identity_address "$OWNER1_IDENTITY")"
+        owner2="$(identity_address "$OWNER2_IDENTITY")"
+        cid="$(stellar contract deploy --wasm "$wasm_path" --source-account "$SOURCE_IDENTITY" --rpc-url "$RPC_URL" --network-passphrase "$NETWORK_PASSPHRASE" -- --owners "[${owner1},${owner2}]" --threshold 2 2>&1 | tail -1)" \
+          || fail "$name deployment failed"
+        ;;
+      *)
+        cid="$(stellar contract deploy --wasm "$wasm_path" --source-account "$SOURCE_IDENTITY" --rpc-url "$RPC_URL" --network-passphrase "$NETWORK_PASSPHRASE" -- --admin "$source_address" 2>&1 | tail -1)" \
+          || fail "$name deployment failed"
+        ;;
+    esac
     [[ "$cid" =~ ^[A-Z0-9]+$ ]] || fail "$name deployment did not return a contract id"
   fi
   printf '%s: %s\n' "$name" "$cid"

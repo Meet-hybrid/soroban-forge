@@ -142,8 +142,34 @@ pub struct RoyaltyShare {
 }
 
 /// Public interface for the Soroban Forge marketplace royalties contract.
+mod migrations;
+
 #[contractclient(name = "SorobanForgeMarketplaceRoyaltiesClient")]
 pub trait SorobanForgeMarketplaceRoyalties {
+    /// Replace this contract's WASM and record `target_version` as pending.
+    ///
+    /// No migration runs here: the new code runs its own through `migrate`.
+    fn upgrade(
+        env: Env,
+        admin: Address,
+        wasm_hash: soroban_sdk::BytesN<32>,
+        target_version: u32,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+    /// Run the migrations compiled into the current code up to the pending
+    /// target version, then clear it. A failed step rolls the call back.
+    fn migrate(env: Env, admin: Address) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+    /// Abandon the pending migration, keeping the current code and storage.
+    ///
+    /// The WASM is not reverted; call `upgrade` with the old hash for that.
+    fn cancel_upgrade(
+        env: Env,
+        admin: Address,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+    /// Return the target version of an upgrade that has not been migrated yet.
+    fn pending_upgrade(env: Env) -> Option<u32>;
+    /// Return the current storage schema version (zero before setup).
+    fn storage_version(env: Env) -> u32;
+
     /// Register or update the royalty recipient and basis-point rate for
     /// `collection`, replacing any multi-recipient split with one recipient.
     fn set_royalty(
@@ -266,6 +292,16 @@ pub trait SorobanForgeMarketplaceRoyalties {
         collection: Address,
     ) -> Result<CollectionConfig, soroban_forge_shared_utils::ForgeError>;
 
+    /// Pause or unpause settlements for `collection`. Requires the collection's authorization.
+    fn set_collection_paused(
+        env: Env,
+        collection: Address,
+        paused: bool,
+    ) -> Result<(), soroban_forge_shared_utils::ForgeError>;
+
+    /// Read whether settlements are paused for `collection`.
+    fn is_collection_paused(env: Env, collection: Address) -> bool;
+
     /// Set or clear the minimum accepted sale amount for `collection`.
     /// Passing `0` removes the policy; negative values are rejected.
     fn set_minimum_sale_amount(
@@ -377,6 +413,8 @@ pub trait SorobanForgeMarketplaceRoyalties {
     /// same trust model as `settle_sale`. The summary is committed exactly
     /// once per call with the batch's aggregate deltas. A token outside a
     /// configured settlement allowlist returns [`ForgeError::InvalidInput`].
+    /// A paused collection is rejected with [`ForgeError::InvalidState`]
+    /// before any transfer or accounting write.
     fn settle_sales(
         env: Env,
         collection: Address,
@@ -663,6 +701,8 @@ pub struct SaleQuote {
     /// Seller's net: `gross - royalty_amount` — the exact amount a
     /// settlement would transfer to the seller.
     pub seller_net: i128,
+    /// Whether settlement is currently paused for this collection.
+    pub is_paused: bool,
 }
 
 /// Complete read-only configuration snapshot for one collection.
@@ -701,6 +741,8 @@ pub struct BatchQuote {
     pub royalty_total: i128,
     /// Sum of every seller net: `gross_total - royalty_total`.
     pub seller_total: i128,
+    /// Whether settlement is currently paused for this collection.
+    pub is_paused: bool,
 }
 
 /// Read-only breakdown of a sale using the currently registered split.
@@ -718,6 +760,8 @@ pub struct SettlementPreview {
     /// Aggregate-rate floored royalty minus the sum of individually floored payments.
     /// This amount is already included in seller_net.
     pub rounding_residue: i128,
+    /// Whether settlement is currently paused for this collection.
+    pub is_paused: bool,
 }
 
 /// Bump a persistent entry's TTL to the workspace policy's 30-day horizon
@@ -782,6 +826,9 @@ enum DataKey {
     /// A scheduled, not yet applied royalty increase ([`PendingRoyalty`]).
     /// Appended to preserve the encoded discriminants.
     PendingIncrease(Address),
+    /// Whether settlement is paused for a collection. Appended to preserve
+    /// existing encoded key discriminants.
+    Paused(Address),
 }
 
 /// The deployable marketplace royalties contract.
@@ -790,6 +837,35 @@ pub struct MarketplaceRoyalties;
 
 #[contractimpl]
 impl MarketplaceRoyalties {
+    pub fn __constructor(env: Env, admin: Address) {
+        soroban_forge_shared_utils::initialize_upgrade_admin(&env, &admin).unwrap();
+    }
+
+    pub fn migrate(env: Env, admin: Address) -> Result<(), ForgeError> {
+        soroban_forge_shared_utils::migrate_contract(&env, &admin, migrations::migrate)
+    }
+
+    pub fn upgrade(
+        env: Env,
+        admin: Address,
+        wasm_hash: soroban_sdk::BytesN<32>,
+        target_version: u32,
+    ) -> Result<(), ForgeError> {
+        soroban_forge_shared_utils::upgrade_contract(&env, &admin, &wasm_hash, target_version)
+    }
+
+    pub fn cancel_upgrade(env: Env, admin: Address) -> Result<(), ForgeError> {
+        soroban_forge_shared_utils::cancel_pending_upgrade(&env, &admin)
+    }
+
+    pub fn storage_version(env: Env) -> u32 {
+        soroban_forge_shared_utils::storage_version(&env)
+    }
+
+    pub fn pending_upgrade(env: Env) -> Option<u32> {
+        soroban_forge_shared_utils::pending_target_version(&env)
+    }
+
     /// Register or update a royalty configuration for `collection`.
     ///
     /// Requires the collection's authorization and `bps <= 10_000`
@@ -1202,6 +1278,38 @@ impl MarketplaceRoyalties {
         })
     }
 
+    /// Pause or unpause settlements for `collection`.
+    ///
+    /// Requires the collection's authorization and an existing royalty
+    /// configuration. Quotes and previews remain available while paused.
+    pub fn set_collection_paused(
+        env: Env,
+        collection: Address,
+        paused: bool,
+    ) -> Result<(), ForgeError> {
+        if !env
+            .storage()
+            .persistent()
+            .has(&DataKey::Royalty(collection.clone()))
+        {
+            return Err(ForgeError::NotFound);
+        }
+        collection.require_auth();
+        let key = DataKey::Paused(collection);
+        if paused {
+            env.storage().persistent().set(&key, &true);
+            bump_entry(&env, &key);
+        } else {
+            env.storage().persistent().remove(&key);
+        }
+        Ok(())
+    }
+
+    /// Read whether settlements are paused for `collection`.
+    pub fn is_collection_paused(env: Env, collection: Address) -> bool {
+        collection_is_paused(&env, &collection)
+    }
+
     pub fn set_minimum_sale_amount(
         env: Env,
         collection: Address,
@@ -1385,6 +1493,7 @@ impl MarketplaceRoyalties {
         if amount <= 0 {
             return Err(ForgeError::InvalidInput);
         }
+        ensure_collection_unpaused(&env, &collection)?;
         check_minimum_sale(&env, &collection, amount)?;
         collection.require_auth();
         payer.require_auth();
@@ -1474,6 +1583,8 @@ impl MarketplaceRoyalties {
     /// Use `settle_sales` to settle a batch of sales in one invocation.
     /// A token outside a configured settlement allowlist returns
     /// [`ForgeError::InvalidInput`] before any transfer.
+    /// A collection paused by `set_collection_paused` is rejected with
+    /// [`ForgeError::InvalidState`] before any transfer or accounting write.
     pub fn settle_sale(
         env: Env,
         collection: Address,
@@ -1486,6 +1597,7 @@ impl MarketplaceRoyalties {
         if amount <= 0 {
             return Err(ForgeError::InvalidInput);
         }
+        ensure_collection_unpaused(&env, &collection)?;
         check_minimum_sale(&env, &collection, amount)?;
         collection.require_auth();
         payer.require_auth();
@@ -1586,6 +1698,7 @@ impl MarketplaceRoyalties {
         sales: soroban_sdk::Vec<(Address, i128)>,
     ) -> Result<soroban_sdk::Vec<Settlement>, ForgeError> {
         let royalty = validate_batch(&env, &collection, &sales)?;
+        ensure_collection_unpaused(&env, &collection)?;
         for (_, amount) in sales.iter() {
             if amount <= 0 {
                 return Err(ForgeError::InvalidInput);
@@ -1784,7 +1897,8 @@ impl MarketplaceRoyalties {
     /// Check `get_settlement_tokens` separately for token eligibility. A
     /// `Disabled` configuration quotes at zero bps, matching `settle_sale`'s
     /// settle-in-full behavior. No storage mutation, no authorization, no
-    /// events.
+    /// events. The returned `is_paused` flag reports whether settlement is
+    /// currently blocked for the collection.
     pub fn quote_sale(
         env: Env,
         collection: Address,
@@ -1802,6 +1916,7 @@ impl MarketplaceRoyalties {
             royalty_bps: effective_bps_for_amount(&royalty, tiers.as_ref(), amount),
             royalty_amount,
             seller_net,
+            is_paused: collection_is_paused(&env, &collection),
         })
     }
 
@@ -1844,6 +1959,7 @@ impl MarketplaceRoyalties {
                 royalty_bps,
                 royalty_amount: settlement.royalty_share,
                 seller_net: settlement.seller_net,
+                is_paused: collection_is_paused(&env, &collection),
             });
         }
         let seller_total = plan
@@ -1855,6 +1971,7 @@ impl MarketplaceRoyalties {
             gross_total: plan.gross_volume,
             royalty_total: plan.royalties_paid,
             seller_total,
+            is_paused: collection_is_paused(&env, &collection),
         })
     }
 
@@ -1885,6 +2002,7 @@ impl MarketplaceRoyalties {
             royalty_amount,
             seller_net,
             rounding_residue: aggregate_royalty - royalty_amount,
+            is_paused: collection_is_paused(&env, &collection),
         })
     }
 
@@ -1898,6 +2016,10 @@ impl MarketplaceRoyalties {
             return Err(ForgeError::NotFound);
         }
         bump_entry(&env, &royalty_key);
+        let paused_key = DataKey::Paused(collection.clone());
+        if env.storage().persistent().has(&paused_key) {
+            bump_entry(&env, &paused_key);
+        }
         registry::bump(&env, &collection);
         let splits_key = DataKey::Splits(collection.clone());
         if env.storage().persistent().has(&splits_key) {
@@ -2608,6 +2730,21 @@ fn max_royalty_cap(env: &Env, collection: &Address) -> u32 {
         .unwrap_or(10_000)
 }
 
+fn collection_is_paused(env: &Env, collection: &Address) -> bool {
+    env.storage()
+        .persistent()
+        .get(&DataKey::Paused(collection.clone()))
+        .unwrap_or(false)
+}
+
+fn ensure_collection_unpaused(env: &Env, collection: &Address) -> Result<(), ForgeError> {
+    if collection_is_paused(env, collection) {
+        Err(ForgeError::InvalidState)
+    } else {
+        Ok(())
+    }
+}
+
 /// Read the optional allowlist. Missing storage preserves unrestricted settlement.
 fn settlement_tokens(env: &Env, collection: &Address) -> soroban_sdk::Vec<Address> {
     env.storage()
@@ -3212,7 +3349,7 @@ mod tests {
         () => {{
             let env = Env::default();
             env.mock_all_auths();
-            let contract_id = env.register(MarketplaceRoyalties, ());
+            let contract_id = env.register(MarketplaceRoyalties, (&Address::generate(&env),));
             let client = SorobanForgeMarketplaceRoyaltiesClient::new(&env, &contract_id);
             let accounts = TestAccounts::generate(&env);
             client.set_royalty(&accounts.arbiter, &accounts.user2, &500_u32);
@@ -3236,7 +3373,7 @@ mod tests {
             let token_admin = StellarAssetClient::new(&env, &token);
             let token_client = TokenClient::new(&env, &token);
 
-            let contract_id = env.register(MarketplaceRoyalties, ());
+            let contract_id = env.register(MarketplaceRoyalties, (&Address::generate(&env),));
             let client = SorobanForgeMarketplaceRoyaltiesClient::new(&env, &contract_id);
             let accounts = TestAccounts::generate(&env);
             client.set_royalty(&accounts.arbiter, &accounts.user2, &500_u32);
@@ -3271,6 +3408,116 @@ mod tests {
         let royalty = client.get_royalty(&accounts.arbiter);
         assert_eq!(royalty.recipient, accounts.user3);
         assert_eq!(royalty.bps, 1_000);
+    }
+
+    #[test]
+    fn collection_pause_is_authorized_and_quotes_remain_available() {
+        let (env, client, accounts) = setup!();
+        assert!(!client.is_collection_paused(&accounts.arbiter));
+
+        client.set_collection_paused(&accounts.arbiter, &true);
+        assert!(client.is_collection_paused(&accounts.arbiter));
+
+        let quote = client.quote_sale(&accounts.arbiter, &1_000_i128);
+        assert_eq!(quote.royalty_amount, 50);
+        assert!(quote.is_paused);
+
+        let batch = sales_of(&env, &[(accounts.user3.clone(), 1_000)]);
+        let batch_quote = client.quote_sales(&accounts.arbiter, &batch);
+        assert!(batch_quote.is_paused);
+        assert!(batch_quote.quotes.get(0).unwrap().is_paused);
+
+        let preview = client.preview_settlement(&accounts.arbiter, &1_000_i128);
+        assert!(preview.is_paused);
+
+        client.set_collection_paused(&accounts.arbiter, &false);
+        assert!(!client.is_collection_paused(&accounts.arbiter));
+        assert!(!client.quote_sale(&accounts.arbiter, &1_000_i128).is_paused);
+    }
+
+    #[test]
+    fn paused_collection_rejects_distribute() {
+        let (_env, token, tc, _contract_id, client, accounts) = setup_settlement!();
+        client.set_collection_paused(&accounts.arbiter, &true);
+
+        let err = client
+            .try_distribute(
+                &accounts.arbiter,
+                &token,
+                &accounts.user1,
+                &accounts.user3,
+                &1_000_i128,
+            )
+            .unwrap_err()
+            .unwrap();
+        assert_eq!(err, ForgeError::InvalidState);
+        assert_eq!(tc.balance(&accounts.user1), 1_000);
+        assert_eq!(tc.balance(&accounts.user2), 0);
+        assert_eq!(
+            client
+                .try_get_settlement_summary(&accounts.arbiter)
+                .unwrap_err()
+                .unwrap(),
+            ForgeError::NotFound
+        );
+    }
+
+    #[test]
+    fn paused_collection_rejects_settle_sale() {
+        let (_env, token, tc, _contract_id, client, accounts) = setup_settlement!();
+        client.set_collection_paused(&accounts.arbiter, &true);
+
+        let err = client
+            .try_settle_sale(
+                &accounts.arbiter,
+                &token,
+                &accounts.user1,
+                &accounts.user3,
+                &1_000_i128,
+            )
+            .unwrap_err()
+            .unwrap();
+        assert_eq!(err, ForgeError::InvalidState);
+        assert_eq!(tc.balance(&accounts.user1), 1_000);
+        assert_eq!(tc.balance(&accounts.user2), 0);
+        assert_eq!(tc.balance(&accounts.user3), 0);
+        assert_eq!(
+            client
+                .try_get_settlement_summary(&accounts.arbiter)
+                .unwrap_err()
+                .unwrap(),
+            ForgeError::NotFound
+        );
+    }
+
+    #[test]
+    fn paused_collection_rejects_settle_sales_batch() {
+        let (env, token, tc, _contract_id, client, accounts) = setup_settlement!();
+        client.set_collection_paused(&accounts.arbiter, &true);
+        let sales = sales_of(
+            &env,
+            &[
+                (accounts.user3.clone(), 400),
+                (accounts.validator.clone(), 600),
+            ],
+        );
+
+        let err = client
+            .try_settle_sales(&accounts.arbiter, &token, &accounts.user1, &sales)
+            .unwrap_err()
+            .unwrap();
+        assert_eq!(err, ForgeError::InvalidState);
+        assert_eq!(tc.balance(&accounts.user1), 1_000);
+        assert_eq!(tc.balance(&accounts.user2), 0);
+        assert_eq!(tc.balance(&accounts.user3), 0);
+        assert_eq!(tc.balance(&accounts.validator), 0);
+        assert_eq!(
+            client
+                .try_get_settlement_summary(&accounts.arbiter)
+                .unwrap_err()
+                .unwrap(),
+            ForgeError::NotFound
+        );
     }
 
     #[test]
@@ -3692,7 +3939,7 @@ mod tests {
     fn get_royalty_splits_falls_back_to_legacy_record_without_split_key() {
         let env = Env::default();
         env.mock_all_auths();
-        let contract_id = env.register(MarketplaceRoyalties, ());
+        let contract_id = env.register(MarketplaceRoyalties, (&Address::generate(&env),));
         let client = SorobanForgeMarketplaceRoyaltiesClient::new(&env, &contract_id);
         let accounts = TestAccounts::generate(&env);
         client.set_royalty(&accounts.arbiter, &accounts.user2, &500_u32);
@@ -3726,7 +3973,7 @@ mod tests {
     #[test]
     fn get_royalty_splits_on_empty_contract_is_not_found() {
         let env = Env::default();
-        let contract_id = env.register(MarketplaceRoyalties, ());
+        let contract_id = env.register(MarketplaceRoyalties, (&Address::generate(&env),));
         let client = SorobanForgeMarketplaceRoyaltiesClient::new(&env, &contract_id);
         let collection = Address::generate(&env);
         assert_eq!(
@@ -4591,7 +4838,7 @@ mod tests {
         env.mock_all_auths();
         let token = env.register(FailureToken, ());
         let token_client = FailureTokenClient::new(&env, &token);
-        let contract_id = env.register(MarketplaceRoyalties, ());
+        let contract_id = env.register(MarketplaceRoyalties, (&Address::generate(&env),));
         let client = SorobanForgeMarketplaceRoyaltiesClient::new(&env, &contract_id);
         let accounts = TestAccounts::generate(&env);
         client.set_royalty(&accounts.arbiter, &accounts.user2, &500_u32);

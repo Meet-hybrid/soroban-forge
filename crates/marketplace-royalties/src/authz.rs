@@ -31,7 +31,7 @@ macro_rules! setup {
 
         token_admin.mint(&payer, &10_000_i128);
 
-        let contract_id = env.register(MarketplaceRoyalties, ());
+        let contract_id = env.register(MarketplaceRoyalties, (&Address::generate(&env),));
         let client = SorobanForgeMarketplaceRoyaltiesClient::new(&env, &contract_id);
 
         (
@@ -98,6 +98,48 @@ fn set_royalty_rejects_signature_from_non_collection() {
 
     let res = client.try_set_royalty(&collection, &recipient, &BPS);
     assert_auth_abort!(res);
+}
+
+#[test]
+fn set_collection_paused_requires_collection_authorization() {
+    let (env, _token, contract_id, client, collection, recipient, _seller, _payer) = setup!();
+    client.set_royalty(&collection, &recipient, &BPS);
+
+    env.mock_auths(&[MockAuth {
+        address: &recipient,
+        invoke: &MockAuthInvoke {
+            contract: &contract_id,
+            fn_name: "set_collection_paused",
+            args: (&collection, true).into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
+
+    assert_auth_abort!(client.try_set_collection_paused(&collection, &true));
+    env.mock_all_auths();
+    assert!(!client.is_collection_paused(&collection));
+}
+
+#[test]
+fn set_collection_paused_accepts_collection_authorization() {
+    let (env, _token, contract_id, client, collection, recipient, _seller, _payer) = setup!();
+    client.set_royalty(&collection, &recipient, &BPS);
+
+    env.mock_auths(&[MockAuth {
+        address: &collection,
+        invoke: &MockAuthInvoke {
+            contract: &contract_id,
+            fn_name: "set_collection_paused",
+            args: (&collection, true).into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
+
+    client
+        .try_set_collection_paused(&collection, &true)
+        .expect("outer ok")
+        .expect("pause update ok");
+    assert!(client.is_collection_paused(&collection));
 }
 
 #[test]

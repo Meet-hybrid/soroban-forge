@@ -52,13 +52,13 @@ fn setup() -> (
         token_admin.mint(acc, &1_000_i128);
     }
 
-    let contract_id = env.register(DaoGovernance, ());
+    let contract_id = env.register(DaoGovernance, (&Address::generate(&env),));
     let dao = SorobanForgeDaoGovernanceClient::new(&env, &contract_id);
 
     dao.initialize(&token);
     dao.configure_bond(&token, &BOND, &accounts[0]);
     for acc in &accounts {
-        dao.checkpoint(acc);
+        crate::vote_fixtures::lock_votes(&dao, acc);
     }
     env.ledger().with_mut(|l| l.sequence_number += 1);
 
@@ -177,12 +177,12 @@ fn test_chain_at_depth_limit_accepted() {
         v
     };
 
-    let contract_id = env.register(DaoGovernance, ());
+    let contract_id = env.register(DaoGovernance, (&Address::generate(&env),));
     let dao = SorobanForgeDaoGovernanceClient::new(&env, &contract_id);
     dao.initialize(&token);
     dao.configure_bond(&token, &BOND, &accs.get(0).unwrap());
     for a in accs.iter() {
-        dao.checkpoint(&a);
+        crate::vote_fixtures::lock_votes(&dao, &a);
     }
     env.ledger().with_mut(|l| l.sequence_number += 1);
 
@@ -224,12 +224,12 @@ fn test_chain_beyond_depth_limit_rejected() {
         v
     };
 
-    let contract_id = env.register(DaoGovernance, ());
+    let contract_id = env.register(DaoGovernance, (&Address::generate(&env),));
     let dao = SorobanForgeDaoGovernanceClient::new(&env, &contract_id);
     dao.initialize(&token);
     dao.configure_bond(&token, &BOND, &accs.get(0).unwrap());
     for a in accs.iter() {
-        dao.checkpoint(&a);
+        crate::vote_fixtures::lock_votes(&dao, &a);
     }
     env.ledger().with_mut(|l| l.sequence_number += 1);
 
@@ -487,7 +487,10 @@ fn delegation_vote_revision_redelegation_and_execution_lifecycle() {
     assert_eq!(target.count(), 1);
     assert_eq!(target.last_payload(), Some(action));
     assert_eq!(token_client.balance(proposer), 1_000);
-    assert_eq!(token_client.balance(&contract_id), 0);
+    assert_eq!(
+        crate::vote_fixtures::bond_custody(&token_client, &contract_id),
+        0
+    );
 }
 
 // ── proptest suite ───────────────────────────────────────────────────────────
@@ -527,12 +530,12 @@ fn proptest_weight_conservation_and_no_double_count() {
         token_admin.mint(acc, &BAL);
     }
 
-    let contract_id = env.register(DaoGovernance, ());
+    let contract_id = env.register(DaoGovernance, (&Address::generate(&env),));
     let dao = SorobanForgeDaoGovernanceClient::new(&env, &contract_id);
     dao.initialize(&token);
     dao.configure_bond(&token, &BOND, &accs[0]);
     for a in &accs {
-        dao.checkpoint(a);
+        crate::vote_fixtures::lock_votes(&dao, a);
     }
     env.ledger().with_mut(|l| l.sequence_number += 1);
 

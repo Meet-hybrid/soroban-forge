@@ -53,7 +53,7 @@ macro_rules! setup {
         let token_admin = StellarAssetClient::new(&env, &token);
         let token_client = TokenClient::new(&env, &token);
 
-        let contract_id = env.register(Vesting, ());
+        let contract_id = env.register(Vesting, (&Address::generate(&env),));
         let client = SorobanForgeVestingClient::new(&env, &contract_id);
 
         let accounts = soroban_forge_test_utils::TestAccounts::generate(&env);

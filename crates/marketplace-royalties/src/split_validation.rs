@@ -15,7 +15,7 @@ fn setup() -> (
 ) {
     let env = Env::default();
     env.mock_all_auths();
-    let id = env.register(MarketplaceRoyalties, ());
+    let id = env.register(MarketplaceRoyalties, (&Address::generate(&env),));
     let client = SorobanForgeMarketplaceRoyaltiesClient::new(&env, &id);
     let collection = Address::generate(&env);
     (env, client, collection)

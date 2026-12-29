@@ -6,7 +6,7 @@ use soroban_sdk::{testutils::Address as _, Address, Env};
 fn resource_report_scenario() {
     let env = Env::default();
     env.mock_all_auths();
-    let contract_id = env.register(Vesting, ());
+    let contract_id = env.register(Vesting, (&Address::generate(&env),));
     let client = SorobanForgeVestingClient::new(&env, &contract_id);
     let funder = Address::generate(&env);
     let beneficiary = Address::generate(&env);

@@ -20,6 +20,8 @@ const XDR_LIMITS: xdr::Limits = xdr::Limits {
     depth: 500,
     len: 0x1_000_000,
 };
+/// Fixed, so it does not shift the generated addresses in the fixture.
+const UPGRADE_ADMIN: &str = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
 const FIXTURE_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../indexer/fixtures");
 const FIXTURE_FILE: &str = "subscription-payments-events.json";
 
@@ -51,7 +53,10 @@ fn generate() -> Value {
     let sac = env.register_stellar_asset_contract_v2(admin);
     let token = sac.address();
     let token_admin = StellarAssetClient::new(&env, &token);
-    let contract = env.register(SubscriptionPayments, ());
+    let contract = env.register(
+        SubscriptionPayments,
+        (&Address::from_str(&env, UPGRADE_ADMIN),),
+    );
     let client = SorobanForgeSubscriptionPaymentsClient::new(&env, &contract);
     let subscriber = Address::generate(&env);
     let provider = Address::generate(&env);

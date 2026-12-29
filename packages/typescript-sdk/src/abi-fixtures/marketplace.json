@@ -3,6 +3,16 @@
   "contract": "soroban-forge-marketplace-royalties",
   "functions": [
     {
+      "name": "__constructor",
+      "inputs": [
+        {
+          "name": "admin",
+          "type": "address"
+        }
+      ],
+      "outputs": []
+    },
+    {
       "name": "accept_recipient_rotation",
       "inputs": [
         {
@@ -43,6 +53,18 @@
         },
         {
           "name": "current",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "cancel_upgrade",
+      "inputs": [
+        {
+          "name": "admin",
           "type": "address"
         }
       ],
@@ -358,6 +380,18 @@
       ]
     },
     {
+      "name": "is_collection_paused",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "bool"
+      ]
+    },
+    {
       "name": "is_exempt_seller",
       "inputs": [
         {
@@ -371,6 +405,25 @@
       ],
       "outputs": [
         "bool"
+      ]
+    },
+    {
+      "name": "migrate",
+      "inputs": [
+        {
+          "name": "admin",
+          "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "pending_upgrade",
+      "inputs": [],
+      "outputs": [
+        "option<u32>"
       ]
     },
     {
@@ -451,6 +504,22 @@
         {
           "name": "seller",
           "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "set_collection_paused",
+      "inputs": [
+        {
+          "name": "collection",
+          "type": "address"
+        },
+        {
+          "name": "paused",
+          "type": "bool"
         }
       ],
       "outputs": [
@@ -674,11 +743,38 @@
       ]
     },
     {
+      "name": "storage_version",
+      "inputs": [],
+      "outputs": [
+        "u32"
+      ]
+    },
+    {
       "name": "touch_ttl",
       "inputs": [
         {
           "name": "collection",
           "type": "address"
+        }
+      ],
+      "outputs": [
+        "result<void,udt:ForgeError>"
+      ]
+    },
+    {
+      "name": "upgrade",
+      "inputs": [
+        {
+          "name": "admin",
+          "type": "address"
+        },
+        {
+          "name": "wasm_hash",
+          "type": "bytesN"
+        },
+        {
+          "name": "target_version",
+          "type": "u32"
         }
       ],
       "outputs": [
@@ -898,6 +994,10 @@
         {
           "name": "gross_total",
           "type": "i128"
+        },
+        {
+          "name": "is_paused",
+          "type": "bool"
         },
         {
           "name": "quotes",
@@ -1124,6 +1224,10 @@
           "type": "i128"
         },
         {
+          "name": "is_paused",
+          "type": "bool"
+        },
+        {
           "name": "minimum_sale_amount",
           "type": "i128"
         },
@@ -1162,6 +1266,10 @@
         {
           "name": "gross",
           "type": "i128"
+        },
+        {
+          "name": "is_paused",
+          "type": "bool"
         },
         {
           "name": "recipients",

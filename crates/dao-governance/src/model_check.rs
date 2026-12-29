@@ -419,13 +419,13 @@ impl DaoModelDriver {
         }
 
         let target = env.register(MockTarget, ());
-        let contract_id = env.register(DaoGovernance, ());
+        let contract_id = env.register(DaoGovernance, (&Address::generate(env),));
         let client = SorobanForgeDaoGovernanceClient::new(env, &contract_id);
 
         client.initialize(&gov_token);
         client.configure_bond(&bond_token, &BOND_AMOUNT, &treasury);
         for v in &voters {
-            client.checkpoint(v);
+            crate::vote_fixtures::lock_votes(&client, v);
         }
         env.ledger().with_mut(|l| l.sequence_number += 1);
 
@@ -532,7 +532,7 @@ impl ModelDriver<DaoLifecycleModel> for DaoModelDriver {
             bond_state,
             for_votes,
             against_votes,
-            contract_bond: bc.balance(&self.contract_id),
+            contract_bond: crate::vote_fixtures::bond_custody(&bc, &self.contract_id),
             proposer_bond: bc.balance(&self.accounts.user1),
             treasury_bond: bc.balance(&self.treasury),
             current_time: env.ledger().timestamp(),

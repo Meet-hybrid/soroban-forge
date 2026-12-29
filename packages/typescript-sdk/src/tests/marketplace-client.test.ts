@@ -24,6 +24,7 @@ test("marketplace: main read methods decode fixture ScVals", async () => {
     royalty_amount: 25n,
     royalty_bps: 1000n,
     seller_net: 225n,
+    is_paused: false,
   };
   const server = new FixtureRpcServer(successfulSimulation(nativeToScVal(fixture)));
   const client = createClient({ contractId: CONTRACT_ID, networkPassphrase: TESTNET_PASSPHRASE, rpcUrl: RPC_URL, server });

@@ -21,6 +21,9 @@ pub fn run(args: DeployArgs) -> Result<()> {
     if let Some(passphrase) = network.network_passphrase {
         cmd.arg("--network-passphrase").arg(passphrase);
     }
+    if !args.constructor_args.is_empty() {
+        cmd.arg("--").args(args.constructor_args);
+    }
     let status = cmd
         .status()
         .context("failed to run stellar contract deploy")?;

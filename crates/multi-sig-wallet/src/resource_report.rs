@@ -5,7 +5,10 @@ use soroban_sdk::{testutils::Address as _, Address, Env, Vec};
 fn resource_report_scenario() {
     let env = Env::default();
     env.mock_all_auths();
-    let contract_id = env.register(MultiSigWallet, ());
+    let contract_id = env.register(
+        MultiSigWallet,
+        (&soroban_sdk::Vec::<soroban_sdk::Address>::new(&env), &0_u32),
+    );
     let client = SorobanForgeMultiSigWalletClient::new(&env, &contract_id);
     let owners = Vec::from_array(&env, [Address::generate(&env), Address::generate(&env)]);
 
