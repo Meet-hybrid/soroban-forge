@@ -25,7 +25,7 @@ A pull request is merged only when **all** of these hold:
 1. **The scan is clean.** Any finding, of either level, means a maintainer
    merges by hand.
 2. **CI is green.** Every check on the head commit has passed (Vercel previews
-   are ignored), and `Build`, `Test`, `Clippy` and `Rustfmt` exist.
+   and the advisory ForgeReview status are ignored), and `Build`, `Test`, `Clippy` and `Rustfmt` exist.
 3. **A maintainer approved the current head.** At least one user with write
    access approved the exact head commit, the author's own approval does not
    count, and nobody's latest review requests changes. A new push resets this.

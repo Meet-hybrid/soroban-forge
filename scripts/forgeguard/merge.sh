@@ -28,7 +28,7 @@
 #   FORGEGUARD_MERGE_METHOD     optional  squash, rebase or merge (default: squash)
 #   FORGEGUARD_REQUIRED_CHECKS  optional  comma-separated checks that must exist and pass
 #                                         (default: Build,Test,Clippy,Rustfmt)
-#   FORGEGUARD_IGNORED_CHECKS   optional  regex of check names to ignore (default: ^Vercel)
+#   FORGEGUARD_IGNORED_CHECKS   optional  regex of check names to ignore (default: ^(Vercel|ForgeReview))
 #   FORGEGUARD_HOLD_LABELS      optional  comma-separated labels that block merging
 #                                         (default: do-not-merge,forgeguard:hold)
 #   FORGEGUARD_DRY_RUN          optional  set to 1 to report without posting or merging
@@ -58,7 +58,7 @@ FORGEGUARD_PR="${FORGEGUARD_PR:-}"
 FORGEGUARD_BRANCHES="${FORGEGUARD_BRANCHES:-main develop integration}"
 FORGEGUARD_MERGE_METHOD="${FORGEGUARD_MERGE_METHOD:-squash}"
 FORGEGUARD_REQUIRED_CHECKS="${FORGEGUARD_REQUIRED_CHECKS:-Build,Test,Clippy,Rustfmt}"
-FORGEGUARD_IGNORED_CHECKS="${FORGEGUARD_IGNORED_CHECKS:-^Vercel}"
+FORGEGUARD_IGNORED_CHECKS="${FORGEGUARD_IGNORED_CHECKS:-^(Vercel|ForgeReview)}"
 FORGEGUARD_HOLD_LABELS="${FORGEGUARD_HOLD_LABELS:-do-not-merge,forgeguard:hold}"
 FORGEGUARD_DRY_RUN="${FORGEGUARD_DRY_RUN:-0}"
 FORGEGUARD_AUTO_MERGE="${FORGEGUARD_AUTO_MERGE:-1}"

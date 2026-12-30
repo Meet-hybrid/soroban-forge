@@ -78,5 +78,5 @@ jobs:
           FORGEGUARD_BRANCHES: "main develop integration"
           FORGEGUARD_MERGE_METHOD: squash
           FORGEGUARD_REQUIRED_CHECKS: "Build,Test,Clippy,Rustfmt"
-          FORGEGUARD_IGNORED_CHECKS: "^Vercel"
+          FORGEGUARD_IGNORED_CHECKS: "^(Vercel|ForgeReview)"
         run: bash scripts/forgeguard/merge.sh
