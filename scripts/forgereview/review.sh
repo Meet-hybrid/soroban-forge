@@ -2,24 +2,27 @@
 #
 # ForgeReview — review assistant for pull requests.
 #
-# After CI finishes on a pull request, ForgeReview reads the PR's changes as git
-# objects, runs the deterministic analyzer (analyze.py), optionally adds an AI
-# summary (ai-summary.sh), and keeps exactly ONE sticky comment per pull request
-# telling the maintainer where to look before approving.
+# After CI finishes on a pull request, ForgeReview reads the PR's code as git
+# objects, checks it against the issues it would close (requirements.py), looks
+# for warning signs (analyze.py, signals.py), and keeps exactly ONE sticky
+# comment per pull request plus an informational commit status. The PR's title
+# and description are never used as evidence.
 #
 # It never approves, never merges, never checks out or executes pull-request
-# code, and never touches labels, statuses or settings. It is advisory only:
+# code, and never touches labels or settings. It is advisory only:
 # required CODEOWNER review and ForgeGuard are unchanged.
 #
 # Normally invoked by .github/workflows/forgereview.yml. See docs/FORGEREVIEW.md.
 #
 # Environment:
-#   GH_TOKEN                  required  token with pull-requests:write
+#   GH_TOKEN                  required  token with pull-requests:write and statuses:write
 #   FORGEREVIEW_REPO          required  owner/repo
 #   FORGEREVIEW_RUN_ID        required  the completed `CI` workflow run
 #   FORGEREVIEW_LOGIN         optional  comment author to update (default: github-actions[bot])
 #   FORGEREVIEW_DRY_RUN       optional  set to 1 to print the comment instead of posting
-#   ANTHROPIC_API_KEY         optional  enables the AI summary (see ai-summary.sh)
+#   REVIEW_MAINTAINERS        optional  logins whose comments count as review requests
+#   REVIEW_PYTHON             optional  Python with the Claude SDK installed
+#   ANTHROPIC_API_KEY         optional  enables the requirement check
 #
 # Exit codes: 0 = handled or deliberately skipped, 1 = ForgeReview could not run.
 
@@ -46,9 +49,12 @@ fail() {
 
 FORGEREVIEW_LOGIN="${FORGEREVIEW_LOGIN:-github-actions[bot]}"
 FORGEREVIEW_DRY_RUN="${FORGEREVIEW_DRY_RUN:-0}"
+REVIEW_MAINTAINERS="${REVIEW_MAINTAINERS:-}"
+api_key="${ANTHROPIC_API_KEY:-}"
+unset ANTHROPIC_API_KEY
 API="repos/${FORGEREVIEW_REPO}"
 
-for tool in gh jq git python3 curl; do
+for tool in gh jq git python3; do
   command -v "$tool" >/dev/null 2>&1 || fail "$tool is required but was not found on PATH"
 done
 
@@ -109,70 +115,32 @@ git fetch --quiet --no-tags origin \
 }
 
 # ---------------------------------------------------------------------------
-# 3. Analyze, and optionally summarize with AI.
+# 3. Run the checks. Each writes JSON; compose.py turns it into the comment.
 # ---------------------------------------------------------------------------
-python3 "$HERE/analyze.py" refs/forgereview/base refs/forgereview/head >"$WORK/analysis.json" \
+base_rev=refs/forgereview/base head_rev=refs/forgereview/head
+python3 "$HERE/analyze.py" "$base_rev" "$head_rev" >"$WORK/analysis.json" \
   || fail "analyzer failed for PR #${pr_number}"
-
-merge_base=$(git merge-base refs/forgereview/base refs/forgereview/head)
-git -c core.quotePath=false diff --no-ext-diff --no-textconv --no-renames \
-  "$merge_base" refs/forgereview/head >"$WORK/diff.patch"
-jq '{title, body, author: .user.login, base: .base.ref}' <<<"$pr_json" >"$WORK/pr.json"
-
-ai_summary=$(bash "$HERE/ai-summary.sh" "$WORK/pr.json" "$WORK/analysis.json" "$WORK/diff.patch")
+python3 "$HERE/collect.py" "$FORGEREVIEW_REPO" "$pr_number" "$FORGEREVIEW_RUN_ID" "$REVIEW_MAINTAINERS" \
+  >"$WORK/context.json" || fail "cannot collect the details of PR #${pr_number}"
+python3 "$HERE/signals.py" "$WORK/context.json" "$base_rev" "$head_rev" >"$WORK/signals.json" \
+  || fail "rule checks failed for PR #${pr_number}"
+# Only this step sees the API key.
+ANTHROPIC_API_KEY="$api_key" "${REVIEW_PYTHON:-python3}" "$HERE/requirements.py" \
+  "$WORK/context.json" "$base_rev" "$head_rev" >"$WORK/requirements.json" \
+  || fail "requirement check failed for PR #${pr_number}"
 
 # ---------------------------------------------------------------------------
-# 4. Compose the comment.
+# 4. Compose the comment and the commit status.
 # ---------------------------------------------------------------------------
 body_file="$WORK/body.md"
-risk=$(jq -r '.risk' "$WORK/analysis.json")
-case "$risk" in
-  high) risk_label='🔴 HIGH' ;;
-  medium) risk_label='🟠 MEDIUM' ;;
-  *) risk_label='🟢 LOW' ;;
-esac
-
-{
-  printf '%s\n' "$MARKER"
-  printf '## 🔍 ForgeReview — `%s`\n\n' "${head_sha:0:7}"
-  printf '> Advisory only. ForgeReview never approves or merges; a maintainer must still review and approve.\n\n'
-  jq -r --arg risk "$risk_label" '
-    "**Risk:** \($risk) · **Changed:** \(.totals.files) files (+\(.totals.additions) / −\(.totals.deletions))\n"' \
-    "$WORK/analysis.json"
-
-  printf '### Look closely at\n\n'
-  jq -r '
-    def code: "`" + (tostring | gsub("`"; "")) + "`";
-    if (.findings | length) == 0 then "Nothing flagged by the rules."
-    else
-      (.findings | sort_by(if .level == "high" then 0 else 1 end) | .[:25][]
-        | "- \(if .level == "high" then "🔴" else "🟠" end) \(.location | code) — \(.message)"),
-      (if (.findings | length) > 25 then "- …and \((.findings | length) - 25) more" else empty end)
-    end' "$WORK/analysis.json"
-  printf '\n'
-
-  if [[ -n "$ai_summary" ]]; then
-    printf '### AI summary\n\n'
-    printf '> Written by Claude from the PR text and diff. The PR author controls that text, so treat this as a hint, not a verdict.\n\n'
-    printf '%s\n\n' "$ai_summary"
-  fi
-
-  printf '<details><summary>Changed files</summary>\n\n| File | Change | Kind |\n| --- | --- | --- |\n'
-  jq -r '
-    def code: "`" + (tostring | gsub("[`|]"; "")) + "`";
-    .files[:60][] | "| \(.path | code) | \(.status) +\(.additions)/−\(.deletions) | \(.category) |"' \
-    "$WORK/analysis.json"
-  jq -r 'if (.files | length) > 60 then "\n…and \((.files | length) - 60) more files" else empty end' "$WORK/analysis.json"
-  printf '\n</details>\n\n'
-  if [[ -z "${ANTHROPIC_API_KEY:-}" ]]; then
-    printf '<sub>AI summary is off (no `ANTHROPIC_API_KEY` secret). See docs/FORGEREVIEW.md.</sub>\n'
-  else
-    printf '<sub>ForgeReview · rules + AI summary · see docs/FORGEREVIEW.md</sub>\n'
-  fi
-} >"$body_file"
+python3 "$HERE/compose.py" ForgeReview docs/FORGEREVIEW.md "$head_sha" \
+  "$WORK/context.json" "$WORK/analysis.json" "$WORK/signals.json" "$WORK/requirements.json" \
+  "$body_file" "$WORK/status.json" || fail "cannot write the review of PR #${pr_number}"
+state=$(jq -r '.state' "$WORK/status.json")
+description=$(jq -r '.description' "$WORK/status.json")
 
 if [[ "$FORGEREVIEW_DRY_RUN" == "1" ]]; then
-  log "dry run — comment for PR #${pr_number}:"
+  log "dry run — status ${state}: ${description}"
   cat "$body_file"
   exit 0
 fi
@@ -187,9 +155,13 @@ existing_id=$(gh api -X GET "${API}/issues/${pr_number}/comments" -f per_page=10
 if [[ "$existing_id" =~ ^[0-9]+$ ]]; then
   gh api -X PATCH "${API}/issues/comments/${existing_id}" -F "body=@${body_file}" >/dev/null \
     || fail "cannot update comment ${existing_id} on PR #${pr_number}"
-  log "updated review comment on PR #${pr_number} (risk: ${risk})."
+  log "updated review comment on PR #${pr_number} (${state}: ${description})."
 else
   gh api -X POST "${API}/issues/${pr_number}/comments" -F "body=@${body_file}" >/dev/null \
     || fail "cannot comment on PR #${pr_number}"
-  log "posted review comment on PR #${pr_number} (risk: ${risk})."
+  log "posted review comment on PR #${pr_number} (${state}: ${description})."
 fi
+
+# Informational only: not a required check, and ForgeGuard ignores it.
+gh api -X POST "${API}/statuses/${head_sha}" -f state="$state" -f context="ForgeReview / requirements" \
+  -f description="$description" >/dev/null || fail "cannot set the status on ${head_sha:0:12}"
