@@ -394,7 +394,7 @@ fn proposal_without_a_snapshot_accepts_no_votes() {
     fx.env.as_contract(&fx.contract, || {
         fx.env
             .storage()
-            .instance()
+            .persistent()
             .remove(&crate::DataKey::ProposalSnapshot(id));
     });
     assert_eq!(dao.get_snapshot_balance(&id, &fx.users[0]), 0);

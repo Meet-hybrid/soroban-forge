@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Security
+- **DAO voting no longer fills up the contract.** Every vote added three
+  permanent records to the contract's one size-limited instance entry, so after
+  enough votes nobody could vote again. Vote, snapshot and open-proposal records
+  now have their own persistent entries; older records are still read.
 - **Changing a subscription price no longer creates free credit.** Ordinary
   subscriptions pay at the end of a period, but a price change credited the
   unused part of it as if it had been paid. Each part of the period is now

@@ -464,7 +464,7 @@ address to separate the DAO's records from the token's.
 
 ## Storage & TTL Maintenance
 
-Proposal records (`DataKey::Proposal(u64)`) are stored in persistent storage. `DataKey::Count`, `DataKey::Bond`, `DataKey::BondHeld`, and `DataKey::Vote` entries remain in instance storage.
+Proposal records (`DataKey::Proposal(u64)`) are stored in persistent storage. So are votes, receipts, abstain totals, revision counts, proposal snapshots and open-proposal counts, each in its own entry, so the number of votes is not limited by the size of the shared instance entry. Records that older versions wrote to instance storage are still read. `DataKey::Count`, `DataKey::Bond` and `DataKey::BondHeld` remain in instance storage.
 
 ## Snapshot voting and delegation
 
