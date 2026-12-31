@@ -432,13 +432,12 @@ fn finish(status: VerifyStatus, package: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     fn temp_dir() -> PathBuf {
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("system clock must be after unix epoch")
-            .as_nanos();
+        // The clock is too coarse to separate tests that start together.
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let nonce = NEXT.fetch_add(1, Ordering::Relaxed);
         std::env::temp_dir().join(format!(
             "soroban-forge-verify-{}-{nonce}",
             std::process::id()
