@@ -69,12 +69,16 @@
 //!   threshold, and the new threshold is never retroactively applied to
 //!   in-flight transactions.
 //!
-//! **Removed-owner confirmations are scrubbed.** When a removal executes,
-//! every still-pending tx's confirmation list is rewritten to drop the
-//! removed owner: a former owner's signature must not count towards a
-//! threshold they can no longer be bound by. Only `Pending` txs are
-//! touched, and a tx whose confirmations are all scrubbed simply needs the
+//! **Removed-owner confirmations stop counting.** A former owner's signature
+//! must not count towards a threshold they can no longer be bound by. The
+//! removal records the owner once, and every read of a `Pending` tx drops
+//! confirmations that predate it, so removing an owner costs the same however
+//! many transactions the wallet has. An owner who is added back must confirm
+//! older pending txs again. A tx left without confirmations simply needs the
 //! surviving threshold anew.
+//!
+//! **Nobody vetoes their own removal.** The owner a `RemoveOwner` tx targets
+//! cannot `reject` it; every other owner still can.
 //!
 //! **Atomicity.** All three mutations validate the resulting state before
 //! writing, and the tx is marked `Executed` only after the mutation
@@ -297,7 +301,7 @@ extern crate std;
 use soroban_forge_shared_utils::{bump_entry as shared_bump_entry, ForgeError};
 use soroban_sdk::{
     contract, contractclient, contractevent, contractimpl, contracttype, token, Address, Bytes,
-    Env, IntoVal, Symbol, Val, Vec,
+    Env, IntoVal, Map, Symbol, Val, Vec,
 };
 
 /// Maximum number of distinct transaction IDs that [`MultiSigWallet::confirm_batch`]
@@ -1183,6 +1187,22 @@ enum DataKey {
     /// Active recovery proposal keyed by the lost owner being replaced.
     /// At most one proposal per lost owner exists at a time.
     Recovery(Address),
+    /// `Map<Address, OwnerRemoval>` of every owner ever removed or replaced.
+    /// Instance storage: one small entry per threshold-gated removal.
+    RemovedOwners,
+    /// Sequence number of the removal after which an owner who was added back
+    /// confirmed tx `u64` again. Persistent.
+    Reconfirmed(u64, Address),
+}
+
+/// Marks which confirmations of a removed owner are stale.
+#[contracttype]
+#[derive(Clone)]
+struct OwnerRemoval {
+    /// Highest transaction id that existed when the owner was removed.
+    last_tx_id: u64,
+    /// Position of this removal among the owner's removals, from 1.
+    sequence: u32,
 }
 
 /// The deployable multi-signature wallet contract.
@@ -1425,7 +1445,7 @@ impl MultiSigWallet {
     pub fn confirm(env: Env, tx_id: u64, signer: Address) -> Result<(), ForgeError> {
         let tx = Self::pending_for_owner(&env, tx_id, &signer)?;
         signer.require_auth();
-        Self::write_confirmation(&env, Self::with_confirmation(tx, &signer)?);
+        Self::write_confirmation(&env, Self::with_confirmation(tx, &signer)?, &signer);
         Ok(())
     }
 
@@ -1449,7 +1469,7 @@ impl MultiSigWallet {
         }
         signer.require_auth();
         for tx in pending.iter() {
-            Self::write_confirmation(&env, tx);
+            Self::write_confirmation(&env, tx, &signer);
         }
         Ok(())
     }
@@ -1529,7 +1549,14 @@ impl MultiSigWallet {
         Ok(tx)
     }
 
-    fn write_confirmation(env: &Env, tx: WalletTx) {
+    fn write_confirmation(env: &Env, tx: WalletTx, signer: &Address) {
+        if let Some(removal) = Self::owner_removals(env).get(signer.clone()) {
+            if tx.tx_id <= removal.last_tx_id {
+                let key = DataKey::Reconfirmed(tx.tx_id, signer.clone());
+                env.storage().persistent().set(&key, &removal.sequence);
+                bump_entry(env, &key);
+            }
+        }
         let key = DataKey::Tx(tx.tx_id);
         env.storage().persistent().set(&key, &tx);
         bump_entry(env, &key);
@@ -1563,6 +1590,9 @@ impl MultiSigWallet {
             return Err(ForgeError::InvalidInput);
         }
         if !Self::is_owner_impl(&env, &signer) {
+            return Err(ForgeError::Unauthorized);
+        }
+        if wallet_tx.kind == TxKind::RemoveOwner(signer.clone()) {
             return Err(ForgeError::Unauthorized);
         }
         signer.require_auth();
@@ -1693,9 +1723,8 @@ impl MultiSigWallet {
             TxKind::RemoveOwner(existing_owner) => {
                 Self::apply_remove_owner(&env, existing_owner)?;
                 // A former owner's signature must not count towards a
-                // threshold they can no longer be bound by, so every pending
-                // tx's confirmation list is scrubbed of the removed owner.
-                Self::clear_confirmations_of(&env, existing_owner);
+                // threshold they can no longer be bound by.
+                Self::record_owner_removal(&env, existing_owner);
             }
             TxKind::SetThreshold(new_threshold) => {
                 Self::apply_set_threshold(&env, *new_threshold)?;
@@ -2556,39 +2585,57 @@ impl MultiSigWallet {
         Ok(())
     }
 
-    /// Scrub `removed_owner`'s confirmation from every pending tx.
+    /// Stop counting every confirmation `owner` has given so far.
     ///
-    /// A former owner's signature must not count towards a threshold they
-    /// can no longer be bound by. Only `Pending` txs are touched, and only
-    /// when they actually carry the removed owner's confirmation.
-    fn clear_confirmations_of(env: &Env, removed_owner: &Address) {
-        let count: u64 = env
-            .storage()
+    /// Constant cost: pending txs are not rewritten, [`Self::get_tx_impl`]
+    /// drops the stale confirmations when it reads them.
+    fn record_owner_removal(env: &Env, owner: &Address) {
+        let mut removals = Self::owner_removals(env);
+        let sequence = removals
+            .get(owner.clone())
+            .map_or(0, |removal| removal.sequence)
+            .saturating_add(1);
+        removals.set(
+            owner.clone(),
+            OwnerRemoval {
+                last_tx_id: Self::get_tx_count(env.clone()),
+                sequence,
+            },
+        );
+        env.storage()
             .instance()
-            .get::<_, u64>(&DataKey::Count)
-            .unwrap_or(0);
-        for id in 1..=count {
-            let key = DataKey::Tx(id);
-            let Some(mut wallet_tx) = env.storage().persistent().get::<_, WalletTx>(&key) else {
-                continue;
-            };
-            if wallet_tx.status != TxStatus::Pending {
-                continue;
-            }
-            let before = wallet_tx.confirmations.len();
-            let mut kept = Vec::new(env);
-            for i in 0..wallet_tx.confirmations.len() {
-                let signer = wallet_tx.confirmations.get_unchecked(i);
-                if signer != *removed_owner {
-                    kept.push_back(signer);
-                }
-            }
-            if kept.len() != before {
-                wallet_tx.confirmations = kept;
-                env.storage().persistent().set(&key, &wallet_tx);
-                bump_entry(env, &key);
+            .set(&DataKey::RemovedOwners, &removals);
+    }
+
+    fn owner_removals(env: &Env) -> Map<Address, OwnerRemoval> {
+        env.storage()
+            .instance()
+            .get(&DataKey::RemovedOwners)
+            .unwrap_or_else(|| Map::new(env))
+    }
+
+    /// The confirmations of pending tx `tx_id` that still count: given by a
+    /// current owner, and not before that owner was last removed.
+    fn live_confirmations(env: &Env, tx_id: u64, confirmations: &Vec<Address>) -> Vec<Address> {
+        let removals = Self::owner_removals(env);
+        if removals.is_empty() {
+            return confirmations.clone();
+        }
+        let mut live = Vec::new(env);
+        for signer in confirmations.iter() {
+            let stale = removals.get(signer.clone()).is_some_and(|removal| {
+                tx_id <= removal.last_tx_id
+                    && env
+                        .storage()
+                        .persistent()
+                        .get::<_, u32>(&DataKey::Reconfirmed(tx_id, signer.clone()))
+                        != Some(removal.sequence)
+            });
+            if !stale && Self::is_owner_impl(env, &signer) {
+                live.push_back(signer);
             }
         }
+        live
     }
 
     /// Allocate the next monotonic transaction id.
@@ -2662,6 +2709,8 @@ impl MultiSigWallet {
             .get(&DataKey::Tx(tx_id))
             .ok_or(ForgeError::NotFound)?;
         if wallet_tx.status == TxStatus::Pending {
+            wallet_tx.confirmations =
+                Self::live_confirmations(env, tx_id, &wallet_tx.confirmations);
             if let Some(exp) = wallet_tx.expiry {
                 if env.ledger().timestamp() >= exp {
                     let threshold: u32 = env
@@ -2978,7 +3027,7 @@ impl MultiSigWallet {
         // As with a governance owner removal, the replaced owner's
         // confirmations must not keep counting towards pending
         // transactions: the recovered key may be in someone else's hands.
-        Self::clear_confirmations_of(&env, &recovery.lost_owner);
+        Self::record_owner_removal(&env, &recovery.lost_owner);
 
         env.storage().persistent().remove(&key);
 
@@ -3319,6 +3368,8 @@ mod ttl_chaos;
 #[cfg(test)]
 mod indexer_fixtures;
 
+#[cfg(test)]
+mod owner_removal_tests;
 #[cfg(test)]
 mod resource_report;
 
