@@ -61,7 +61,7 @@ impl Case {
 #[test]
 fn plan_proration_and_carry_across_billing_periods() {
     for prepaid in [false, true] {
-        for (elapsed, price, credit) in [(0, 30, 100), (51, 200, 49), (100, 50, 0)] {
+        for (elapsed, price, credit) in [(0, 30, 0), (51, 200, 51), (51, 50, -26), (100, 50, -50)] {
             let w = Case::new(100, 100, 1000, prepaid);
             let c = w.client();
             w.elapsed(elapsed);
@@ -91,13 +91,72 @@ fn plan_proration_and_carry_across_billing_periods() {
 }
 
 #[test]
-fn changing_an_unbilled_price_twice_does_not_credit_the_same_period_twice() {
+fn every_price_within_a_period_bills_only_its_own_share() {
     let w = Case::new(100, 100, 1000, false);
     let c = w.client();
-    assert_eq!(c.change_plan(&w.id, &200), 100);
-    assert_eq!(c.change_plan(&w.id, &150), 0);
+    w.elapsed(20);
+    assert_eq!(c.change_plan(&w.id, &200), 20);
+    w.elapsed(70);
+    assert_eq!(c.change_plan(&w.id, &50), -105);
     w.elapsed(100);
+    // 20s at 100, 50s at 200 and 30s at 50.
+    assert_eq!(c.charge(&w.id), 20 + 100 + 15);
+    w.elapsed(200);
     assert_eq!(c.charge(&w.id), 50);
+}
+
+#[test]
+fn switching_to_a_cheap_plan_before_paying_earns_no_free_periods() {
+    let w = Case::new(100, 100, 1000, false);
+    let c = w.client();
+    assert_eq!(c.change_plan(&w.id, &1), 0);
+    for period in 1..=3 {
+        w.elapsed(period * 100);
+        assert_eq!(c.charge(&w.id), 1);
+    }
+}
+
+#[test]
+fn an_overdue_period_must_be_charged_before_the_price_changes() {
+    let w = Case::new(100, 100, 1000, false);
+    let c = w.client();
+    w.elapsed(101);
+    assert_eq!(
+        c.try_change_plan(&w.id, &1),
+        Err(Ok(ForgeError::InvalidInput))
+    );
+    assert_eq!(c.charge(&w.id), 100);
+    c.change_plan(&w.id, &1);
+    assert_eq!(c.get_subscription(&w.id).amount, 1);
+}
+
+#[test]
+fn a_converted_trial_is_credited_for_the_time_it_already_paid_for() {
+    // Trials pay at the start of each period: 100 at second 50 covers 50-150.
+    for (price, credit, bills) in [(20, 40, [0, 0, 20]), (200, -50, [250, 200, 200])] {
+        let w = Case::new(100, 100, 1000, false);
+        let c = w.client();
+        let id = c.subscribe_with_trial(&w.payer, &w.provider, &w.token, &100, &100, &50);
+        w.elapsed(50);
+        assert_eq!(c.charge(&id), 100);
+        w.elapsed(100);
+        assert_eq!(c.change_plan(&id, &price), credit);
+        for (index, bill) in bills.into_iter().enumerate() {
+            w.elapsed(150 + index as u64 * 100);
+            assert_eq!(c.charge(&id), bill);
+        }
+    }
+}
+
+#[test]
+fn changing_price_during_a_trial_only_sets_the_first_bill() {
+    let w = Case::new(100, 100, 1000, false);
+    let c = w.client();
+    let id = c.subscribe_with_trial(&w.payer, &w.provider, &w.token, &100, &100, &50);
+    w.elapsed(25);
+    assert_eq!(c.change_plan(&id, &30), 0);
+    w.elapsed(50);
+    assert_eq!(c.charge(&id), 30);
 }
 
 #[test]
@@ -151,6 +210,7 @@ fn plan_change_requires_both_signers_positive_new_price_and_active_state() {
 fn preview_matches_settlement_without_renewing_records_or_changing_balances() {
     let w = Case::new(90, 10, 1000, false);
     let c = w.client();
+    w.elapsed(5);
     c.change_plan(&w.id, &30);
     assert_eq!(c.preview_catchup(&w.id, &3).chargeable_amount, 0);
     w.elapsed(50);
@@ -169,7 +229,7 @@ fn preview_matches_settlement_without_renewing_records_or_changing_balances() {
     };
     let before = (ttls(), w.balances(), c.get_subscription(&w.id));
     let none = c.preview_catchup(&w.id, &0);
-    assert_eq!((none.chargeable_amount, none.arrears_remaining), (0, 60));
+    assert_eq!((none.chargeable_amount, none.arrears_remaining), (0, 180));
     let preview = c.preview_catchup(&w.id, &4);
     assert_eq!(
         (
@@ -177,7 +237,7 @@ fn preview_matches_settlement_without_renewing_records_or_changing_balances() {
             preview.prepaid_consumed,
             preview.arrears_remaining
         ),
-        (30, 0, 30)
+        (150, 0, 30)
     );
     assert_eq!(before, (ttls(), w.balances(), c.get_subscription(&w.id)));
     assert_eq!(c.charge_catchup(&w.id, &4), preview.chargeable_amount);
@@ -216,9 +276,12 @@ fn preview_prices_open_usage_once_and_preserves_rounding() {
 
 #[test]
 fn fractional_credit_is_floored_even_for_large_prices() {
-    let w = Case::new(i128::MAX, 3, 1, false);
-    w.elapsed(2);
-    assert_eq!(w.client().change_plan(&w.id, &1), i128::MAX / 3);
+    let w = Case::new(1, 3, 1, false);
+    w.elapsed(1);
+    assert_eq!(
+        w.client().change_plan(&w.id, &i128::MAX),
+        (i128::MAX - 1) / 3
+    );
 }
 
 #[test]

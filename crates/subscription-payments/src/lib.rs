@@ -1108,7 +1108,7 @@ impl SubscriptionPayments {
     }
 
     /// Switch an active subscription to another tier from the same provider,
-    /// token, and billing cadence. Unused base-price value is credited using
+    /// token, and billing cadence. The open period is billed using
     /// the same proration rules as `change_plan`; recorded usage is not
     /// repriced mid-period.
     pub fn change_to_plan(
@@ -1128,9 +1128,8 @@ impl SubscriptionPayments {
         {
             return Err(ForgeError::InvalidInput);
         }
-        // Both parties sign, as for `change_plan`: every switch credits the
-        // unused period, so a subscriber alone could switch after each charge
-        // and never pay a full bill.
+        // Both parties sign, as for `change_plan`: a switch changes the price
+        // both of them agreed to.
         subscription.subscriber.require_auth();
         subscription.provider.require_auth();
 
@@ -1678,7 +1677,11 @@ impl SubscriptionPayments {
         updated
     }
 
-    /// Change the base price by mutual consent and return newly granted credit.
+    /// Change the base price by mutual consent.
+    ///
+    /// Each part of the open period is billed at the price that applied to it.
+    /// Returns the adjustment to the next bill: positive lowers it, negative
+    /// raises it. Fails with `InvalidInput` while a period is overdue.
     pub fn change_plan(
         env: Env,
         subscription_id: u64,
@@ -1703,40 +1706,56 @@ impl SubscriptionPayments {
         Ok(credit)
     }
 
-    /// Accrue unused-period credit once, then replace the subscription's base
-    /// amount. Both the legacy repricing call and tier changes use this path.
+    /// Price each part of the open period at the rate that applied to it, then
+    /// replace the subscription's base price.
+    ///
+    /// The result adjusts the next bill, which is made at `new_amount`:
+    /// positive lowers it, negative raises it. Ordinary subscriptions pay for a
+    /// period when it ends, so the seconds already used are re-priced from the
+    /// new rate to the old one. A converted trial pays when a period starts, so
+    /// the unused seconds it already paid for move from the old rate to the
+    /// new one. An unconverted trial has nothing to adjust.
     fn grant_plan_credit(
         env: &Env,
         subscription: &mut Subscription,
         new_amount: i128,
     ) -> Result<i128, ForgeError> {
-        let subscription_id = subscription.subscription_id;
-        let key = DataKey::PlanCredit(subscription_id);
-        let (balance, credited): (i128, bool) =
-            env.storage().persistent().get(&key).unwrap_or_default();
-        let elapsed = env
-            .ledger()
-            .timestamp()
-            .checked_sub(subscription.last_charged)
-            .ok_or(ForgeError::ArithmeticOverflow)?;
-        let remaining = subscription.period.saturating_sub(elapsed);
-        // Splitting off the quotient avoids overflowing old_price * remaining.
-        // Both factors of the remainder product fit in u64.
-        let period = i128::from(subscription.period);
-        let credit = if credited {
+        let key = DataKey::PlanCredit(subscription.subscription_id);
+        let balance = Self::available_credit(env, subscription.subscription_id);
+        let now = env.ledger().timestamp();
+        let old_amount = subscription.amount;
+        let credit = if let Some(trial_end) = Self::pending_trial_end(env, subscription) {
+            if now > trial_end {
+                return Err(ForgeError::InvalidInput);
+            }
             0
         } else {
-            let fraction = ((subscription.amount % period) as u128 * u128::from(remaining))
-                / u128::from(subscription.period);
-            (subscription.amount / period)
-                .checked_mul(i128::from(remaining))
-                .and_then(|whole| whole.checked_add(fraction as i128))
-                .ok_or(ForgeError::ArithmeticOverflow)?
+            let elapsed = now
+                .checked_sub(subscription.last_charged)
+                .ok_or(ForgeError::ArithmeticOverflow)?;
+            // An overdue period belongs to the old price: charge it first.
+            let remaining = subscription
+                .period
+                .checked_sub(elapsed)
+                .ok_or(ForgeError::InvalidInput)?;
+            if Self::read_trial_end(env, subscription.subscription_id).is_some() {
+                prorate(old_amount - new_amount, remaining, subscription.period)?
+            } else {
+                prorate(new_amount - old_amount, elapsed, subscription.period)?
+            }
         };
         let available = balance
             .checked_add(credit)
             .ok_or(ForgeError::ArithmeticOverflow)?;
-        env.storage().persistent().set(&key, &(available, true));
+        // The next bill must be representable.
+        new_amount
+            .checked_sub(available)
+            .ok_or(ForgeError::ArithmeticOverflow)?;
+        if available == 0 {
+            env.storage().persistent().remove(&key);
+        } else {
+            env.storage().persistent().set(&key, &(available, false));
+        }
         subscription.amount = new_amount;
         Ok(credit)
     }
@@ -2613,6 +2632,19 @@ impl SubscriptionPayments {
             env.storage().instance().remove(&key);
         }
     }
+}
+
+/// `amount * seconds / period`, rounded down. `seconds` never exceeds `period`.
+fn prorate(amount: i128, seconds: u64, period: u64) -> Result<i128, ForgeError> {
+    // Splitting off the quotient avoids overflowing amount * seconds. Both
+    // factors of the remainder product fit in u64.
+    let length = i128::from(period);
+    let fraction = (amount.rem_euclid(length) as u128 * u128::from(seconds)) / u128::from(period);
+    amount
+        .div_euclid(length)
+        .checked_mul(i128::from(seconds))
+        .and_then(|whole| whole.checked_add(fraction as i128))
+        .ok_or(ForgeError::ArithmeticOverflow)
 }
 
 fn apply_credit(amount: i128, credit: i128) -> (i128, i128) {
