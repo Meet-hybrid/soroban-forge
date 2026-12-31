@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- **Vesting offers end when a schedule is reassigned.** `reassign_beneficiary`
+  now withdraws an outstanding `propose_reassignment` offer. Before, the person
+  it was offered to could still accept it and replace the new beneficiary.
+
 ### Added
 - **DAO snapshot voting with delegation.** Governance tokens are locked with
   `deposit_votes` and vote weight is the balance locked before the proposal was

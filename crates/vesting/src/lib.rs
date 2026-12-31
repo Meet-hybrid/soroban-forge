@@ -1402,6 +1402,11 @@ impl Vesting {
         schedule.beneficiary_claimed = 0;
         schedule.reassignment_count = reassignment_count;
         Self::store_linear(&env, schedule_id, &schedule);
+        // An offer made before this reassignment must not override it later.
+        if let Some(pending) = Self::load_pending(&env, schedule_id) {
+            Self::remove_pending(&env, schedule_id);
+            events::reassignment_cancelled(&env, schedule_id, &schedule.funder, &pending);
+        }
         Ok(())
     }
 
