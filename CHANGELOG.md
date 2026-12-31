@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- **DAO voting no longer fills up the contract.** Every vote added three
+  permanent records to the contract's one size-limited instance entry, so after
+  enough votes nobody could vote again. Vote, snapshot and open-proposal records
+  now have their own persistent entries; older records are still read.
+
 ### Added
 - **DAO snapshot voting with delegation.** Governance tokens are locked with
   `deposit_votes` and vote weight is the balance locked before the proposal was

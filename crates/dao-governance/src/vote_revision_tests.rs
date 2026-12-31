@@ -47,13 +47,13 @@ fn get_receipt(env: &Env, contract_id: &Address, proposal_id: u64, voter: &Addre
     env.as_contract(contract_id, || {
         let receipt = env
             .storage()
-            .instance()
+            .persistent()
             .get::<DataKey, VoteReceipt>(&DataKey::VoteReceipt(proposal_id, voter.clone()))
             .expect("VoteReceipt must exist");
         assert!(receipt.has_voted);
         let revision_count = env
             .storage()
-            .instance()
+            .persistent()
             .get::<DataKey, u32>(&DataKey::VoteRevisions(proposal_id, voter.clone()))
             .unwrap_or(0);
         VoteView {

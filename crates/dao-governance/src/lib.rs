@@ -955,6 +955,38 @@ pub struct ProposalStatus {
     pub voting_ends: u64,
 }
 
+// Per-voter, per-proposal and per-proposer records live in their own persistent
+// entries. Instance storage is one entry with a size cap that every call loads,
+// so keeping them there would eventually block all voting. Records written by
+// older versions are still read from the instance until they are replaced.
+
+fn vote_data_get<V: soroban_sdk::TryFromVal<Env, soroban_sdk::Val>>(
+    env: &Env,
+    key: &DataKey,
+) -> Option<V> {
+    env.storage()
+        .persistent()
+        .get(key)
+        .or_else(|| env.storage().instance().get(key))
+}
+
+fn vote_data_has(env: &Env, key: &DataKey) -> bool {
+    env.storage().persistent().has(key) || env.storage().instance().has(key)
+}
+
+fn vote_data_set<V: soroban_sdk::IntoVal<Env, soroban_sdk::Val>>(
+    env: &Env,
+    key: &DataKey,
+    value: &V,
+) {
+    env.storage().persistent().set(key, value);
+    bump_entry(env, key);
+    // Drop the old copy, which also shrinks the instance entry over time.
+    if env.storage().instance().has(key) {
+        env.storage().instance().remove(key);
+    }
+}
+
 /// Append `proposal_id` to the voter's history. Called once per proposal, on
 /// the first vote of any kind; revisions keep the original position.
 fn index_voter_proposal(env: &Env, voter: &Address, proposal_id: u64) {
@@ -1353,7 +1385,8 @@ impl DaoGovernance {
         env.storage().persistent().set(&proposal_grace_key, &grace);
         bump_entry(&env, &proposal_grace_key);
 
-        env.storage().instance().set(
+        vote_data_set(
+            &env,
             &DataKey::ProposalSnapshot(proposal_id),
             &ProposalSnapshot {
                 proposal_id,
@@ -1468,7 +1501,7 @@ impl DaoGovernance {
         voter.require_auth();
 
         let vote_key = DataKey::Vote(proposal_id, voter.clone());
-        if env.storage().instance().has(&vote_key) {
+        if vote_data_has(&env, &vote_key) {
             return Err(ForgeError::InvalidInput);
         }
 
@@ -1515,8 +1548,9 @@ impl DaoGovernance {
         }
         let key = DataKey::Proposal(proposal_id);
         index_voter_proposal(&env, &voter, proposal_id);
-        env.storage().instance().set(&vote_key, &true);
-        env.storage().instance().set(
+        vote_data_set(&env, &vote_key, &true);
+        vote_data_set(
+            &env,
             &DataKey::VoteReceipt(proposal_id, voter.clone()),
             &VoteReceipt {
                 has_voted: true,
@@ -1524,7 +1558,8 @@ impl DaoGovernance {
                 weight,
             },
         );
-        env.storage().instance().set(
+        vote_data_set(
+            &env,
             &DataKey::VoteSnapshot(proposal_id, voter.clone()),
             &(env.ledger().sequence(), env.ledger().timestamp()),
         );
@@ -1556,7 +1591,7 @@ impl DaoGovernance {
         }
         voter.require_auth();
         let vote_key = DataKey::Vote(proposal_id, voter.clone());
-        if env.storage().instance().has(&vote_key) {
+        if vote_data_has(&env, &vote_key) {
             return Err(ForgeError::InvalidInput);
         }
         if env
@@ -1582,12 +1617,13 @@ impl DaoGovernance {
             bump_entry(&env, &key);
         }
         let abstain_key = DataKey::AbstainVotes(proposal_id);
-        let abstain_votes: i128 = env.storage().instance().get(&abstain_key).unwrap_or(0);
+        let abstain_votes: i128 = vote_data_get(&env, &abstain_key).unwrap_or(0);
         let abstain_votes = abstain_votes
             .checked_add(weight)
             .ok_or(ForgeError::ArithmeticOverflow)?;
-        env.storage().instance().set(&vote_key, &true);
-        env.storage().instance().set(
+        vote_data_set(&env, &vote_key, &true);
+        vote_data_set(
+            &env,
             &DataKey::VoteReceipt(proposal_id, voter.clone()),
             &VoteReceipt {
                 has_voted: true,
@@ -1595,11 +1631,12 @@ impl DaoGovernance {
                 weight,
             },
         );
-        env.storage().instance().set(
+        vote_data_set(
+            &env,
             &DataKey::VoteSnapshot(proposal_id, voter.clone()),
             &(env.ledger().sequence(), env.ledger().timestamp()),
         );
-        env.storage().instance().set(&abstain_key, &abstain_votes);
+        vote_data_set(&env, &abstain_key, &abstain_votes);
         index_voter_proposal(&env, &voter, proposal_id);
         events::vote_abstained(&env, proposal_id, &voter, weight);
         Ok(())
@@ -1608,11 +1645,7 @@ impl DaoGovernance {
     /// Read the abstain weight for a proposal.
     pub fn get_abstain_votes(env: Env, proposal_id: u64) -> Result<i128, ForgeError> {
         let _proposal = Self::get_proposal_impl(&env, proposal_id)?;
-        Ok(env
-            .storage()
-            .instance()
-            .get(&DataKey::AbstainVotes(proposal_id))
-            .unwrap_or(0))
+        Ok(vote_data_get(&env, &DataKey::AbstainVotes(proposal_id)).unwrap_or(0))
     }
 
     pub fn abstain_vote(env: Env, proposal_id: u64, voter: Address) -> Result<(), ForgeError> {
@@ -1661,11 +1694,8 @@ impl DaoGovernance {
         }
 
         let receipt_key = DataKey::VoteReceipt(proposal_id, voter.clone());
-        let mut receipt: VoteReceipt = env
-            .storage()
-            .instance()
-            .get(&receipt_key)
-            .ok_or(ForgeError::InvalidInput)?;
+        let mut receipt: VoteReceipt =
+            vote_data_get(&env, &receipt_key).ok_or(ForgeError::InvalidInput)?;
         if !receipt.has_voted {
             return Err(ForgeError::InvalidInput);
         }
@@ -1682,7 +1712,7 @@ impl DaoGovernance {
         let mut new_abstain: Option<i128> = None;
         let (new_for_votes, new_against_votes) = if receipt.support.is_none() {
             let abstain_key = DataKey::AbstainVotes(proposal_id);
-            let abstain_votes: i128 = env.storage().instance().get(&abstain_key).unwrap_or(0);
+            let abstain_votes: i128 = vote_data_get(&env, &abstain_key).unwrap_or(0);
             let updated_abstain = abstain_votes
                 .checked_sub(weight)
                 .ok_or(ForgeError::ArithmeticOverflow)?;
@@ -1725,7 +1755,7 @@ impl DaoGovernance {
         };
 
         let revisions_key = DataKey::VoteRevisions(proposal_id, voter.clone());
-        let revision_count: u32 = env.storage().instance().get(&revisions_key).unwrap_or(0);
+        let revision_count: u32 = vote_data_get(&env, &revisions_key).unwrap_or(0);
         let new_revision_count = revision_count
             .checked_add(1)
             .ok_or(ForgeError::ArithmeticOverflow)?;
@@ -1737,14 +1767,10 @@ impl DaoGovernance {
 
         let proposal_key = DataKey::Proposal(proposal_id);
         if let Some(updated_abstain) = new_abstain {
-            env.storage()
-                .instance()
-                .set(&DataKey::AbstainVotes(proposal_id), &updated_abstain);
+            vote_data_set(&env, &DataKey::AbstainVotes(proposal_id), &updated_abstain);
         }
-        env.storage().instance().set(&receipt_key, &receipt);
-        env.storage()
-            .instance()
-            .set(&revisions_key, &new_revision_count);
+        vote_data_set(&env, &receipt_key, &receipt);
+        vote_data_set(&env, &revisions_key, &new_revision_count);
         env.storage().persistent().set(&proposal_key, &proposal);
         bump_entry(&env, &proposal_key);
 
@@ -1769,11 +1795,8 @@ impl DaoGovernance {
             return Err(ForgeError::DeadlineReached);
         }
         let receipt_key = DataKey::VoteReceipt(proposal_id, voter.clone());
-        let mut receipt: VoteReceipt = env
-            .storage()
-            .instance()
-            .get(&receipt_key)
-            .ok_or(ForgeError::InvalidInput)?;
+        let mut receipt: VoteReceipt =
+            vote_data_get(&env, &receipt_key).ok_or(ForgeError::InvalidInput)?;
         if !receipt.has_voted || receipt.support.is_none() {
             return Err(ForgeError::InvalidInput);
         }
@@ -1796,12 +1819,12 @@ impl DaoGovernance {
             )
         };
         let abstain_key = DataKey::AbstainVotes(proposal_id);
-        let abstain_votes: i128 = env.storage().instance().get(&abstain_key).unwrap_or(0);
+        let abstain_votes: i128 = vote_data_get(&env, &abstain_key).unwrap_or(0);
         let new_abstain = abstain_votes
             .checked_add(weight)
             .ok_or(ForgeError::ArithmeticOverflow)?;
         let revisions_key = DataKey::VoteRevisions(proposal_id, voter.clone());
-        let revision_count: u32 = env.storage().instance().get(&revisions_key).unwrap_or(0);
+        let revision_count: u32 = vote_data_get(&env, &revisions_key).unwrap_or(0);
         let new_revision_count = revision_count
             .checked_add(1)
             .ok_or(ForgeError::ArithmeticOverflow)?;
@@ -1810,11 +1833,9 @@ impl DaoGovernance {
         proposal.against_votes = new_against;
         receipt.support = None;
         let proposal_key = DataKey::Proposal(proposal_id);
-        env.storage().instance().set(&abstain_key, &new_abstain);
-        env.storage().instance().set(&receipt_key, &receipt);
-        env.storage()
-            .instance()
-            .set(&revisions_key, &new_revision_count);
+        vote_data_set(&env, &abstain_key, &new_abstain);
+        vote_data_set(&env, &receipt_key, &receipt);
+        vote_data_set(&env, &revisions_key, &new_revision_count);
         env.storage().persistent().set(&proposal_key, &proposal);
         bump_entry(&env, &proposal_key);
         events::vote_abstained(&env, proposal_id, &voter, weight);
@@ -1870,11 +1891,8 @@ impl DaoGovernance {
                         min_participation: 0,
                         voting_period: 0,
                     });
-                let abstain_votes: i128 = env
-                    .storage()
-                    .instance()
-                    .get(&DataKey::AbstainVotes(proposal_id))
-                    .unwrap_or(0);
+                let abstain_votes: i128 =
+                    vote_data_get(&env, &DataKey::AbstainVotes(proposal_id)).unwrap_or(0);
                 let outcome_votes = proposal
                     .for_votes
                     .checked_add(proposal.against_votes)
@@ -2364,7 +2382,7 @@ impl DaoGovernance {
         // Verify the proposal exists; this is a pure read.
         Self::get_proposal_impl(&env, proposal_id)?;
         let key = DataKey::VoteReceipt(proposal_id, voter);
-        Ok(env.storage().instance().get(&key).unwrap_or(VoteReceipt {
+        Ok(vote_data_get(&env, &key).unwrap_or(VoteReceipt {
             has_voted: false,
             support: None,
             weight: 0,
@@ -2396,23 +2414,19 @@ impl DaoGovernance {
         voter: Address,
     ) -> Result<VoteSnapshot, ForgeError> {
         let proposal_snapshot = Self::proposal_snapshot_impl(&env, proposal_id)?;
-        let receipt: VoteReceipt = env
-            .storage()
-            .instance()
-            .get(&DataKey::VoteReceipt(proposal_id, voter.clone()))
-            .unwrap_or(VoteReceipt {
-                has_voted: false,
-                support: None,
-                weight: 0,
-            });
+        let receipt: VoteReceipt =
+            vote_data_get(&env, &DataKey::VoteReceipt(proposal_id, voter.clone())).unwrap_or(
+                VoteReceipt {
+                    has_voted: false,
+                    support: None,
+                    weight: 0,
+                },
+            );
         let (snapshot_ledger, snapshot_timestamp) = if receipt.has_voted {
-            env.storage()
-                .instance()
-                .get(&DataKey::VoteSnapshot(proposal_id, voter))
-                .unwrap_or((
-                    proposal_snapshot.snapshot_ledger,
-                    proposal_snapshot.snapshot_timestamp,
-                ))
+            vote_data_get(&env, &DataKey::VoteSnapshot(proposal_id, voter)).unwrap_or((
+                proposal_snapshot.snapshot_ledger,
+                proposal_snapshot.snapshot_timestamp,
+            ))
         } else {
             (
                 proposal_snapshot.snapshot_ledger,
@@ -2439,24 +2453,22 @@ impl DaoGovernance {
         voter: Address,
     ) -> Result<i128, ForgeError> {
         Self::get_proposal_impl(&env, proposal_id)?;
-        let receipt: Option<VoteReceipt> = env
-            .storage()
-            .instance()
-            .get(&DataKey::VoteReceipt(proposal_id, voter));
+        let receipt: Option<VoteReceipt> =
+            vote_data_get(&env, &DataKey::VoteReceipt(proposal_id, voter));
         Ok(receipt.map_or(0, |r| r.weight))
     }
 
     fn proposal_snapshot_impl(env: &Env, proposal_id: u64) -> Result<ProposalSnapshot, ForgeError> {
         Self::get_proposal_impl(env, proposal_id)?;
-        Ok(env
-            .storage()
-            .instance()
-            .get(&DataKey::ProposalSnapshot(proposal_id))
-            .unwrap_or(ProposalSnapshot {
-                proposal_id,
-                snapshot_ledger: 0,
-                snapshot_timestamp: 0,
-            }))
+        Ok(
+            vote_data_get(env, &DataKey::ProposalSnapshot(proposal_id)).unwrap_or(
+                ProposalSnapshot {
+                    proposal_id,
+                    snapshot_ledger: 0,
+                    snapshot_timestamp: 0,
+                },
+            ),
+        )
     }
 
     /// Return indexed proposal ids in first-vote order (oldest first).
@@ -2500,7 +2512,7 @@ impl DaoGovernance {
     pub fn has_voted(env: Env, proposal_id: u64, voter: Address) -> Result<bool, ForgeError> {
         Self::get_proposal_impl(&env, proposal_id)?;
         let vote_key = DataKey::Vote(proposal_id, voter);
-        Ok(env.storage().instance().has(&vote_key))
+        Ok(vote_data_has(&env, &vote_key))
     }
 
     /// How many times `voter` revised their vote on `proposal_id` via
@@ -2513,11 +2525,7 @@ impl DaoGovernance {
         voter: Address,
     ) -> Result<u32, ForgeError> {
         Self::get_proposal_impl(&env, proposal_id)?;
-        Ok(env
-            .storage()
-            .instance()
-            .get(&DataKey::VoteRevisions(proposal_id, voter))
-            .unwrap_or(0))
+        Ok(vote_data_get(&env, &DataKey::VoteRevisions(proposal_id, voter)).unwrap_or(0))
     }
 
     /// Load the bond configuration, or `NotInitialized` if the contract was
@@ -2580,10 +2588,7 @@ impl DaoGovernance {
     }
 
     fn active_proposal_count(env: &Env, proposer: &Address) -> u32 {
-        env.storage()
-            .instance()
-            .get(&DataKey::ActiveProposalCount(proposer.clone()))
-            .unwrap_or(0)
+        vote_data_get(env, &DataKey::ActiveProposalCount(proposer.clone())).unwrap_or(0)
     }
 
     fn inc_active_proposals(env: &Env, proposer: &Address) -> Result<(), ForgeError> {
@@ -2591,24 +2596,13 @@ impl DaoGovernance {
         let next = current
             .checked_add(1)
             .ok_or(ForgeError::ArithmeticOverflow)?;
-        env.storage()
-            .instance()
-            .set(&DataKey::ActiveProposalCount(proposer.clone()), &next);
+        vote_data_set(env, &DataKey::ActiveProposalCount(proposer.clone()), &next);
         Ok(())
     }
 
     fn dec_active_proposals(env: &Env, proposer: &Address) {
-        let current = Self::active_proposal_count(env, proposer);
-        let next = current.saturating_sub(1);
-        if next == 0 {
-            env.storage()
-                .instance()
-                .remove(&DataKey::ActiveProposalCount(proposer.clone()));
-        } else {
-            env.storage()
-                .instance()
-                .set(&DataKey::ActiveProposalCount(proposer.clone()), &next);
-        }
+        let next = Self::active_proposal_count(env, proposer).saturating_sub(1);
+        vote_data_set(env, &DataKey::ActiveProposalCount(proposer.clone()), &next);
     }
 
     /// Delegate `from`'s voting weight to `to`.
@@ -2852,10 +2846,8 @@ impl DaoGovernance {
     /// proposal has no recorded snapshot; falling back to a current balance
     /// would let the same tokens be counted twice.
     fn snapshot_balance_impl(env: &Env, proposal_id: u64, account: &Address) -> i128 {
-        let snapshot: Option<ProposalSnapshot> = env
-            .storage()
-            .instance()
-            .get(&DataKey::ProposalSnapshot(proposal_id));
+        let snapshot: Option<ProposalSnapshot> =
+            vote_data_get(env, &DataKey::ProposalSnapshot(proposal_id));
         let Some(snapshot) = snapshot else {
             return 0;
         };
@@ -3394,7 +3386,7 @@ impl DaoGovernance {
         let _proposal = Self::get_proposal_impl(&env, proposal_id)?;
         voter.require_auth();
         let vote_key = DataKey::Vote(proposal_id, voter.clone());
-        if !env.storage().instance().has(&vote_key) {
+        if !vote_data_has(&env, &vote_key) {
             return Err(ForgeError::InvalidInput);
         }
         let key = DataKey::VoteReason(proposal_id, voter.clone());
@@ -3893,6 +3885,8 @@ mod resource_report;
 
 #[cfg(test)]
 mod delegation_tests;
+#[cfg(test)]
+mod vote_storage_tests;
 
 #[cfg(test)]
 mod participation_and_grace_tests;

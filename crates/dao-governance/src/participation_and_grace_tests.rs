@@ -103,7 +103,7 @@ impl Dao {
         self.env.as_contract(&self.contract, || {
             self.env
                 .storage()
-                .instance()
+                .persistent()
                 .get(&DataKey::VoteReceipt(id, voter.clone()))
                 .unwrap()
         })
