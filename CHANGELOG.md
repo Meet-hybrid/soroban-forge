@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- **Vesting offers end when a schedule is reassigned.** `reassign_beneficiary`
+  now withdraws an outstanding `propose_reassignment` offer. Before, the person
+  it was offered to could still accept it and replace the new beneficiary.
+- **Wallet owners can always be removed.** Removing or recovering an owner used
+  to read every transaction the wallet ever had, so a long history (or one
+  owner submitting many transactions) could push it past the network's limits.
+  The cost is now constant. The owner being removed can also no longer `reject`
+  their own removal.
+
 ### Added
 - **DAO snapshot voting with delegation.** Governance tokens are locked with
   `deposit_votes` and vote weight is the balance locked before the proposal was
