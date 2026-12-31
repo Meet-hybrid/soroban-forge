@@ -271,7 +271,10 @@ fn run_trace(trace: &[Action]) -> Result<(), TestCaseError> {
                             && !tx.approvals.contains(owner)
                             && tx.rejection.is_none()
                             && (!matches!(action, Action::Confirm(_))
-                                || tx.expiry.is_none_or(|end| model.now < end));
+                                || tx.expiry.is_none_or(|end| model.now < end))
+                            // Nobody vetoes their own removal.
+                            && !matches!((action, &tx.kind),
+                                (Action::Reject(signer), Proposal::Remove(target)) if signer == target);
                         let result = if matches!(action, Action::Confirm(_)) {
                             client.try_confirm(&id, &owners[*owner])
                         } else {

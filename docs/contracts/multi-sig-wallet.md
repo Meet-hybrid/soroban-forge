@@ -41,7 +41,8 @@ invocation to the recorded target (an opaque `TxKind::Data` tx) or moves
 real tokens (a typed `TxKind::Withdrawal` tx). A target revert surfaces as
 `ForgeError::ContractInvocationFailed` and leaves the tx `Pending` and
 retryable. Any owner may `reject` a pending tx; one rejection immediately
-makes it `Rejected` and terminal. The rejector and any existing confirmations
+makes it `Rejected` and terminal, except that the owner a removal targets
+cannot reject that removal (`ForgeError::Unauthorized`). The rejector and any existing confirmations
 remain on the record for audit, and `get_tx` continues to expose it.
 Confirming, rejecting, or executing a rejected transaction returns
 `ForgeError::InvalidInput` without changing the record.

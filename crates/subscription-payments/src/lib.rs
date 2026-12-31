@@ -962,9 +962,12 @@ impl SubscriptionPayments {
     ) -> Result<(), ForgeError> {
         subscriber.require_auth();
 
-        env.storage()
-            .instance()
-            .set(&DataKey::ProviderOptIn(subscriber, provider), &true);
+        // One entry per pair: anyone can call this, so it must not grow the
+        // size-limited instance entry that every call loads.
+        let key = DataKey::ProviderOptIn(subscriber, provider);
+        env.storage().persistent().set(&key, &true);
+        bump_entry(&env, &key);
+        env.storage().instance().remove(&key);
         Ok(())
     }
 
@@ -980,9 +983,9 @@ impl SubscriptionPayments {
     ) -> Result<(), ForgeError> {
         subscriber.require_auth();
 
-        env.storage()
-            .instance()
-            .remove(&DataKey::ProviderOptIn(subscriber, provider));
+        let key = DataKey::ProviderOptIn(subscriber, provider);
+        env.storage().persistent().remove(&key);
+        env.storage().instance().remove(&key);
         Ok(())
     }
 
@@ -993,10 +996,9 @@ impl SubscriptionPayments {
     }
 
     fn is_provider_authorized_impl(env: &Env, subscriber: &Address, provider: &Address) -> bool {
-        env.storage().instance().has(&DataKey::ProviderOptIn(
-            subscriber.clone(),
-            provider.clone(),
-        ))
+        let key = DataKey::ProviderOptIn(subscriber.clone(), provider.clone());
+        // Older versions kept opt-ins in instance storage.
+        env.storage().persistent().has(&key) || env.storage().instance().has(&key)
     }
 
     /// Subscribe `subscriber` to `provider`'s service on the provider's
