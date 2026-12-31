@@ -732,7 +732,7 @@ fn mid_period_upgrade_prorates_and_preserves_metered_billing() {
 }
 
 #[test]
-fn mid_period_downgrade_applies_credit_without_creating_value() {
+fn mid_period_downgrade_bills_the_elapsed_half_at_the_old_price() {
     let (env, token, _ta, contract_id, client, accounts) = setup!();
     let higher = client.create_plan(
         &accounts.validator,
@@ -752,14 +752,14 @@ fn mid_period_downgrade_applies_credit_without_creating_value() {
     let before = soroban_sdk::token::Client::new(&env, &token).balance(&accounts.validator);
 
     env.ledger().set_timestamp(START + PERIOD / 2);
-    assert_eq!(client.change_to_plan(&sub_id, &lower), AMOUNT / 2);
-    assert_eq!(client.quote_period(&sub_id), 0);
+    assert_eq!(client.change_to_plan(&sub_id, &lower), -(AMOUNT / 4));
+    assert_eq!(client.quote_period(&sub_id), AMOUNT * 3 / 4);
     crate::approve_pulls(&env, &token, &accounts.user1, &contract_id);
     env.ledger().set_timestamp(START + PERIOD);
-    assert_eq!(client.charge(&sub_id), 0);
+    assert_eq!(client.charge(&sub_id), AMOUNT * 3 / 4);
     assert_eq!(
         soroban_sdk::token::Client::new(&env, &token).balance(&accounts.validator),
-        before
+        before + AMOUNT * 3 / 4
     );
     assert_eq!(
         client.get_subscription(&sub_id).last_charged,

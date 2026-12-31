@@ -1,7 +1,7 @@
 {
   "schema": "soroban-forge-generated-clients-v1",
-  "generatedAt": "2026-12-29T13:50:52.828Z",
-  "generationCommit": "0368b4abc80c3c2fe10e035e7a6a2d26aef6f3fb",
+  "generatedAt": "2026-12-31T06:59:59.054Z",
+  "generationCommit": "5cb6550a0b10980d3965d24d8aac5a8e793b4f48",
   "contracts": [
     {
       "crateName": "soroban-forge-escrow",
@@ -43,7 +43,7 @@
       "clientModule": "subscription",
       "contractVersion": "0.2.1",
       "generatedFiles": {
-        "src/clients/subscription.ts": "8af4e6effe01b738dfba692ebb94144c61b2c684b333cf756f8c1304ffbca0c6"
+        "src/clients/subscription.ts": "005649735d86d1beeef1d3523972385d195a82f467f30770c8995e1a0f4fae7f"
       },
       "standalonePackage": "subscription-payments-client"
     },

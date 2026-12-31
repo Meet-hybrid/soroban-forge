@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- **Changing a subscription price no longer creates free credit.** Ordinary
+  subscriptions pay at the end of a period, but a price change credited the
+  unused part of it as if it had been paid. Each part of the period is now
+  billed at its own price (#706, #1001). **Behaviour change:** `credit` can be
+  negative (the next bill goes up), and a price change is refused with
+  `InvalidInput` while a period is overdue.
+
 ### Added
 - **DAO snapshot voting with delegation.** Governance tokens are locked with
   `deposit_votes` and vote weight is the balance locked before the proposal was
