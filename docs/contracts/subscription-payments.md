@@ -520,18 +520,17 @@ fn cancel(subscription_id) -> Result<(), ForgeError> // end an individual subscr
 ```
 
 - `change_to_plan` requires the **subscriber and the provider** (each switch
-  grants credit, so neither can switch alone) and an active subscription with
+  changes the agreed price, so neither can switch alone) and an active subscription with
   no usage recorded for the open period. The target tier must be active and
   match the existing provider, token, and period; this keeps billing cadence
   and settlement asset stable. The tier's base amount and quotas replace the
   current terms together.
-- Mid-period changes grant a prorated credit from the old **base** amount for
-  the unused portion of the period, rounded down. The credit offsets the next
-  derived bill and carries forward if it exceeds that bill. Overage is still
-  calculated from the selected tier's quota and the current period's units;
-  recorded usage blocks a tier switch so it cannot be repriced retroactively.
-  Both `quote_period` and successful `charge` use the same available-credit
-  balance, preserving the existing metering and settlement math.
+- A mid-period change bills each part of the open period at the **base** amount
+  that applied to it, with the same rules as
+  [`change_plan`](#change-the-recurring-price). Overage is still calculated from
+  the selected tier's quota and the current period's units; recorded usage
+  blocks a tier switch so it cannot be repriced retroactively. Both
+  `quote_period` and successful `charge` use the same adjustment.
 - `cancel_plan` requires the plan's provider and withdraws the catalog offer
   from future subscriptions and switches. It does **not** rewrite or terminate
   existing subscriptions: they retain their snapshotted terms and can still
@@ -578,21 +577,32 @@ struct Plan {
 The subscriber and provider both authorize `change_plan(subscription_id,
 new_amount)` for an active subscription. The new base price must be positive
 and different. The billing timestamp and period length stay fixed. The call
-returns the newly granted credit and emits `PlanChanged` with the subscription
-ID, old price, new price and credit, all amounts in token base units.
+returns the adjustment to the next bill and emits `PlanChanged` with the
+subscription ID, old price, new price and that adjustment (`credit`), all
+amounts in token base units.
 
-Credit is the old base price multiplied by the unused seconds in the current
-period, divided by the period length and rounded down. A change at the start
-credits the full old price. A change at or after the due time credits zero.
-Repricing again before billing can change the next price, but the same unused
-period earns credit only once. A separate persistent key tracks this credit,
-so existing subscription records need no migration.
+Each part of the open period is billed at the price that applied to it. The
+next bill is the new price minus `credit`, so a positive `credit` lowers it and
+a negative one raises it. Amounts are rounded down.
 
-`quote_period` includes available credit. Each successful charge applies as
-much credit as the bill can absorb and carries any excess into later periods.
-For example, with 90 credit and a price of 30, three due periods can settle
-with zero transferred. The billing timestamp still advances. A failed charge
-preserves the credit. Pull and prepaid charges use the same deduction.
+| Subscription | Pays | `credit` |
+|---|---|---|
+| Ordinary | when a period ends | `(new - old) * used / period` |
+| Trial, after it converts | when a period starts | `(old - new) * unused / period` |
+| Trial, before it converts | nothing yet | zero |
+
+For an ordinary subscription at 200, switching to 100 halfway gives a `credit`
+of -50 and a bill of 150. Switching at the start of a period gives zero. Several
+changes in one period add up, so every price bills only its own share.
+
+A price change is refused with `InvalidInput` while a period is overdue. Charge
+it first, so the time already used is billed at the old price.
+
+`quote_period` includes the adjustment. A converted trial can hold more credit
+than one bill absorbs; the rest carries into later periods, and the billing
+timestamp still advances. A failed charge preserves the adjustment. Pull and
+prepaid charges use the same calculation. It has its own persistent key, so
+existing subscription records need no migration.
 
 ### Preview catch-up
 

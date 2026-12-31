@@ -12,6 +12,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   permanent records to the contract's one size-limited instance entry, so after
   enough votes nobody could vote again. Vote, snapshot and open-proposal records
   now have their own persistent entries; older records are still read.
+- **Changing a subscription price no longer creates free credit.** Ordinary
+  subscriptions pay at the end of a period, but a price change credited the
+  unused part of it as if it had been paid. Each part of the period is now
+  billed at its own price (#706, #1001). **Behaviour change:** `credit` can be
+  negative (the next bill goes up), and a price change is refused with
+  `InvalidInput` while a period is overdue.
+- **Provider approvals no longer fill up the subscription contract.** Anyone
+  could call `authorize_provider` repeatedly and grow the contract's one
+  size-limited instance entry until calls failed. Each approval now has its own
+  persistent entry; approvals stored by older versions are still read.
+- **Vesting offers end when a schedule is reassigned.** `reassign_beneficiary`
+  now withdraws an outstanding `propose_reassignment` offer. Before, the person
+  it was offered to could still accept it and replace the new beneficiary.
+- **Wallet owners can always be removed.** Removing or recovering an owner used
+  to read every transaction the wallet ever had, so a long history (or one
+  owner submitting many transactions) could push it past the network's limits.
+  The cost is now constant. The owner being removed can also no longer `reject`
+  their own removal.
 
 ### Added
 - **DAO snapshot voting with delegation.** Governance tokens are locked with
