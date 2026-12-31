@@ -221,6 +221,42 @@ fn fractional_credit_is_floored_even_for_large_prices() {
     assert_eq!(w.client().change_plan(&w.id, &1), i128::MAX / 3);
 }
 
+#[test]
+fn provider_opt_ins_do_not_grow_the_shared_contract_entry() {
+    use soroban_sdk::testutils::storage::Instance as _;
+    let w = Case::new(100, 100, 1000, false);
+    let c = w.client();
+    let entries = || {
+        w.env
+            .as_contract(&w.contract, || w.env.storage().instance().all().len())
+    };
+    let before = entries();
+    let providers: std::vec::Vec<Address> = (0..20).map(|_| Address::generate(&w.env)).collect();
+    for provider in &providers {
+        c.authorize_provider(&w.payer, provider);
+        assert!(c.is_provider_authorized(&w.payer, provider));
+    }
+    assert_eq!(entries(), before);
+    c.revoke_provider(&w.payer, &providers[0]);
+    assert!(!c.is_provider_authorized(&w.payer, &providers[0]));
+}
+
+#[test]
+fn provider_opt_ins_from_an_older_version_can_be_read_and_revoked() {
+    let w = Case::new(100, 100, 1000, false);
+    let c = w.client();
+    let provider = Address::generate(&w.env);
+    w.env.as_contract(&w.contract, || {
+        w.env.storage().instance().set(
+            &DataKey::ProviderOptIn(w.payer.clone(), provider.clone()),
+            &true,
+        );
+    });
+    assert!(c.is_provider_authorized(&w.payer, &provider));
+    c.revoke_provider(&w.payer, &provider);
+    assert!(!c.is_provider_authorized(&w.payer, &provider));
+}
+
 proptest! {
     #![proptest_config(ProptestConfig { cases: 32, rng_seed: RngSeed::Fixed(709), ..ProptestConfig::default() })]
     #[test]
