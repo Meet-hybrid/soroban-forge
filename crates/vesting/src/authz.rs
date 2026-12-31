@@ -1475,3 +1475,29 @@ fn claim_tranche_authorization_tree_and_readonly_views() {
     assert_eq!(stored.beneficiary, *beneficiary);
     assert_eq!(stored.tranches.len(), 2);
 }
+
+#[test]
+fn direct_reassignment_withdraws_an_outstanding_offer() {
+    let (env, token, _tc, _contract_id, client, accounts) = setup!();
+    env.mock_all_auths();
+    let id = client.create_schedule(
+        &accounts.deployer,
+        &accounts.user1,
+        &token,
+        &TOTAL,
+        &CLIFF,
+        &DURATION,
+    );
+    let chosen = Address::generate(&env);
+
+    // Offered to user2, then given directly to someone else.
+    client.propose_reassignment(&id, &accounts.user2);
+    client.reassign_beneficiary(&id, &chosen);
+
+    assert_eq!(client.pending_beneficiary(&id), None);
+    assert_eq!(
+        client.try_accept_reassignment(&id),
+        Err(Ok(soroban_forge_shared_utils::ForgeError::InvalidInput))
+    );
+    assert_eq!(client.get_schedule(&id).beneficiary, chosen);
+}
