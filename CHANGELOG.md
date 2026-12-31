@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Security
+- **Provider approvals no longer fill up the subscription contract.** Anyone
+  could call `authorize_provider` repeatedly and grow the contract's one
+  size-limited instance entry until calls failed. Each approval now has its own
+  persistent entry; approvals stored by older versions are still read.
 - **Vesting offers end when a schedule is reassigned.** `reassign_beneficiary`
   now withdraws an outstanding `propose_reassignment` offer. Before, the person
   it was offered to could still accept it and replace the new beneficiary.
